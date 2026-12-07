@@ -89,6 +89,16 @@ export function MonthPicker({
           <div className="mb-2 flex items-center justify-between">
             <button
               type="button"
+              className="rounded-md px-1.5 py-1 text-xs text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              onClick={() => {
+                onChange('');
+                setOpen(false);
+              }}
+            >
+              不限
+            </button>
+            <button
+              type="button"
               aria-label="上一年"
               className="rounded-md p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
               onClick={() => setYear((current) => current - 1)}

@@ -16,7 +16,7 @@ import {
 import { AftersaleQualityPanel } from '@/features/supplier/AftersaleQualityPanel';
 import { DashboardGrid } from '@/features/supplier/DashboardGrid';
 import { loadInspectLines } from '@/features/supplier/load';
-import { MonthPicker } from '@/features/supplier/MonthPicker';
+import { PanelFilterButton } from '@/features/supplier/PanelFilterButton';
 import {
   TimelinessPanel,
   type ArrivalPanelState,
@@ -25,8 +25,21 @@ import { QuadrantPanel } from '@/features/supplier/QuadrantPanel';
 import { RiskPanel } from '@/features/supplier/RiskPanel';
 import { ScorecardPanel } from '@/features/supplier/ScorecardPanel';
 import { buildPortraits } from '@/features/supplier/portrait';
-import { SelectMenu } from '@/components/shared/SelectMenu';
-import { SuggestInput } from '@/components/shared/SuggestInput';
+import {
+  EMPTY_PANEL_FILTER,
+  loadPanelFilter,
+  savePanelFilter,
+  whenFiltersHydrated,
+  type PanelFilter,
+} from '@/features/supplier/panelFilter';
+import {
+  DEFAULT_VISIBLE_PANELS,
+  loadVisiblePanels,
+  saveVisiblePanels,
+  SUPPLIER_PANELS,
+  whenVisibilityHydrated,
+  type SupplierPanelId,
+} from '@/features/supplier/panelVisibility';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 
 const LAYOUT_KEY = 'supplier-evaluation-layout-v2';
@@ -66,20 +79,51 @@ function sameNames(left: string[], right: string[]): boolean {
   );
 }
 
+function filterActive(filter: PanelFilter): boolean {
+  return Boolean(filter.supplier.trim() || filter.monthFrom || filter.monthTo);
+}
+
+function usePanelFilter(
+  panel: 'inspect' | 'timeliness' | 'aftersale',
+): [PanelFilter, (filter: PanelFilter) => void] {
+  const [filter, setFilter] = useState<PanelFilter>(EMPTY_PANEL_FILTER);
+  useEffect(() => {
+    let cancelled = false;
+    void whenFiltersHydrated().then(() => {
+      if (!cancelled) {
+        setFilter(loadPanelFilter(panel));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [panel]);
+  const update = useCallback(
+    (next: PanelFilter) => {
+      setFilter(next);
+      void savePanelFilter(panel, next);
+    },
+    [panel],
+  );
+  return [filter, update];
+}
+
 export function SupplierEvaluationPage() {
   const sessionId = useKingdeeStore((state) => state.sessionId);
   const today = useMemo(() => new Date(), []);
   const months = useMemo(() => recentMonths(today), [today]);
-  const thisMonth = months[months.length - 1] ?? '';
   const [lines, setLines] = useState<InspectLine[] | null>(null);
   const [loading, setLoading] = useState(Boolean(sessionId));
   const [error, setError] = useState<string | null>(null);
-  const [supplier, setSupplier] = useState('XLS');
-  const [supplierOp, setSupplierOp] = useState<SupplierMatch>('contains');
-  const [monthFrom, setMonthFrom] = useState(thisMonth);
-  const [monthTo, setMonthTo] = useState(thisMonth);
+  const [inspectFilter, setInspectFilter] = usePanelFilter('inspect');
+  const [timelinessFilter, setTimelinessFilter] = usePanelFilter('timeliness');
+  const [aftersaleFilter, setAftersaleFilter] = usePanelFilter('aftersale');
   const [aftersaleSuppliers, setAftersaleSuppliers] = useState<string[]>([]);
   const [arrivalSuppliers, setArrivalSuppliers] = useState<string[]>([]);
+  const [visiblePanels, setVisiblePanels] = useState<SupplierPanelId[]>(
+    DEFAULT_VISIBLE_PANELS,
+  );
+  const [visibilityReady, setVisibilityReady] = useState(false);
   const [arrival, setArrival] = useState<ArrivalPanelState | null>(null);
   const handleArrival = useCallback((state: ArrivalPanelState) => {
     setArrival(state);
@@ -96,6 +140,33 @@ export function SupplierEvaluationPage() {
     setArrivalSuppliers((current) =>
       sameNames(current, suppliers) ? current : suppliers,
     );
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void whenVisibilityHydrated().then(() => {
+      if (!cancelled) {
+        setVisiblePanels(loadVisiblePanels());
+        setVisibilityReady(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const isVisible = useCallback(
+    (panel: SupplierPanelId) => visiblePanels.includes(panel),
+    [visiblePanels],
+  );
+  const togglePanel = useCallback((panel: SupplierPanelId) => {
+    setVisiblePanels((current) => {
+      const next = current.includes(panel)
+        ? current.filter((item) => item !== panel)
+        : [...current, panel];
+      void saveVisiblePanels(next);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -127,9 +198,13 @@ export function SupplierEvaluationPage() {
   const rates = useMemo(() => {
     const table = supplierMonthRates(lines ?? [], months);
     return table.filter((row) =>
-      matchSupplier(row.supplier, supplier, supplierOp),
+      matchSupplier(
+        row.supplier,
+        inspectFilter.supplier,
+        inspectFilter.supplierOp,
+      ),
     );
-  }, [lines, months, supplier, supplierOp]);
+  }, [inspectFilter, lines, months]);
   const supplierOptions = useMemo(() => {
     const names = [
       ...new Set([
@@ -151,15 +226,15 @@ export function SupplierEvaluationPage() {
       receipts: sources?.receive ?? [],
       instock: sources?.instock ?? [],
       timelinessSource: arrival?.source,
-      monthFrom,
-      monthTo,
+      monthFrom: '',
+      monthTo: '',
       months,
       today: `${year}-${month}-${day}`,
       graceDays: arrival?.graceDays ?? 0,
-      supplier,
-      supplierOp,
+      supplier: '',
+      supplierOp: 'contains',
     });
-  }, [arrival, lines, monthFrom, monthTo, months, supplier, supplierOp, today]);
+  }, [arrival, lines, months, today]);
   const insightsLoading =
     Boolean(sessionId) &&
     (lines == null ||
@@ -174,148 +249,133 @@ export function SupplierEvaluationPage() {
     return (
       <DetailPanel
         lines={lines ?? []}
-        supplier={supplier}
-        supplierOp={supplierOp}
-        monthFrom={monthFrom}
-        monthTo={monthTo}
+        supplier={inspectFilter.supplier}
+        supplierOp={inspectFilter.supplierOp}
+        monthFrom={inspectFilter.monthFrom}
+        monthTo={inspectFilter.monthTo}
       />
     );
   };
 
   return (
     <div className="w-full px-6 py-8">
-      <section className="mb-4 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
-        <div className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
-          过滤条件
-        </div>
-        <div className="grid max-w-3xl grid-cols-[4.5rem_7.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3">
-          <span className="text-right text-sm text-zinc-700 dark:text-zinc-200">
-            供应商
-          </span>
-          <SelectMenu
-            aria-label="供应商比较"
-            className="w-full"
-            value={supplierOp}
-            options={[
-              { value: 'eq', label: '等于' },
-              { value: 'neq', label: '不等于' },
-              { value: 'contains', label: '包含' },
-              { value: 'notContains', label: '不包含' },
-            ]}
-            onChange={(value) => setSupplierOp(value as SupplierMatch)}
-          />
-          <SuggestInput
-            value={supplier}
-            options={supplierOptions}
-            placeholder="搜索供应商"
-            onChange={setSupplier}
-          />
-          <span className="text-right text-sm text-zinc-700 dark:text-zinc-200">
-            时间
-          </span>
-          <div className="col-span-2 grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
-            <span className="text-sm text-zinc-500 dark:text-zinc-400">从</span>
-            <MonthPicker
-              label="开始年月"
-              value={monthFrom}
-              before={monthTo}
-              onChange={setMonthFrom}
-            />
-            <span className="text-sm text-zinc-500 dark:text-zinc-400">到</span>
-            <MonthPicker
-              label="结束年月"
-              value={monthTo}
-              after={monthFrom}
-              onChange={setMonthTo}
-            />
-          </div>
-        </div>
-      </section>
-      <nav className="mb-4 flex flex-wrap gap-2" aria-label="供应商评价">
-        {(
-          [
-            ['supplier-inspect', '到货检验'],
-            ['supplier-timeliness', '到货及时'],
-            ['supplier-aftersale', '售后质量'],
-            ['supplier-quadrant', '四象限矩阵'],
-            ['supplier-scorecard', '综合评分'],
-            ['supplier-risk', '风险预警'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className="rounded-full border border-zinc-200 bg-white px-3 py-1 text-sm text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-            onClick={() =>
-              document.getElementById(id)?.scrollIntoView({
-                behavior: 'smooth',
-                block: 'start',
-              })
-            }
-          >
-            {label}
-          </button>
-        ))}
+      <nav className="mb-4 flex flex-wrap gap-2" aria-label="供应商评价面板">
+        {SUPPLIER_PANELS.map((panel) => {
+          const checked = isVisible(panel.id);
+          return (
+            <label
+              key={panel.id}
+              className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors ${
+                checked
+                  ? 'border-[var(--buzz-green)]/60 bg-[var(--buzz-green)]/12 text-[var(--buzz-green)]'
+                  : 'border-white/15 bg-black/25 text-[var(--buzz-silver)] hover:bg-white/10'
+              }`}
+            >
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-[var(--buzz-green)]"
+                checked={checked}
+                disabled={!visibilityReady}
+                onChange={() => togglePanel(panel.id)}
+              />
+              {panel.label}
+            </label>
+          );
+        })}
       </nav>
-      <section id="supplier-inspect" className="scroll-mt-24">
-        <header className="mb-4">
-          <h1 className="text-lg font-medium">到货检验分析</h1>
-        </header>
-        {!sessionId ? (
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            请先点击右上角「连接金蝶」完成登录。
-          </p>
-        ) : null}
-        {sessionId && loading && lines == null ? (
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            正在加载检验单…
-          </p>
-        ) : null}
-        {error ? (
-          <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
-        ) : null}
-        {sessionId && lines != null ? (
-          <DashboardGrid
-            storageKey={LAYOUT_KEY}
-            widgets={WIDGETS}
-            defaultLayout={DEFAULT_LAYOUT}
-            render={renderBody}
-          />
-        ) : null}
-      </section>
-      <TimelinessPanel
-        sessionId={sessionId}
-        supplier={supplier}
-        supplierOp={supplierOp}
-        monthFrom={monthFrom}
-        monthTo={monthTo}
-        months={months}
-        today={today}
-        onCatalog={handleArrivalCatalog}
-        onArrivalState={handleArrival}
-      />
-      <AftersaleQualityPanel
-        supplier={supplier}
-        supplierOp={supplierOp}
-        monthFrom={monthFrom}
-        monthTo={monthTo}
-        onCatalog={handleCatalog}
-      />
-      <QuadrantPanel
-        portraits={portraits}
-        ready={insightsReady}
-        loading={insightsLoading}
-      />
-      <ScorecardPanel
-        portraits={portraits}
-        ready={insightsReady}
-        loading={insightsLoading}
-      />
-      <RiskPanel
-        portraits={portraits}
-        ready={insightsReady}
-        loading={insightsLoading}
-      />
+      {isVisible('inspect') ? (
+        <section id="supplier-inspect" className="scroll-mt-24">
+          <header className="mb-4 flex items-center justify-between">
+            <h1 className="text-lg font-medium">到货检验分析</h1>
+            <PanelFilterButton
+              filter={inspectFilter}
+              suppliers={supplierOptions}
+              active={filterActive(inspectFilter)}
+              onChange={setInspectFilter}
+            />
+          </header>
+          {!sessionId ? (
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              请先点击右上角「连接金蝶」完成登录。
+            </p>
+          ) : null}
+          {sessionId && loading && lines == null ? (
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              正在加载检验单…
+            </p>
+          ) : null}
+          {error ? (
+            <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+          ) : null}
+          {sessionId && lines != null ? (
+            <DashboardGrid
+              storageKey={LAYOUT_KEY}
+              widgets={WIDGETS}
+              defaultLayout={DEFAULT_LAYOUT}
+              render={renderBody}
+            />
+          ) : null}
+        </section>
+      ) : null}
+      <div className={isVisible('timeliness') ? undefined : 'hidden'}>
+        <TimelinessPanel
+          sessionId={sessionId}
+          supplier={timelinessFilter.supplier}
+          supplierOp={timelinessFilter.supplierOp}
+          monthFrom={timelinessFilter.monthFrom}
+          monthTo={timelinessFilter.monthTo}
+          months={months}
+          today={today}
+          onCatalog={handleArrivalCatalog}
+          onArrivalState={handleArrival}
+          filterSlot={
+            <PanelFilterButton
+              filter={timelinessFilter}
+              suppliers={supplierOptions}
+              active={filterActive(timelinessFilter)}
+              onChange={setTimelinessFilter}
+            />
+          }
+        />
+      </div>
+      <div className={isVisible('aftersale') ? undefined : 'hidden'}>
+        <AftersaleQualityPanel
+          supplier={aftersaleFilter.supplier}
+          supplierOp={aftersaleFilter.supplierOp}
+          monthFrom={aftersaleFilter.monthFrom}
+          monthTo={aftersaleFilter.monthTo}
+          onCatalog={handleCatalog}
+          filterSlot={
+            <PanelFilterButton
+              filter={aftersaleFilter}
+              suppliers={supplierOptions}
+              active={filterActive(aftersaleFilter)}
+              onChange={setAftersaleFilter}
+            />
+          }
+        />
+      </div>
+      {isVisible('quadrant') ? (
+        <QuadrantPanel
+          portraits={portraits}
+          ready={insightsReady}
+          loading={insightsLoading}
+        />
+      ) : null}
+      {isVisible('scorecard') ? (
+        <ScorecardPanel
+          portraits={portraits}
+          ready={insightsReady}
+          loading={insightsLoading}
+        />
+      ) : null}
+      {isVisible('risk') ? (
+        <RiskPanel
+          portraits={portraits}
+          ready={insightsReady}
+          loading={insightsLoading}
+        />
+      ) : null}
     </div>
   );
 }

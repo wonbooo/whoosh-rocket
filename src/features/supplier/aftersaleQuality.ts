@@ -9,13 +9,18 @@ const REQUIRED_COLUMNS = [
   ['solution', '处理方案'],
   ['companyPay', '我司赔付金额'],
   ['factoryPay', '厂家赔付金额'],
-  ['category', '产品问题大类'],
   ['registeredAt', '登记日期'],
 ] as const;
 
-type ColumnKey = (typeof REQUIRED_COLUMNS)[number][0];
+const CATEGORY_LABELS = ['问题大类', '产品问题大类'] as const;
+const LEGACY_MONTH_TOKENS = new Set(['旧系统', '无', '未知']);
+
+type ColumnKey =
+  (typeof REQUIRED_COLUMNS)[number][0] | 'category' | 'issue' | 'description';
 
 const MISSING_TOKENS = new Set(['-', '—', '–', '－', '/', '／']);
+const UNIT_SUFFIX =
+  /(?:个|箱|盒|罐|包|袋|件|瓶|支|条|份|只|片|杯|桶|提|组|套|台|张|卷|板|双|对|根|块|颗|粒|枚|本|册)$/;
 
 export interface ComplaintEvent {
   supplier: string;
@@ -24,12 +29,23 @@ export interface ComplaintEvent {
   factoryPay: number | null;
   category: string;
   pending: boolean;
+  issue?: string;
+  description?: string;
+  keywords?: string[];
 }
 
 export interface AftersaleMonth {
   month: string;
   events: ComplaintEvent[];
   sheet?: AftersaleSheet;
+}
+
+export interface AftersaleUpload {
+  months: AftersaleMonth[];
+  skipped: {
+    noDate: number;
+    noSupplier: number;
+  };
 }
 
 export interface AftersaleSheet {
@@ -66,7 +82,7 @@ export function normalizeSupplier(raw: string): string {
 
 export function parseAftersaleQualityWorkbook(
   data: ArrayBuffer | Uint8Array,
-): AftersaleMonth {
+): AftersaleUpload {
   let workbook: XLSX.WorkBook;
   try {
     workbook = XLSX.read(data, { type: 'array' });
@@ -155,42 +171,83 @@ export async function saveAftersaleMonth(
   record: PersistedRecord,
   month: AftersaleMonth,
 ): Promise<AftersaleMonth[]> {
+  return saveAftersaleMonths(record, [month]);
+}
+
+export async function saveAftersaleMonths(
+  record: PersistedRecord,
+  uploads: AftersaleMonth[],
+): Promise<AftersaleMonth[]> {
+  const replaced = new Set(uploads.map((item) => item.month));
   const next = [
-    ...loadAftersaleMonths(record).filter((item) => item.month !== month.month),
-    month,
+    ...loadAftersaleMonths(record).filter((item) => !replaced.has(item.month)),
+    ...uploads,
   ].sort((left, right) => left.month.localeCompare(right.month));
   await record.set(STORAGE_KEY, JSON.stringify(next));
   return next;
 }
 
-function parseSheet(sheet: XLSX.WorkSheet): AftersaleMonth {
+function normalizeHeader(label: string): string {
+  return label.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')');
+}
+
+function parseSheet(sheet: XLSX.WorkSheet): AftersaleUpload {
   const range = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1');
-  const headers: string[] = [];
-  const displayHeaders: string[] = [];
-  for (let column = range.s.c; column <= range.e.c; column += 1) {
-    const label = cellString(readCell(sheet, 1, column)).trim();
-    displayHeaders[column] = label;
-    headers[column] = label.replace(/\s+/g, '');
-  }
+  const {
+    row: headerRow,
+    displayHeaders,
+    headers,
+  } = findHeaderRow(sheet, range);
   const columns = new Map<ColumnKey, number>();
   const missing: string[] = [];
   for (const [key, label] of REQUIRED_COLUMNS) {
-    const index = headers.findIndex((header) => header === label);
+    const normalized = normalizeHeader(label);
+    const index = headers.findIndex((header) => header === normalized);
     if (index < 0) {
       missing.push(label);
     } else {
       columns.set(key, index);
     }
   }
+  const categoryIndex = headers.findIndex((header) =>
+    CATEGORY_LABELS.some((label) => normalizeHeader(label) === header),
+  );
+  if (categoryIndex < 0) {
+    missing.push('问题大类');
+  } else {
+    columns.set('category', categoryIndex);
+  }
+  const issueIndex = headers.findIndex(
+    (header) => header === normalizeHeader('问题小类'),
+  );
+  if (issueIndex >= 0) {
+    columns.set('issue', issueIndex);
+  }
+  const descriptionIndex = headers.findIndex((header) =>
+    header.startsWith(normalizeHeader('问题描述')),
+  );
+  if (descriptionIndex >= 0) {
+    columns.set('description', descriptionIndex);
+  }
   if (missing.length > 0) {
     throw new Error(`Excel 表头需包含${missing.join('、')}。`);
   }
 
-  const events: ComplaintEvent[] = [];
-  const sheetRows: string[][] = [];
-  const months = new Set<string>();
-  for (let row = 2; row <= range.e.r; row += 1) {
+  const skipped = { noDate: 0, noSupplier: 0 };
+  const grouped = new Map<
+    string,
+    { events: ComplaintEvent[]; rows: string[][] }
+  >();
+  for (let row = headerRow + 1; row <= range.e.r; row += 1) {
     if (rowIsEmpty(sheet, row, range)) {
+      continue;
+    }
+    const result = readEvent(sheet, row, columns);
+    if (result.kind === 'empty') {
+      continue;
+    }
+    if (result.kind === 'skip') {
+      skipped[result.reason] += 1;
       continue;
     }
     const cells: string[] = [];
@@ -201,40 +258,83 @@ function parseSheet(sheet: XLSX.WorkSheet): AftersaleMonth {
           .trim(),
       );
     }
-    sheetRows.push(cells);
-    const event = readEvent(sheet, row, columns);
-    if (!event) {
-      continue;
+    let bucket = grouped.get(result.month);
+    if (!bucket) {
+      bucket = { events: [], rows: [] };
+      grouped.set(result.month, bucket);
     }
-    events.push(event.event);
-    months.add(event.month);
+    bucket.events.push(result.event);
+    bucket.rows.push(cells);
   }
-  if (events.length === 0) {
+  if (grouped.size === 0) {
     throw new Error('Excel 没有客诉数据。');
   }
-  if (months.size !== 1) {
-    throw new Error(
-      `一份表格只能包含一个年月，当前有 ${[...months].sort().join('、')}。`,
-    );
-  }
-  return {
-    month: [...months][0] ?? '',
-    events,
-    sheet: trimSheet(displayHeaders, sheetRows),
-  };
+  const months = [...grouped.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([month, bucket]) => ({
+      month,
+      events: bucket.events,
+      sheet: trimSheet(displayHeaders, bucket.rows),
+    }));
+  return { months, skipped };
 }
+
+function findHeaderRow(
+  sheet: XLSX.WorkSheet,
+  range: XLSX.Range,
+): { row: number; headers: string[]; displayHeaders: string[] } {
+  let candidate: {
+    row: number;
+    headers: string[];
+    displayHeaders: string[];
+  } | null = null;
+  for (let row = range.s.r; row <= range.e.r; row += 1) {
+    const displayHeaders: string[] = [];
+    const headers: string[] = [];
+    for (let column = range.s.c; column <= range.e.c; column += 1) {
+      const label = cellString(readCell(sheet, row, column)).trim();
+      displayHeaders[column] = label;
+      headers[column] = normalizeHeader(label);
+    }
+    const hasSupplier = headers.includes('厂家');
+    const hasQuantity = headers.includes('数量(个)');
+    if (hasSupplier && hasQuantity) {
+      return { row, headers, displayHeaders };
+    }
+    if (!candidate && hasSupplier) {
+      candidate = { row, headers, displayHeaders };
+    }
+  }
+  if (candidate) {
+    return candidate;
+  }
+  throw new Error(
+    'Excel 表头需包含厂家、数量（个）、处理方案、我司赔付金额、厂家赔付金额、登记日期、问题大类。',
+  );
+}
+
+type RowResult =
+  | { kind: 'event'; event: ComplaintEvent; month: string }
+  | { kind: 'skip'; reason: 'noDate' | 'noSupplier' }
+  | { kind: 'empty' };
 
 function readEvent(
   sheet: XLSX.WorkSheet,
   row: number,
   columns: Map<ColumnKey, number>,
-): { event: ComplaintEvent; month: string } | null {
+): RowResult {
   const supplierCell = readCell(sheet, row, columns.get('supplier') ?? -1);
   const quantityCell = readCell(sheet, row, columns.get('quantity') ?? -1);
   const solutionCell = readCell(sheet, row, columns.get('solution') ?? -1);
   const companyCell = readCell(sheet, row, columns.get('companyPay') ?? -1);
   const factoryCell = readCell(sheet, row, columns.get('factoryPay') ?? -1);
   const categoryCell = readCell(sheet, row, columns.get('category') ?? -1);
+  const issueCell = readCell(sheet, row, columns.get('issue') ?? -1);
+  const descriptionCell = readCell(
+    sheet,
+    row,
+    columns.get('description') ?? -1,
+  );
   const dateCell = readCell(sheet, row, columns.get('registeredAt') ?? -1);
   const supplier = normalizeSupplier(cellString(supplierCell));
   const quantityText = cellString(quantityCell).trim();
@@ -242,6 +342,8 @@ function readEvent(
   const companyText = cellString(companyCell).trim();
   const factoryText = cellString(factoryCell).trim();
   const category = firstSegment(categoryCell);
+  const issue = optionalText(issueCell);
+  const description = optionalText(descriptionCell).slice(0, 300);
   const dateText = cellString(dateCell).trim();
   if (
     !supplier &&
@@ -256,19 +358,17 @@ function readEvent(
     !numericValue(factoryCell) &&
     !numericValue(dateCell)
   ) {
-    return null;
+    return { kind: 'empty' };
+  }
+  const month = yearMonth(dateCell);
+  if (!month) {
+    return { kind: 'skip', reason: 'noDate' };
   }
   if (!supplier) {
-    throw new Error(`第 ${row + 1} 行缺少厂家。`);
-  }
-  let month = '';
-  try {
-    month = yearMonth(dateCell);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : '登记日期无效';
-    throw new Error(`第 ${row + 1} 行${message}。`);
+    return { kind: 'skip', reason: 'noSupplier' };
   }
   return {
+    kind: 'event',
     month,
     event: {
       supplier,
@@ -277,8 +377,18 @@ function readEvent(
       factoryPay: parseAmount(factoryCell, row, '厂家赔付金额'),
       category,
       pending: solutionText === '待跟进',
+      ...(issue ? { issue } : {}),
+      ...(description ? { description } : {}),
     },
   };
+}
+
+function optionalText(cell: RawCell): string {
+  const text = cellString(cell).replace(/\r?\n/g, ' ').trim();
+  if (!text || MISSING_TOKENS.has(text)) {
+    return '';
+  }
+  return text;
 }
 
 function summarizeSupplier(
@@ -359,6 +469,25 @@ function toCents(value: number): number {
   return Math.round(value * 100);
 }
 
+function numericText(line: string): number | null {
+  const cleaned = line.replace(/,/g, '').trim();
+  if (!cleaned) {
+    return null;
+  }
+  const direct = Number(cleaned);
+  if (Number.isFinite(direct)) {
+    return direct;
+  }
+  const stripped = cleaned.replace(UNIT_SUFFIX, '').trim();
+  if (stripped && stripped !== cleaned) {
+    const value = Number(stripped);
+    if (Number.isFinite(value)) {
+      return value;
+    }
+  }
+  return null;
+}
+
 function parseQuantity(cell: RawCell, row: number): number | null {
   if (typeof cell.value === 'number' && Number.isFinite(cell.value)) {
     return cell.value;
@@ -376,8 +505,8 @@ function parseQuantity(cell: RawCell, row: number): number | null {
     if (MISSING_TOKENS.has(line)) {
       continue;
     }
-    const value = Number(line.replace(/,/g, ''));
-    if (!Number.isFinite(value)) {
+    const value = numericText(line);
+    if (value == null) {
       throw new Error(`第 ${row + 1} 行数量无效。`);
     }
     numbers.push(value);
@@ -405,8 +534,8 @@ function parseAmount(cell: RawCell, row: number, label: string): number | null {
     if (MISSING_TOKENS.has(line)) {
       continue;
     }
-    const value = Number(line.replace(/,/g, ''));
-    if (!Number.isFinite(value)) {
+    const value = numericText(line);
+    if (value == null) {
       throw new Error(`第 ${row + 1} 行${label}无效。`);
     }
     numbers.push(value);
@@ -417,7 +546,7 @@ function parseAmount(cell: RawCell, row: number, label: string): number | null {
   return toCents(numbers.reduce((sum, value) => sum + value, 0)) / 100;
 }
 
-function yearMonth(cell: RawCell): string {
+function yearMonth(cell: RawCell): string | null {
   if (cell.value instanceof Date && !Number.isNaN(cell.value.getTime())) {
     return formatMonth(cell.value.getFullYear(), cell.value.getMonth() + 1);
   }
@@ -427,6 +556,9 @@ function yearMonth(cell: RawCell): string {
     return formatMonth(date.getUTCFullYear(), date.getUTCMonth() + 1);
   }
   const text = cellString(cell).trim();
+  if (!text || MISSING_TOKENS.has(text) || LEGACY_MONTH_TOKENS.has(text)) {
+    return null;
+  }
   const match = text.match(/^(\d{4})[./\-年](\d{1,2})/);
   if (!match) {
     throw new Error('登记日期无效');

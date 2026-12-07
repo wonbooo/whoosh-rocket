@@ -5,11 +5,13 @@ import { vi } from 'vitest';
 import { seriesGradient } from '@/features/supplier/AftersaleCharts';
 import { AftersaleQualityPanel } from '@/features/supplier/AftersaleQualityPanel';
 import {
+  aftersalePreview,
   complaintBars,
   factoryPaySlices,
   loadAftersaleMonths,
   parseAftersaleQualityWorkbook,
   saveAftersaleMonth,
+  saveAftersaleMonths,
   supplierSummaries,
   type ComplaintEvent,
 } from '@/features/supplier/aftersaleQuality';
@@ -240,6 +242,101 @@ function workbookBytes(rows: unknown[][], extraSheet = true): Uint8Array {
   );
 }
 
+const CLEANED_HEADERS = [
+  '登记日期',
+  '反馈人',
+  '经销商',
+  '渠道/平台',
+  '产品名称',
+  '口味/规格',
+  '数量（个）',
+  'ERP商品编码',
+  '厂家',
+  '商品条码',
+  '生产日期',
+  '商品大类',
+  '生产日期（历史字段）',
+  '问题描述（可备注产品名称规格+问题）',
+  '处理方案',
+  '备注',
+  '我司赔付金额',
+  '厂家赔付金额',
+  '罚款',
+  '问题凭证',
+  '问题大类',
+  '问题小类',
+  '责任判定',
+  '其他情况内容补充描述',
+  '平台/店铺',
+  '买家账号',
+  '订单编号（历史字段）',
+  '任务描述（历史字段）',
+  '附件（历史字段）',
+  '问题类型（历史字段）',
+  '产品包装或者快递纸箱图片（历史字段）',
+  '自动编号（历史字段）',
+];
+
+function cleanedWorkbookBytes(): Uint8Array {
+  const sheet = XLSX.utils.json_to_sheet(
+    [
+      {
+        登记日期: '2025-05-16',
+        厂家: '甲公司',
+        '数量（个）': 5,
+        处理方案: '退货退款',
+        问题大类: '设备包装',
+        问题小类: '漏气',
+        我司赔付金额: 50,
+        厂家赔付金额: 50,
+        责任判定: '厂家问题',
+      },
+      {
+        登记日期: '2026-09-04',
+        厂家: '甲公司XLS',
+        '数量（个）': 8,
+        处理方案: '待跟进',
+        问题大类: '产品变质',
+        问题小类: '结块',
+        '问题描述（可备注产品名称规格+问题）': '客户反馈产品结块',
+        罚款: 100,
+        责任判定: '厂家问题',
+      },
+      {
+        登记日期: '旧系统',
+        厂家: '乙公司',
+        '数量（个）': 3,
+        处理方案: '其他',
+        问题大类: '设备包装',
+      },
+      {
+        登记日期: '2026-09-05',
+        厂家: '',
+        '数量（个）': 2,
+        处理方案: '退款',
+        问题大类: '设备包装',
+      },
+      {
+        登记日期: '2026-09-06',
+        厂家: '甲公司',
+        '数量（个）': '4盒',
+        处理方案: '退款',
+        问题大类: '设备包装',
+        问题小类: '开胶',
+        我司赔付金额: 20,
+        厂家赔付金额: 20,
+        责任判定: '厂家问题',
+      },
+    ],
+    { header: CLEANED_HEADERS },
+  );
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, '售后问题登记表');
+  return new Uint8Array(
+    XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as Uint8Array,
+  );
+}
+
 function fileFrom(bytes: Uint8Array, name: string): File {
   const buffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buffer).set(bytes);
@@ -300,16 +397,17 @@ describe('aftersale quality workbook', () => {
     const parsed = parseAftersaleQualityWorkbook(
       workbookBytes(acceptanceRows()),
     );
-    expect(parsed.month).toBe('2026-09');
-    expect(parsed.events).toHaveLength(25);
-    expect(parsed.events.map((event) => event.supplier)).not.toContain(
+    const september = parsed.months[0];
+    expect(september?.month).toBe('2026-09');
+    expect(september?.events).toHaveLength(25);
+    expect(september?.events.map((event) => event.supplier)).not.toContain(
       '某经销商',
     );
-    expect(parsed.events.map((event) => event.supplier)).not.toContain(
+    expect(september?.events.map((event) => event.supplier)).not.toContain(
       '不应读到的厂家',
     );
 
-    const rows = supplierSummaries(parsed.events);
+    const rows = supplierSummaries(september?.events ?? []);
     expect(rows.map((row) => row.supplier)).toEqual([
       '禾胜禾（福建）食品有限公司',
       '临沂宏旭食品有限公司',
@@ -412,7 +510,7 @@ describe('aftersale quality workbook', () => {
         false,
       ),
     );
-    const rows = supplierSummaries(parsed.events);
+    const rows = supplierSummaries(parsed.months[0]?.events ?? []);
     expect(rows.map((row) => row.supplier)).toEqual([
       '禾胜禾（福建）食品有限公司XLS',
       '禾胜禾（福建）食品有限公司',
@@ -444,35 +542,39 @@ describe('aftersale quality workbook', () => {
       false,
     );
     const parsed = parseAftersaleQualityWorkbook(bytes);
-    expect(parsed.month).toBe('2026-09');
-    const row = supplierSummaries(parsed.events)[0];
+    expect(parsed.months[0]?.month).toBe('2026-09');
+    const row = supplierSummaries(parsed.months[0]?.events ?? [])[0];
     expect(row?.quantity).toBe(1117);
     expect(row?.companyPayText).toBe('1234.50');
     expect(row?.factoryPayText).toBe('617.25');
     expect(row?.payRateText).toBe('50.00%');
   });
 
-  it('rejects a workbook that mixes months or drops a required column', () => {
-    expect(() =>
-      parseAftersaleQualityWorkbook(
-        workbookBytes([
-          line({
-            supplier: '甲公司',
-            qty: 1,
-            category: '设备包装',
-            solution: '退款',
-            date: '2026-09-01',
-          }),
-          line({
-            supplier: '甲公司',
-            qty: 1,
-            category: '设备包装',
-            solution: '退款',
-            date: '2026-10-01',
-          }),
-        ]),
-      ),
-    ).toThrow('一份表格只能包含一个年月');
+  it('splits one workbook into months and still reports a missing column', () => {
+    const parsed = parseAftersaleQualityWorkbook(
+      workbookBytes([
+        line({
+          supplier: '甲公司',
+          qty: 1,
+          category: '设备包装',
+          solution: '退款',
+          date: '2026-09-01',
+        }),
+        line({
+          supplier: '甲公司',
+          qty: 1,
+          category: '设备包装',
+          solution: '退款',
+          date: '2026-10-01',
+        }),
+      ]),
+    );
+    expect(parsed.months.map((item) => item.month)).toEqual([
+      '2026-09',
+      '2026-10',
+    ]);
+    expect(parsed.months.map((item) => item.events.length)).toEqual([1, 1]);
+    expect(parsed.skipped).toEqual({ noDate: 0, noSupplier: 0 });
     const sheet = XLSX.utils.aoa_to_sheet([
       ['标题'],
       ['厂家', '数量（个）'],
@@ -484,6 +586,38 @@ describe('aftersale quality workbook', () => {
       XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as Uint8Array,
     );
     expect(() => parseAftersaleQualityWorkbook(bytes)).toThrow('处理方案');
+  });
+
+  it('reads the cleaned registry with headers on the first row', () => {
+    const parsed = parseAftersaleQualityWorkbook(cleanedWorkbookBytes());
+    expect(parsed.months.map((item) => item.month)).toEqual([
+      '2025-05',
+      '2026-09',
+    ]);
+    expect(parsed.months.map((item) => item.events.length)).toEqual([1, 2]);
+    expect(parsed.skipped).toEqual({ noDate: 1, noSupplier: 1 });
+
+    const september = parsed.months[1];
+    const summary = supplierSummaries(september?.events ?? []);
+    expect(summary.map((row) => row.supplier).sort()).toEqual([
+      '甲公司',
+      '甲公司XLS',
+    ]);
+    expect(summary.map((row) => row.categories).sort()).toEqual([
+      '产品变质 1个',
+      '设备包装 1个',
+    ]);
+    expect(summary.find((row) => row.supplier === '甲公司')?.quantity).toBe(4);
+    const detailed = september?.events.find(
+      (item) => item.supplier === '甲公司XLS',
+    );
+    expect(detailed?.issue).toBe('结块');
+    expect(detailed?.description).toBe('客户反馈产品结块');
+
+    const preview = aftersalePreview(september!);
+    expect(preview.headers).toContain('罚款');
+    expect(preview.headers).toContain('问题小类');
+    expect(preview.rows).toHaveLength(2);
   });
 
   it('overwrites the same month and keeps other months', async () => {
@@ -513,6 +647,28 @@ describe('aftersale quality workbook', () => {
     expect(loadAftersaleMonths(record)).toEqual([
       { month: '2026-09', events: [replacement] },
       { month: '2026-10', events: [october] },
+    ]);
+  });
+
+  it('saves every month from one upload and keeps earlier months', async () => {
+    const record = memoryRecord();
+    const base: ComplaintEvent = {
+      supplier: '甲公司',
+      quantity: 1,
+      companyPay: 1,
+      factoryPay: 1,
+      category: '设备包装',
+      pending: false,
+    };
+    await saveAftersaleMonth(record, { month: '2026-08', events: [base] });
+    await saveAftersaleMonths(record, [
+      { month: '2026-09', events: [{ ...base, supplier: '乙公司' }] },
+      { month: '2026-10', events: [{ ...base, supplier: '丙公司' }] },
+    ]);
+    expect(loadAftersaleMonths(record).map((item) => item.month)).toEqual([
+      '2026-08',
+      '2026-09',
+      '2026-10',
     ]);
   });
 });
@@ -681,5 +837,31 @@ describe('AftersaleQualityPanel', () => {
     );
     expect(click).toHaveBeenCalledTimes(1);
     click.mockRestore();
+  });
+
+  it('scrolls the uploaded sheet sideways instead of squeezing its columns', async () => {
+    const record = memoryRecord();
+    render(<MonthHost record={record} />);
+    fireEvent.change(screen.getByLabelText('上传售后问题登记表'), {
+      target: {
+        files: [fileFrom(workbookBytes(acceptanceRows()), '2026-09.xlsx')],
+      },
+    });
+    await screen.findByRole('cell', { name: '禾胜禾（福建）食品有限公司' });
+
+    fireEvent.click(screen.getByRole('button', { name: '上传 Excel' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /2026-09/ }));
+    const table = within(dialog).getByRole('table');
+    expect(table.className).toContain('w-max');
+    expect(table.parentElement?.className).toContain('overflow-auto');
+    const description = within(table).getByRole('columnheader', {
+      name: '历史字段备注',
+    });
+    expect(description.className).toContain('whitespace-normal');
+    expect(description.className).not.toContain('whitespace-nowrap');
+    const firstColumn = within(table).getAllByRole('columnheader')[0];
+    expect(firstColumn?.className).toContain('sticky');
+    expect(firstColumn?.className).toContain('left-0');
   });
 });

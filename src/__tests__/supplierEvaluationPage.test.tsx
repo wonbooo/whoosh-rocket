@@ -78,6 +78,7 @@ afterEach(() => {
   localStorage.removeItem('kingdee');
   localStorage.removeItem('supplier-evaluation-layout-v2');
   localStorage.removeItem('supplier-timeliness-layout');
+  localStorage.removeItem('supplier-evaluation-view:visiblePanels');
   vi.mocked(loadInspectLines).mockReset();
   vi.mocked(loadArrivalSources).mockReset();
   vi.unstubAllGlobals();
@@ -118,6 +119,34 @@ describe('SupplierEvaluationPage', () => {
     expect(loadArrivalSources).not.toHaveBeenCalled();
   });
 
+  it('toggles panels and restores the selection from persistence', async () => {
+    const user = userEvent.setup();
+    render(<SupplierEvaluationPage />);
+
+    const checkboxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(checkboxes).toHaveLength(6);
+    expect(checkboxes.every((checkbox) => checkbox.checked)).toBe(true);
+
+    await user.click(checkboxes[5]!);
+    expect(
+      screen.queryByRole('heading', { name: '供应商风险预警' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: '到货检验分析' }),
+    ).toBeInTheDocument();
+    expect(
+      localStorage.getItem('supplier-evaluation-view:visiblePanels'),
+    ).toContain('inspect');
+    expect(
+      localStorage.getItem('supplier-evaluation-view:visiblePanels'),
+    ).not.toContain('risk');
+
+    const { unmount } = render(<SupplierEvaluationPage />);
+    unmount();
+    render(<SupplierEvaluationPage />);
+    expect(screen.getAllByRole('checkbox')[5]).not.toBeChecked();
+  });
+
   it('shows the rate table and supplier detail', async () => {
     const user = userEvent.setup();
     const months = recentMonths(new Date());
@@ -132,29 +161,25 @@ describe('SupplierEvaluationPage', () => {
       await screen.findByText('近 6 个月没有已审核的采购订单。'),
     ).toBeInTheDocument();
     const title = await screen.findByRole('heading', { name: '到货检验分析' });
+    const inspect = title.closest('section') as HTMLElement;
+    await user.click(within(inspect).getByRole('button', { name: '过滤条件' }));
     const monthFrom = screen.getByRole('combobox', { name: '开始年月' });
     const monthTo = screen.getByRole('combobox', { name: '结束年月' });
-    expect(
-      monthFrom.compareDocumentPosition(title) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(monthFrom).toHaveTextContent(current);
-    expect(monthTo).toHaveTextContent(current);
+    expect(monthFrom).toHaveTextContent('选择年月');
+    expect(monthTo).toHaveTextContent('选择年月');
     expect(
       screen.getByRole('combobox', { name: '供应商比较' }),
     ).toHaveTextContent('包含');
-    expect(screen.getByPlaceholderText('搜索供应商')).toHaveValue('XLS');
+    expect(screen.getByPlaceholderText('搜索供应商')).toHaveValue('');
     expect(screen.getByLabelText('宽限天数')).toHaveValue(2);
     await user.clear(screen.getByPlaceholderText('搜索供应商'));
     await user.tab();
-    const [topFilterLabel] = screen.getAllByText('过滤条件');
-    const topFilter = topFilterLabel?.closest('section') as HTMLElement;
-    expect(topFilter).not.toBeNull();
+    const panelFilter = screen.getByRole('dialog', { name: '面板过滤条件' });
     expect(
-      within(topFilter).queryByRole('button', { name: '添加条件' }),
+      within(panelFilter).queryByRole('button', { name: '添加条件' }),
     ).not.toBeInTheDocument();
     expect(
-      within(topFilter).queryByRole('button', { name: '移除' }),
+      within(panelFilter).queryByRole('button', { name: '移除' }),
     ).not.toBeInTheDocument();
     expect(
       within(
@@ -196,8 +221,7 @@ describe('SupplierEvaluationPage', () => {
       .closest('section') as HTMLElement;
     expect(within(summary).getByText(months[0] ?? '')).toBeInTheDocument();
 
-    const currentLines = lines.filter((line) => line.month === current);
-    const overallText = formatRate(monthOverallRate(currentLines, ''));
+    const overallText = formatRate(monthOverallRate(lines, ''));
     expect(screen.getByTestId('overall-rate')).toHaveTextContent(overallText);
     expect(screen.getByTestId('overall-rate')).toHaveClass('text-red-600');
     expect(screen.queryByText('请选择供应商')).not.toBeInTheDocument();
@@ -216,9 +240,7 @@ describe('SupplierEvaluationPage', () => {
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '甲供' }));
 
-    const supplierOverall = formatRate(
-      monthOverallRate(currentLines, '', '甲供'),
-    );
+    const supplierOverall = formatRate(monthOverallRate(lines, '', '甲供'));
     expect(screen.getByTestId('overall-rate')).toHaveTextContent(
       supplierOverall,
     );
@@ -236,6 +258,9 @@ describe('SupplierEvaluationPage', () => {
 
     const oldest = months[0] ?? '';
     await user.click(monthTo);
+    if (oldest.slice(0, 4) !== current.slice(0, 4)) {
+      await user.click(screen.getByRole('button', { name: '下一年' }));
+    }
     await user.click(screen.getByRole('button', { name: current }));
     await user.click(monthFrom);
     if (oldest.slice(0, 4) !== current.slice(0, 4)) {
@@ -289,6 +314,10 @@ describe('SupplierEvaluationPage', () => {
     useKingdeeStore.getState().setSession('session-1', '测试');
 
     render(<SupplierEvaluationPage />);
+    const inspect = (
+      await screen.findByRole('heading', { name: '到货检验分析' })
+    ).closest('section') as HTMLElement;
+    await user.click(within(inspect).getByRole('button', { name: '过滤条件' }));
     await user.clear(screen.getByPlaceholderText('搜索供应商'));
     await user.tab();
 

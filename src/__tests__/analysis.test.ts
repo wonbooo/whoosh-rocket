@@ -1201,11 +1201,11 @@ describe('analysis storage', () => {
     });
   });
 
-  it('remembers the chosen theme and falls back when it is unknown', () => {
+  it('keeps the light theme and remembers hidden templates', () => {
     const record = memoryRecord();
     expect(loadAnalysisSettings(record).themeId).toBe('default');
     saveAnalysisSettings({ themeId: 'dark' }, record);
-    expect(loadAnalysisSettings(record).themeId).toBe('dark');
+    expect(loadAnalysisSettings(record).themeId).toBe('default');
     record.set('theme', 'no-such-theme');
     expect(loadAnalysisSettings(record).themeId).toBe('default');
     expect(loadAnalysisSettings(record).hiddenTemplateIds).toEqual([]);
@@ -1219,6 +1219,7 @@ describe('analysis storage', () => {
     record.set('hiddenTemplates', '{not json');
     expect(loadAnalysisSettings(record).hiddenTemplateIds).toEqual([]);
     expect(findTheme('no-such-theme').id).toBe('default');
+    expect(findTheme('dark').id).toBe('default');
   });
 });
 

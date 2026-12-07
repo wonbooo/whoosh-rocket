@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AppLayout } from '@/components/shared/AppLayout';
 
 const Home = lazy(() => import('@/pages/Home'));
+const AnalysisHub = lazy(() => import('@/pages/AnalysisHub'));
 const Analysis = lazy(() =>
   import('@/features/analysis/AnalysisPage').then((module) => ({
     default: module.AnalysisPage,
@@ -20,8 +21,13 @@ export const router = createBrowserRouter([
     element: <AppLayout />,
     children: [
       { index: true, element: <Home /> },
-      { path: 'analysis', element: <Analysis /> },
-      { path: 'supplier', element: <SupplierEvaluation /> },
+      { path: 'analysis', element: <AnalysisHub /> },
+      { path: 'analysis/board', element: <Analysis /> },
+      { path: 'analysis/supplier', element: <SupplierEvaluation /> },
+      {
+        path: 'supplier',
+        element: <Navigate to="/analysis/supplier" replace />,
+      },
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },

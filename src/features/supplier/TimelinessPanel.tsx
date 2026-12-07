@@ -118,6 +118,7 @@ export function TimelinessPanel({
   today = new Date(),
   onCatalog,
   onArrivalState,
+  filterSlot,
 }: {
   sessionId?: string | null;
   supplier?: string;
@@ -128,6 +129,7 @@ export function TimelinessPanel({
   today?: Date;
   onCatalog?: (suppliers: string[]) => void;
   onArrivalState?: (state: ArrivalPanelState) => void;
+  filterSlot?: ReactNode;
 }) {
   const [sources, setSources] = useState<ArrivalSources | null>(null);
   const [loading, setLoading] = useState(Boolean(sessionId));
@@ -260,56 +262,55 @@ export function TimelinessPanel({
     <section id="supplier-timeliness" className="mt-8 scroll-mt-24">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-medium">到货及时率</h2>
-        {sessionId ? (
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <label className="flex items-center gap-2">
-              宽限天数
-              <input
-                type="number"
-                min={0}
-                step={1}
-                inputMode="numeric"
-                aria-label="宽限天数"
-                className={`${selectClass} w-20`}
-                value={graceText}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  setGraceText(next);
-                  onArrivalState?.({
-                    sources,
-                    loading,
-                    error,
-                    graceDays: parseGrace(next),
-                    source,
-                  });
-                }}
-              />
-            </label>
-            <label className="flex items-center gap-2">
-              实际到货日期
-              <select
-                aria-label="实际到货日期"
-                className={selectClass}
-                value={source}
-                onChange={(event) => {
-                  const next: ArrivalSource =
-                    event.target.value === 'receive' ? 'receive' : 'instock';
-                  setSource(next);
-                  onArrivalState?.({
-                    sources,
-                    loading,
-                    error,
-                    graceDays: parseGrace(graceText),
-                    source: next,
-                  });
-                }}
-              >
-                <option value="instock">采购入库单</option>
-                <option value="receive">收料通知单</option>
-              </select>
-            </label>
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          {filterSlot}
+          <label className="flex items-center gap-2">
+            宽限天数
+            <input
+              type="number"
+              min={0}
+              step={1}
+              inputMode="numeric"
+              aria-label="宽限天数"
+              className={`${selectClass} w-20`}
+              value={graceText}
+              onChange={(event) => {
+                const next = event.target.value;
+                setGraceText(next);
+                onArrivalState?.({
+                  sources,
+                  loading,
+                  error,
+                  graceDays: parseGrace(next),
+                  source,
+                });
+              }}
+            />
+          </label>
+          <label className="flex items-center gap-2">
+            实际到货日期
+            <select
+              aria-label="实际到货日期"
+              className={selectClass}
+              value={source}
+              onChange={(event) => {
+                const next: ArrivalSource =
+                  event.target.value === 'receive' ? 'receive' : 'instock';
+                setSource(next);
+                onArrivalState?.({
+                  sources,
+                  loading,
+                  error,
+                  graceDays: parseGrace(graceText),
+                  source: next,
+                });
+              }}
+            >
+              <option value="instock">采购入库单</option>
+              <option value="receive">收料通知单</option>
+            </select>
+          </label>
+        </div>
       </div>
       {sessionId ? (
         <FilterConditions filters={filters} onChange={setFilters} />

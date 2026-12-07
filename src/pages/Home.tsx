@@ -1,40 +1,60 @@
 import { useState } from 'react';
-import {
-  Briefcase,
-  ClipboardCheck,
-  FileText,
-  LineChart,
-  Plus,
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Briefcase, Download, FileText, Plus } from 'lucide-react';
+import { AFTERSALE_COLUMNS } from '@/features/aftersale/parseExcel';
 import { AftersaleOrderDialog } from '@/features/aftersale/AftersaleOrderDialog';
 import { PackagingOrderDialog } from '@/features/packaging/PackagingOrderDialog';
 import { SubcontractOrderDialog } from '@/features/subcontract/SubcontractOrderDialog';
+import { SUBCONTRACT_COLUMNS } from '@/features/subcontract/parseExcel';
 import { useToast } from '@/hooks/use-toast';
+import { downloadWorkbook } from '@/lib/downloadWorkbook';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 import { cn } from '@/lib/utils';
+
+const PACKAGING_TEMPLATE = {
+  rows: [
+    ['基础信息', '', '', '明细信息', '', '', '', '', ''],
+    [
+      '供应商',
+      '采购员',
+      '货主',
+      '物料编码',
+      '收货仓库',
+      '申请数量',
+      '货主',
+      '预计入库时间',
+      '保管者',
+    ],
+  ],
+  merges: [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 2 } },
+    { s: { r: 0, c: 3 }, e: { r: 0, c: 8 } },
+  ],
+};
 
 const orderTypes = [
   {
     id: 'subcontract',
     title: '委外下单',
-    formLabel: '委外订单',
     icon: FileText,
     iconClass: 'bg-blue-50 text-blue-600',
+    template: '委外订单模板.xlsx',
+    sheet: () => ({ rows: [Object.values(SUBCONTRACT_COLUMNS)] }),
   },
   {
     id: 'packaging',
     title: '包材下单',
-    formLabel: '入库申请单',
     icon: Briefcase,
     iconClass: 'bg-emerald-50 text-emerald-600',
+    template: '入库申请单模板.xlsx',
+    sheet: () => PACKAGING_TEMPLATE,
   },
   {
     id: 'aftersale',
     title: '售后包材下单',
-    formLabel: '采购申请单',
     icon: Plus,
     iconClass: 'bg-orange-50 text-orange-500',
+    template: '采购申请单模板.xlsx',
+    sheet: () => ({ rows: [Object.values(AFTERSALE_COLUMNS)] }),
   },
 ] as const;
 
@@ -68,62 +88,41 @@ export default function Home() {
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-10">
-      <h1 className="mb-6 flex items-center gap-2 text-lg font-medium">
-        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
-          1
-        </span>
-        选择下单类型
-      </h1>
       <div className="grid gap-4 md:grid-cols-3">
         {orderTypes.map((item) => {
           const Icon = item.icon;
           return (
-            <button
+            <div
               key={item.id}
-              type="button"
-              onClick={() => handleSelect(item)}
-              className={cn(
-                'rounded-xl border border-zinc-200 bg-white p-5 text-left shadow-sm transition-shadow hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800',
-              )}
+              className="buzz-glass relative rounded-xl transition-transform duration-300 hover:scale-[1.03]"
             >
-              <div
-                className={cn(
-                  'mb-4 flex h-10 w-10 items-center justify-center rounded-lg',
-                  item.iconClass,
-                )}
+              <button
+                type="button"
+                aria-label={`下载${item.title}模板`}
+                title="下载 Excel 模板"
+                className="absolute right-3 top-3 z-10 inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                onClick={() => downloadWorkbook(item.template, item.sheet())}
               >
-                <Icon className="h-5 w-5" />
-              </div>
-              <div className="text-base font-semibold">{item.title}</div>
-            </button>
+                <Download className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelect(item)}
+                className="w-full p-5 text-left"
+              >
+                <div
+                  className={cn(
+                    'mb-4 flex h-10 w-10 items-center justify-center rounded-lg',
+                    item.iconClass,
+                  )}
+                >
+                  <Icon className="h-5 w-5" />
+                </div>
+                <div className="text-base font-semibold">{item.title}</div>
+              </button>
+            </div>
           );
         })}
-      </div>
-      <h2 className="mb-6 mt-10 flex items-center gap-2 text-lg font-medium">
-        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
-          2
-        </span>
-        数据分析
-      </h2>
-      <div className="grid gap-4 md:grid-cols-3">
-        <Link
-          to="/analysis"
-          className="rounded-xl border border-zinc-200 bg-white p-5 text-left shadow-sm transition-shadow hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-        >
-          <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
-            <LineChart className="h-5 w-5" />
-          </div>
-          <div className="text-base font-semibold">数据分析</div>
-        </Link>
-        <Link
-          to="/supplier"
-          className="rounded-xl border border-zinc-200 bg-white p-5 text-left shadow-sm transition-shadow hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-        >
-          <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
-            <ClipboardCheck className="h-5 w-5" />
-          </div>
-          <div className="text-base font-semibold">供应商评价</div>
-        </Link>
       </div>
       <AftersaleOrderDialog
         open={aftersaleOpen}

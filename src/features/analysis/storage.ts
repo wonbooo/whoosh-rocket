@@ -9,12 +9,11 @@ import {
   normalizeDataset,
   normalizeSavedTemplate,
 } from '@/features/analysis/normalize';
-import { DEFAULT_THEME_ID, findTheme } from '@/features/analysis/themes';
+import { DEFAULT_THEME_ID } from '@/features/analysis/themes';
 import { createRecord, type PersistedRecord } from '@/lib/persistedRecord';
 
 const DATASETS = 'datasets';
 const DASHBOARDS = 'dashboards';
-const THEME = 'theme';
 const HIDDEN_TEMPLATES = 'hiddenTemplates';
 const SAVED_TEMPLATES = 'savedTemplates';
 
@@ -71,7 +70,7 @@ export function loadAnalysisSettings(
   record: PersistedRecord = createRecord('analysis'),
 ): AnalysisSettings {
   return {
-    themeId: findTheme(record.get(THEME) ?? DEFAULT_THEME_ID).id,
+    themeId: DEFAULT_THEME_ID,
     hiddenTemplateIds: readHiddenTemplateIds(record),
   };
 }
@@ -80,7 +79,6 @@ export function saveAnalysisSettings(
   settings: { themeId: string; hiddenTemplateIds?: string[] },
   record: PersistedRecord = createRecord('analysis'),
 ): void {
-  record.set(THEME, settings.themeId);
   if (settings.hiddenTemplateIds !== undefined) {
     record.set(HIDDEN_TEMPLATES, JSON.stringify(settings.hiddenTemplateIds));
   }

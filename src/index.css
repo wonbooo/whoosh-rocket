@@ -4,50 +4,35 @@
 
 @layer base {
   :root {
-    color-scheme: light;
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.5rem;
-  }
-
-  .dark {
     color-scheme: dark;
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+    --buzz-white: #f2f6fa;
+    --buzz-green: #4cff6a;
+    --buzz-purple-deep: #2a1550;
+    --buzz-purple: #8b5cf6;
+    --buzz-silver: #b9c2cf;
+    --buzz-gold: #ffc93c;
+    --buzz-void: #05030f;
+    --buzz-cyan: #00e5ff;
+    --background: 252 60% 4%;
+    --foreground: 210 33% 97%;
+    --card: 263 56% 12%;
+    --card-foreground: 210 33% 97%;
+    --popover: 263 56% 12%;
+    --popover-foreground: 210 33% 97%;
+    --primary: 132 100% 65%;
+    --primary-foreground: 252 60% 4%;
+    --secondary: 263 40% 22%;
+    --secondary-foreground: 210 33% 97%;
+    --muted: 263 40% 18%;
+    --muted-foreground: 216 15% 77%;
+    --accent: 263 40% 22%;
+    --accent-foreground: 210 33% 97%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 33% 97%;
+    --border: 216 15% 77% / 0.25;
+    --input: 216 15% 77% / 0.3;
+    --ring: 132 100% 65%;
+    --radius: 0.5rem;
   }
 }
 
@@ -57,8 +42,83 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    background: var(--buzz-void);
+    color: hsl(var(--foreground));
+    @apply antialiased;
   }
+}
+
+.buzz-chrome {
+  background: rgb(5 3 15 / 0.2);
+  backdrop-filter: blur(10px);
+  box-shadow: none;
+}
+
+.buzz-glass {
+  background: rgb(0 0 0 / 0.28);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  backdrop-filter: blur(2px);
+}
+
+/* Shared dark-surface compatibility for legacy feature markup. */
+.dark .bg-white,
+.dark .bg-zinc-50,
+.dark .bg-zinc-100 {
+  background-color: rgb(5 3 15 / 0.72) !important;
+}
+
+.dark .bg-zinc-900,
+.dark .bg-zinc-950,
+.dark .bg-zinc-800,
+.dark .bg-zinc-700 {
+  background-color: rgb(5 3 15 / 0.86) !important;
+}
+
+.dark .bg-blue-50,
+.dark .bg-emerald-50,
+.dark .bg-orange-50,
+.dark .bg-violet-50,
+.dark .bg-amber-50,
+.dark .bg-sky-50,
+.dark .bg-rose-50,
+.dark .bg-pink-50 {
+  background-color: rgb(42 21 80 / 0.72) !important;
+}
+
+.dark .text-zinc-900,
+.dark .text-zinc-800 {
+  color: var(--buzz-white) !important;
+}
+
+.dark .text-zinc-700,
+.dark .text-zinc-600 {
+  color: var(--buzz-silver) !important;
+}
+
+.dark .text-zinc-500,
+.dark .text-zinc-400 {
+  color: rgb(242 246 250 / 0.68) !important;
+}
+
+.dark .text-zinc-300,
+.dark .text-zinc-200,
+.dark .text-zinc-100 {
+  color: rgb(242 246 250 / 0.86) !important;
+}
+
+.dark .border-zinc-100,
+.dark .border-zinc-200,
+.dark .border-zinc-300,
+.dark .border-zinc-700,
+.dark .border-zinc-800,
+.dark .border-zinc-900 {
+  border-color: rgb(185 194 207 / 0.22) !important;
+}
+
+.dark .hover\\:bg-zinc-50:hover,
+.dark .hover\\:bg-zinc-100:hover,
+.dark .hover\\:bg-zinc-800:hover {
+  background-color: rgb(139 92 246 / 0.2) !important;
 }
 
 .logo-mark {

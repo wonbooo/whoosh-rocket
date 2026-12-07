@@ -149,10 +149,13 @@ describe('supplier insight modules', () => {
       .spyOn(HTMLInputElement.prototype, 'click')
       .mockImplementation(() => undefined);
     render(<SupplierEvaluationPage />);
-    expect(screen.getByPlaceholderText('搜索供应商')).toHaveValue('XLS');
+    const inspect = screen
+      .getByRole('heading', { name: '到货检验分析' })
+      .closest('section') as HTMLElement;
+    await user.click(within(inspect).getByRole('button', { name: '过滤条件' }));
+    expect(screen.getByPlaceholderText('搜索供应商')).toHaveValue('');
     expect(screen.getByLabelText('宽限天数')).toHaveValue(2);
-    await user.clear(screen.getByPlaceholderText('搜索供应商'));
-    await user.tab();
+    await user.keyboard('{Escape}');
 
     expect(
       await screen.findByRole('heading', { name: '供应商四象限矩阵' }),

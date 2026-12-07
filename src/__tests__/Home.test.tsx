@@ -72,11 +72,10 @@ describe('Home page', () => {
     expect(screen.getByText('委外下单')).toBeInTheDocument();
     expect(screen.getByText('包材下单')).toBeInTheDocument();
     expect(screen.getByText('售后包材下单')).toBeInTheDocument();
-    expect(screen.getByText('供应商评价')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /供应商评价/ })).toHaveAttribute(
-      'href',
-      '/supplier',
-    );
+    expect(
+      screen.queryByRole('link', { name: /供应商评价/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('选择下单类型')).not.toBeInTheDocument();
   });
 
   it('reloads saved connection settings when the dialog opens again', async () => {
@@ -139,7 +138,7 @@ describe('Home page', () => {
     const user = userEvent.setup();
     useKingdeeStore.getState().setSession('session-1', '测试用户');
     renderHome();
-    await user.click(screen.getByRole('button', { name: /售后包材下单/ }));
+    await user.click(screen.getByRole('button', { name: '售后包材下单' }));
     expect(
       screen.getByRole('heading', { name: '售后包材下单' }),
     ).toBeInTheDocument();
@@ -184,7 +183,7 @@ describe('Home page', () => {
     const user = userEvent.setup();
     useKingdeeStore.getState().setSession('session-1', '测试用户');
     renderHome();
-    await user.click(screen.getByRole('button', { name: /委外下单/ }));
+    await user.click(screen.getByRole('button', { name: '委外下单' }));
     expect(
       screen.getByRole('heading', { name: '委外下单' }),
     ).toBeInTheDocument();

@@ -17,7 +17,6 @@ import type { InstantiatedBoard } from '@/features/analysis/templates';
 interface AnalysisStore extends AnalysisState {
   themeId: string;
   hiddenTemplateIds: string[];
-  setTheme: (themeId: string) => void;
   hideTemplate: (id: string) => void;
   deleteTemplate: (id: string) => void;
   saveDataset: (dataset: Dataset) => void;
@@ -49,14 +48,6 @@ function upsert<T extends { id: string }>(items: T[], item: T): T[] {
 export const useAnalysisStore = create<AnalysisStore>((set) => ({
   ...loadAnalysisState(),
   ...loadAnalysisSettings(),
-  setTheme: (themeId) =>
-    set((state) => {
-      saveAnalysisSettings({
-        themeId,
-        hiddenTemplateIds: state.hiddenTemplateIds ?? [],
-      });
-      return { themeId };
-    }),
   hideTemplate: (id) =>
     set((state) => {
       const current = state.hiddenTemplateIds ?? [];

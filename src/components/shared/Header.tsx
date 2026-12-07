@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Cloud, LogOut, Moon, Settings, Sun } from 'lucide-react';
+import { useState } from 'react';
+import { Cloud, LogOut, Settings } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
   formatKingdeeError,
@@ -9,12 +9,9 @@ import {
 import { LogoMark } from '@/components/shared/LogoMark';
 import { SettingsDialog } from '@/components/shared/SettingsDialog';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 import { LicenseImportPage } from '@/features/license/LicenseImportPage';
 import { useLicense } from '@/features/license/LicenseContext';
 import { useToast } from '@/hooks/use-toast';
-import { useAnalysisStore } from '@/features/analysis/store';
-import { findTheme } from '@/features/analysis/themes';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 
 export function Header() {
@@ -30,15 +27,6 @@ export function Header() {
     ),
   );
   const { toast } = useToast();
-  const themeId = useAnalysisStore((state) => state.themeId);
-  const setTheme = useAnalysisStore((state) => state.setTheme);
-  const theme = findTheme(themeId);
-  const dark = theme.dark;
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-    return () => document.documentElement.classList.remove('dark');
-  }, [dark]);
 
   const connected = Boolean(sessionId);
 
@@ -75,7 +63,7 @@ export function Header() {
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b bg-white dark:border-zinc-800 dark:bg-zinc-950">
+    <header className="buzz-chrome pointer-events-auto sticky top-0 z-30">
       <div className="flex h-24 items-center justify-between px-6">
         <Link
           to="/"
@@ -120,7 +108,7 @@ export function Header() {
           ) : (
             <Button
               type="button"
-              className="h-9 rounded-lg bg-blue-600 px-4 text-white shadow-none hover:bg-blue-700"
+              className="h-9 rounded-lg bg-[var(--buzz-green)] px-4 text-[var(--buzz-void)] shadow-none hover:bg-[var(--buzz-green)]/80"
               disabled={connecting}
               onClick={() => {
                 void handleConnect();
@@ -130,20 +118,6 @@ export function Header() {
               {connecting ? '连接中...' : '连接金蝶'}
             </Button>
           )}
-          <Switch
-            checked={dark}
-            aria-label={dark ? '暗色风格' : '默认风格'}
-            title={dark ? '暗色风格，点击切回默认' : '默认风格，点击切换暗色'}
-            onCheckedChange={(checked) =>
-              setTheme(checked ? 'dark' : 'default')
-            }
-          >
-            {dark ? (
-              <Moon className="h-3 w-3" fill="currentColor" />
-            ) : (
-              <Sun className="h-3 w-3" />
-            )}
-          </Switch>
           <Button
             type="button"
             variant="ghost"
