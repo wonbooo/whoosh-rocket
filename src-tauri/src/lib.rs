@@ -13,6 +13,8 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let path =
                 store::database_path(&app.path().app_data_dir().map_err(|err| err.to_string())?);

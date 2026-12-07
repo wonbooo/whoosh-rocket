@@ -8,6 +8,7 @@ import {
 } from '@/apis/kingdee/client';
 import { LogoMark } from '@/components/shared/LogoMark';
 import { SettingsDialog } from '@/components/shared/SettingsDialog';
+import { UpdateButton } from '@/components/shared/UpdateOffer';
 import { Button } from '@/components/ui/button';
 import { LicenseImportPage } from '@/features/license/LicenseImportPage';
 import { useLicense } from '@/features/license/LicenseContext';
@@ -118,6 +119,7 @@ export function Header() {
               {connecting ? '连接中...' : '连接金蝶'}
             </Button>
           )}
+          <UpdateButton />
           <Button
             type="button"
             variant="ghost"

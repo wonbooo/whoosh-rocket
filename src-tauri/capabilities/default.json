@@ -6,6 +6,8 @@
   "permissions": [
     "core:default",
     "allow-freelm",
+    "updater:default",
+    "process:allow-restart",
     {
       "identifier": "http:default",
       "allow": [{ "url": "https://**" }, { "url": "http://**" }]
