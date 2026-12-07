@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { Chart } from '@antv/g2';
 import { chartTheme } from '@/features/analysis/chartTheme';
 import type { NamedValue } from '@/features/supplier/aftersaleQuality';
+import { LIGHT_SERIES } from '@/theme/palette';
+import { useColorMode } from '@/theme/mode';
 
 function isDark(): boolean {
   return document.documentElement.classList.contains('dark');
@@ -22,23 +24,34 @@ const GRADIENTS = [
   ['#FCD34D', '#D97706'],
 ] as const;
 
-export function seriesGradient(index: number, kind: 'pie' | 'bar'): string {
-  const [from, to] = GRADIENTS[index % GRADIENTS.length] ?? GRADIENTS[0];
+const LIGHT_GRADIENTS = LIGHT_SERIES.slice(0, 12).map((to, index) => {
+  const from = LIGHT_SERIES[(index + 7) % LIGHT_SERIES.length] ?? to;
+  return [from, to] as const;
+});
+
+export function seriesGradient(
+  index: number,
+  kind: 'pie' | 'bar',
+  dark = isDark(),
+): string {
+  const colors = dark ? GRADIENTS : LIGHT_GRADIENTS;
+  const [from, to] = colors[index % colors.length] ?? colors[0];
   const angle = kind === 'bar' ? 0 : 90;
   return `l(${angle}) 0:${from} 1:${to}`;
 }
 
-function seriesColor(index: number): string {
-  return GRADIENTS[index % GRADIENTS.length]?.[1] ?? '#2563EB';
+function seriesColor(index: number, dark: boolean): string {
+  const colors = dark ? GRADIENTS : LIGHT_GRADIENTS;
+  return colors[index % colors.length]?.[1] ?? '#087F79';
 }
 
-function fillByName(points: NamedValue[], kind: 'pie' | 'bar') {
+function fillByName(points: NamedValue[], kind: 'pie' | 'bar', dark: boolean) {
   const indexByName = new Map(
     points.map((point, index) => [point.name, index]),
   );
   return (datum: { name?: string }, index: number) => {
     const found = datum?.name ? indexByName.get(datum.name) : undefined;
-    return seriesGradient(found ?? index, kind);
+    return seriesGradient(found ?? index, kind, dark);
   };
 }
 
@@ -83,6 +96,7 @@ function QualityChart({
   kind: 'pie' | 'bar';
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const mode = useColorMode();
   const signature = points
     .map((point) => `${point.name}:${point.value}`)
     .join('|');
@@ -105,7 +119,11 @@ function QualityChart({
       height = nextHeight;
       chart?.destroy();
       chart = new Chart({ container: node, autoFit: true });
-      chart.options(kind === 'pie' ? pieOptions(points) : barOptions(points));
+      chart.options(
+        kind === 'pie'
+          ? pieOptions(points, mode === 'dark')
+          : barOptions(points, mode === 'dark'),
+      );
       void chart.render();
     };
     render();
@@ -115,7 +133,7 @@ function QualityChart({
       observer.disconnect();
       chart?.destroy();
     };
-  }, [kind, points, signature]);
+  }, [kind, mode, points, signature]);
 
   return (
     <div
@@ -127,10 +145,13 @@ function QualityChart({
   );
 }
 
-function pieOptions(points: NamedValue[]): Record<string, unknown> {
+function pieOptions(
+  points: NamedValue[],
+  dark: boolean,
+): Record<string, unknown> {
   return {
     type: 'interval',
-    theme: chartTheme(isDark()),
+    theme: chartTheme(dark),
     data: points,
     coordinate: { type: 'theta', outerRadius: 0.8 },
     transform: [{ type: 'stackY' }],
@@ -138,10 +159,10 @@ function pieOptions(points: NamedValue[]): Record<string, unknown> {
     scale: {
       color: {
         domain: points.map((point) => point.name),
-        range: points.map((_, index) => seriesColor(index)),
+        range: points.map((_, index) => seriesColor(index, dark)),
       },
     },
-    style: { fill: fillByName(points, 'pie') },
+    style: { fill: fillByName(points, 'pie', dark) },
     legend: { color: { position: 'bottom' } },
     axis: false,
     tooltip: {
@@ -151,10 +172,13 @@ function pieOptions(points: NamedValue[]): Record<string, unknown> {
   };
 }
 
-function barOptions(points: NamedValue[]): Record<string, unknown> {
+function barOptions(
+  points: NamedValue[],
+  dark: boolean,
+): Record<string, unknown> {
   return {
     type: 'interval',
-    theme: chartTheme(isDark()),
+    theme: chartTheme(dark),
     data: points,
     coordinate: { transform: [{ type: 'transpose' }] },
     encode: { x: 'name', y: 'value', color: 'name' },
@@ -162,10 +186,10 @@ function barOptions(points: NamedValue[]): Record<string, unknown> {
       x: { domain: points.map((point) => point.name) },
       color: {
         domain: points.map((point) => point.name),
-        range: points.map((_, index) => seriesColor(index)),
+        range: points.map((_, index) => seriesColor(index, dark)),
       },
     },
-    style: { radius: 6, fill: fillByName(points, 'bar') },
+    style: { radius: 6, fill: fillByName(points, 'bar', dark) },
     axis: { x: { title: false }, y: { title: false } },
     legend: false,
     tooltip: {

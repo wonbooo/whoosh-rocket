@@ -128,7 +128,11 @@ export function ChartView({
                 >
                   <th
                     className="sticky top-0 w-12 px-2 py-1.5 text-right font-medium"
-                    style={{ background: palette?.panel ?? '#ffffff' }}
+                    style={{
+                      background:
+                        (dark ? palette?.panel : palette?.panelAlt) ??
+                        '#ECF5F4',
+                    }}
                   >
                     #
                   </th>
@@ -136,7 +140,11 @@ export function ChartView({
                     <th
                       key={index}
                       className="sticky top-0 px-2 py-1.5 font-medium"
-                      style={{ background: palette?.panel ?? '#ffffff' }}
+                      style={{
+                        background:
+                          (dark ? palette?.panel : palette?.panelAlt) ??
+                          '#ECF5F4',
+                      }}
                     >
                       {headers?.find((header) => header.field === column.field)
                         ?.label ?? column.field}

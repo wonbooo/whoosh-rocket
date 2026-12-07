@@ -83,8 +83,8 @@ export function LicenseImportPage({
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-6 text-zinc-900 dark:bg-zinc-950">
-      <div className="w-full max-w-lg rounded-xl border bg-white p-6 text-zinc-900 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+    <div className="flex min-h-screen items-center justify-center bg-background px-6 text-foreground dark:bg-zinc-950">
+      <div className="w-full max-w-lg rounded-xl border bg-card p-6 text-card-foreground shadow-none dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-sm">
         <h1 className="text-lg font-semibold">{title}</h1>
         {description ? (
           <p className="mt-1 text-sm text-zinc-500">{description}</p>

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Chart } from '@antv/g2';
 import { chartTheme } from '@/features/analysis/chartTheme';
+import { useColorMode } from '@/theme/mode';
 import {
   formatQty,
   type LateBar,
@@ -13,10 +14,6 @@ interface StackPoint {
   value: number;
 }
 
-function isDark(): boolean {
-  return document.documentElement.classList.contains('dark');
-}
-
 const LATE_SERIES = ['逾期已交货', '逾期未交货', '准时未交货'] as const;
 const MONTH_SERIES = [
   '准时已交货',
@@ -24,11 +21,18 @@ const MONTH_SERIES = [
   '准时未交货',
   '逾期未交货',
 ] as const;
-const SERIES_COLOR: Record<string, string> = {
+const DARK_SERIES_COLOR: Record<string, string> = {
   准时已交货: '#16A34A',
   逾期已交货: '#EA580C',
   准时未交货: '#0284C7',
   逾期未交货: '#E11D48',
+};
+
+const LIGHT_SERIES_COLOR: Record<string, string> = {
+  准时已交货: '#087F79',
+  逾期已交货: '#C4A574',
+  准时未交货: '#3AA89A',
+  逾期未交货: '#8C6B45',
 };
 
 function lateChartLabel(bars: LateBar[]): string {
@@ -122,6 +126,7 @@ function StackChart({
   horizontal: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const mode = useColorMode();
   const pointsRef = useRef(points);
   const namesRef = useRef(names);
   const seriesRef = useRef(series);
@@ -157,7 +162,7 @@ function StackChart({
         chart = new Chart({ container: node, autoFit: true });
         chart.options({
           type: 'interval',
-          theme: chartTheme(isDark()),
+          theme: chartTheme(mode === 'dark'),
           data: pointsRef.current,
           ...(horizontal
             ? { coordinate: { transform: [{ type: 'transpose' }] } }
@@ -169,7 +174,10 @@ function StackChart({
             color: {
               domain: currentSeries,
               range: currentSeries.map(
-                (item) => SERIES_COLOR[item] ?? '#2563EB',
+                (item) =>
+                  (mode === 'dark' ? DARK_SERIES_COLOR : LIGHT_SERIES_COLOR)[
+                    item
+                  ] ?? '#087F79',
               ),
             },
           },
@@ -193,7 +201,7 @@ function StackChart({
       observer.disconnect();
       chart?.destroy();
     };
-  }, [horizontal, signature]);
+  }, [horizontal, mode, signature]);
 
   return (
     <div

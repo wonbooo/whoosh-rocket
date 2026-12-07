@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chart } from '@antv/g2';
 import { chartTheme } from '@/features/analysis/chartTheme';
+import { useColorMode } from '@/theme/mode';
 import {
   formatAxisRate,
   pointsInOrderRange,
   type QuadrantPoint,
 } from '@/features/supplier/quadrant';
-
-function isDark(): boolean {
-  return document.documentElement.classList.contains('dark');
-}
 
 export function QuadrantChart({
   points,
@@ -23,6 +20,8 @@ export function QuadrantChart({
   xLabel: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const mode = useColorMode();
+  const dark = mode === 'dark';
   const signature = points
     .map(
       (point) =>
@@ -69,7 +68,7 @@ export function QuadrantChart({
       const yMax = Math.max(meanAmount, ...amounts, 1) * 1.2;
       chart.options({
         type: 'view',
-        theme: chartTheme(isDark()),
+        theme: chartTheme(dark),
         scale: {
           x: { domain: [xMin, xMax], nice: false },
           y: { domain: [0, yMax], nice: false },
@@ -95,7 +94,11 @@ export function QuadrantChart({
               { rate: target, amountWan: yMax },
             ],
             encode: { x: 'rate', y: 'amountWan' },
-            style: { stroke: '#64748b', lineDash: [4, 4], lineWidth: 1 },
+            style: {
+              stroke: dark ? '#64748b' : '#58605C',
+              lineDash: [4, 4],
+              lineWidth: 1,
+            },
             tooltip: false,
           },
           {
@@ -105,7 +108,11 @@ export function QuadrantChart({
               { rate: xMax, amountWan: meanAmount },
             ],
             encode: { x: 'rate', y: 'amountWan' },
-            style: { stroke: '#64748b', lineDash: [4, 4], lineWidth: 1 },
+            style: {
+              stroke: dark ? '#64748b' : '#58605C',
+              lineDash: [4, 4],
+              lineWidth: 1,
+            },
             tooltip: false,
           },
           {
@@ -122,9 +129,9 @@ export function QuadrantChart({
             },
             legend: false,
             style: {
-              fill: '#3B82F6',
+              fill: dark ? '#3B82F6' : '#087F79',
               fillOpacity: 0.86,
-              stroke: '#1D4ED8',
+              stroke: dark ? '#1D4ED8' : '#0A5C58',
               lineWidth: 1,
             },
             labels: [
@@ -154,7 +161,7 @@ export function QuadrantChart({
       observer.disconnect();
       chart?.destroy();
     };
-  }, [meanAmount, points, signature, target, visibleKey, xLabel]);
+  }, [dark, meanAmount, points, signature, target, visibleKey, xLabel]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">

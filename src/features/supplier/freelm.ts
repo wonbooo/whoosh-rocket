@@ -14,7 +14,7 @@ export function freelmErrorMessage(error: unknown): string {
       return message.trim();
     }
   }
-  return 'FreeLM 没有响应。';
+  return 'FreeLLMAPI 没有响应。';
 }
 
 export async function completeWithFreelm(input: {
@@ -22,7 +22,7 @@ export async function completeWithFreelm(input: {
   user: string;
 }): Promise<string> {
   if (!isTauriRuntime()) {
-    throw new Error('当前不是桌面端，无法启动应用附带的 FreeLM。');
+    throw new Error('当前不是桌面端，无法启动应用附带的 FreeLLMAPI。');
   }
   return invoke<string>('freelm_complete', {
     baseUrl: '',

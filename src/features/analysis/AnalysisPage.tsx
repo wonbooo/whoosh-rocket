@@ -59,6 +59,7 @@ import {
 import { DETAIL_PAGE_SIZE } from '@/features/analysis/merge';
 import { useAnalysisStore } from '@/features/analysis/store';
 import { findTheme } from '@/features/analysis/themes';
+import { useColorMode } from '@/theme/mode';
 import type { BoardTheme } from '@/features/analysis/themes';
 import { boardExport, parseBoardExport } from '@/features/analysis/normalize';
 import {
@@ -371,7 +372,8 @@ export function AnalysisPage() {
   const deleteDashboard = useAnalysisStore((state) => state.deleteDashboard);
   const applyTemplate = useAnalysisStore((state) => state.applyTemplate);
   const themeId = useAnalysisStore((state) => state.themeId);
-  const theme = findTheme(themeId);
+  const mode = useColorMode();
+  const theme = findTheme(mode === 'light' ? 'paper' : themeId);
 
   const [editing, setEditing] = useState<Dataset | null>(null);
   const [openDashboard, setOpenDashboard] = useState<string | null>(null);
@@ -1732,7 +1734,7 @@ export function DatasetEditor({
         <div className="flex gap-2 md:col-span-2">
           <Button
             type="button"
-            className="bg-blue-600 text-white hover:bg-blue-700"
+            className="bg-[var(--metric)] text-white hover:bg-[var(--metric)]/90 dark:bg-blue-600 dark:hover:bg-blue-700"
             disabled={querying}
             onClick={() => {
               void runPreview(0);

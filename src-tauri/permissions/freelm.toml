@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-freelm"
-description = "Send a supplier risk summary to a local FreeLM endpoint"
+description = "Send a supplier summary to the local FreeLLMAPI router"
 commands.allow = ["freelm_complete"]

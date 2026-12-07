@@ -28,7 +28,6 @@ pub fn run() {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
-            freelm::adopt_existing(app.handle());
             freelm::start_on_launch(app.handle().clone());
             Ok(())
         })
@@ -45,7 +44,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|_app, _event| {});
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                freelm::shutdown();
+            }
+        });
 }
 
 mod freelm;

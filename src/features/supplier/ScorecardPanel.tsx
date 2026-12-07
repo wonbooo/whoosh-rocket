@@ -14,8 +14,7 @@ import {
   type ScoreWeights,
 } from '@/features/supplier/supplierTargets';
 
-const stickyHead =
-  'sticky top-0 z-10 border-b border-zinc-200 bg-white px-2 py-1.5 text-left font-medium dark:border-zinc-800 dark:bg-zinc-900';
+const stickyHead = 'data-head sticky top-0 px-2 py-1.5 text-left font-medium';
 
 const DEFAULT_PERCENT: ScoreWeights = {
   timeliness: DEFAULT_SCORE_WEIGHTS.timeliness * 100,

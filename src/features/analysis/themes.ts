@@ -1,3 +1,5 @@
+import { LIGHT_SERIES } from '@/theme/palette';
+
 export interface BoardTheme {
   id: string;
   name: string;
@@ -48,6 +50,20 @@ export const BOARD_THEMES: BoardTheme[] = [
       '#E9FFB0',
       '#FFFFFF',
     ],
+  },
+  {
+    id: 'paper',
+    name: '浅纸',
+    dark: false,
+    background: '#FFFFFF',
+    panel: '#F6F7F4',
+    panelAlt: '#ECF5F4',
+    border: 'rgba(8, 8, 8, 0.08)',
+    text: '#080808',
+    textMuted: '#58605C',
+    accent: '#087F79',
+    accentText: '#FFFFFF',
+    colors: [...LIGHT_SERIES],
   },
 ];
 

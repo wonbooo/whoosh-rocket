@@ -127,9 +127,10 @@ dist
 # Tauri
 src-tauri/target
 src-tauri/gen
-# Bundled FreeLM runtime, rebuilt by npm run vendor:freelm
+# Bundled FreeLLMAPI router, rebuilt by npm run vendor:freellmapi
+src-tauri/resources/freellmapi/**
+!src-tauri/resources/freellmapi/.gitkeep
 src-tauri/resources/freelm/**
-!src-tauri/resources/freelm/.gitkeep
 # Serverless directories
 .serverless/
 

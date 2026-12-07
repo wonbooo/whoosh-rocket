@@ -5182,6 +5182,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "ed25519-dalek",
+ "getrandom 0.2.17",
  "hostname",
  "log",
  "pbkdf2",

@@ -67,8 +67,7 @@ const DEFAULT_LAYOUT: LayoutItem[] = [
   { i: 'words', x: 0, y: 20, w: 12, h: 10, minW: 4, minH: 6 },
 ];
 
-const stickyHead =
-  'sticky top-0 z-10 border-b border-zinc-200 bg-white px-2 py-1.5 text-left font-medium dark:border-zinc-800 dark:bg-zinc-900';
+const stickyHead = 'data-head sticky top-0 px-2 py-1.5 text-left font-medium';
 
 const WIDE_HEADERS = ['问题描述', '问题凭证', '其他情况', '备注'];
 
@@ -480,7 +479,7 @@ export function AftersaleQualityPanel({
                               {preview.headers.map((header, index) => (
                                 <th
                                   key={`${header}-${index}`}
-                                  className={`sticky top-0 bg-white px-3 py-2 text-left font-medium dark:bg-zinc-900 ${
+                                  className={`data-head sticky px-3 py-2 text-left font-medium ${
                                     index === 0 ? 'left-0 z-20' : 'z-10'
                                   } ${wideColumn(header)}`}
                                 >
@@ -495,7 +494,7 @@ export function AftersaleQualityPanel({
                                 {preview.headers.map((header, column) => (
                                   <td
                                     key={`${item.month}-${rowIndex}-${column}`}
-                                    className={`bg-white px-3 py-1.5 align-top dark:bg-zinc-950 ${
+                                    className={`bg-card px-3 py-1.5 align-top dark:bg-zinc-950 ${
                                       column === 0
                                         ? 'sticky left-0 z-10 whitespace-nowrap'
                                         : ''

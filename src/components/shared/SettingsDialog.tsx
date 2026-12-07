@@ -174,7 +174,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
             </Button>
             <Button
               type="submit"
-              className="rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+              className="rounded-lg bg-[var(--metric)] text-white hover:bg-[var(--metric)]/90 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               disabled={!ready}
             >
               保存

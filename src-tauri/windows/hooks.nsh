@@ -1,6 +1,5 @@
-; Node.js is installed into the app folder while the exe installs, and FreeLM is
-; started right after the files land, so the app opens with the server already
-; running.
+; Node.js is installed into the app folder while the exe installs. FreeLLMAPI
+; is started by the app itself, because it needs the per-install encryption key.
 ; The official MSI installs per-machine (Program Files + HKLM), which fails for
 ; the non-admin current-user installer this app ships. The portable win-x64 zip
 ; has the same node.exe and needs no elevation, so node.exe is pulled out of it.
@@ -8,8 +7,6 @@
 !define NODE_VERSION "v24.22.0"
 !define NODE_ZIP_URL "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-win-x64.zip"
 !define NODE_REG_KEY "Software\Node.js"
-!define FREELM_PORT "4000"
-!define FREELM_API_KEY "freelm"
 
 !macro NSIS_HOOK_PREINSTALL
   ${If} ${FileExists} "$INSTDIR\nodejs\node.exe"
@@ -73,69 +70,11 @@
   ; Older versions put a desktop pet in the login autostart; it is gone now, so
   ; drop the leftover Run value rather than launching the app on every login.
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WhooshRocket"
-
-  nsExec::ExecToStack 'powershell -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:${FREELM_PORT}/health -TimeoutSec 2).StatusCode } catch { 0 }"'
-  Pop $0
-  Pop $1
-  ${If} $1 == "200"
-    DetailPrint "FreeLM is already running, skipping."
-    Goto freelm_done
-  ${EndIf}
-
-  ; Node was installed into the app folder by the pre-install hook; a Node that
-  ; was already on the machine is used as-is.
-  StrCpy $2 "$INSTDIR\nodejs"
-  ${IfNot} ${FileExists} "$2\node.exe"
-    ReadRegStr $2 HKCU "${NODE_REG_KEY}" "InstallPath"
-  ${EndIf}
-  ${If} $2 == ""
-  ${OrIfNot} ${FileExists} "$2\node.exe"
-    ReadRegStr $2 HKLM "${NODE_REG_KEY}" "InstallPath"
-  ${EndIf}
-  ${If} $2 == ""
-  ${OrIfNot} ${FileExists} "$2\node.exe"
-    ReadEnvStr $2 ProgramFiles
-    StrCpy $2 "$2\nodejs"
-  ${EndIf}
-  ${IfNot} ${FileExists} "$2\node.exe"
-    MessageBox MB_ICONEXCLAMATION "已安装 Node.js，但没有找到 node.exe，FreeLM 没能启动。打开应用后会再试一次。"
-    Goto freelm_done
-  ${EndIf}
-
-  StrCpy $3 "$INSTDIR\resources\freelm"
-  ${IfNot} ${FileExists} "$3\node_modules\freelm\bin\freelm.mjs"
-    DetailPrint "FreeLM runtime was not bundled, skipping."
-    Goto freelm_done
-  ${EndIf}
-
-  DetailPrint "Starting FreeLM..."
-  CreateDirectory "$LOCALAPPDATA\${BUNDLEID}"
-  FileOpen $4 "$LOCALAPPDATA\${BUNDLEID}\freelm-start.cmd" w
-  FileWrite $4 "@echo off$\r$\n"
-  FileWrite $4 'cd /d "$3"$\r$\n'
-  FileWrite $4 '"$2\node.exe" "$3\node_modules\freelm\bin\freelm.mjs" serve --host 127.0.0.1 --port ${FREELM_PORT} --api-key ${FREELM_API_KEY} --quiet >> "$LOCALAPPDATA\${BUNDLEID}\freelm.log" 2>&1$\r$\n'
-  FileClose $4
-  ; A detached process survives this installer and keeps serving after it closes.
-  ; wmic is gone from current Windows 11 builds, so PowerShell does the launch.
-  ; The batch file stays on disk because the new shell reads it as it starts.
-  FileOpen $4 "$TEMP\freelm-launch.ps1" w
-  FileWrite $4 "param([string]$$Cmd)$\r$\n"
-  FileWrite $4 "Start-Process -WindowStyle Hidden -FilePath $$Cmd$\r$\n"
-  FileClose $4
-  nsExec::ExecToStack 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$TEMP\freelm-launch.ps1" "$LOCALAPPDATA\${BUNDLEID}\freelm-start.cmd"'
-  Pop $5
-  Pop $6
-  Delete "$TEMP\freelm-launch.ps1"
-  ${If} $5 != 0
-    DetailPrint "FreeLM did not start (exit code $5): $6. The app will start it on launch."
-  ${EndIf}
-
-  freelm_done:
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; The FreeLM server runs detached on this node.exe and would keep the file
-  ; locked; stop the copies that belong to this install before deleting them.
+  ; FreeLLMAPI may be running on the Node unpacked into this install.
+  ; Stop those copies before deleting node.exe.
   FileOpen $0 "$TEMP\node-stop.ps1" w
   FileWrite $0 "param([string]$$Node)$\r$\n"
   FileWrite $0 "Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq $$Node } | Stop-Process -Force -ErrorAction SilentlyContinue$\r$\n"

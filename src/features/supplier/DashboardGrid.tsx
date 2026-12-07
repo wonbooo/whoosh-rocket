@@ -167,7 +167,7 @@ function WidgetCard({
   children: ReactNode;
 }) {
   return (
-    <section className="flex h-full flex-col rounded-xl border border-zinc-200 bg-white p-3 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+    <section className="flex h-full flex-col rounded-xl border border-zinc-200 bg-card p-3 shadow-none dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-sm">
       <div className="widget-drag mb-2 flex cursor-move items-center justify-between">
         <h2 className="text-sm font-medium">{title}</h2>
         <Button
@@ -206,7 +206,7 @@ function ExpandedCard({
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-white p-6 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div className="fixed inset-0 z-40 flex flex-col bg-background p-6 text-foreground dark:bg-zinc-950 dark:text-zinc-100">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-base font-medium">{title}</h2>
         <Button
@@ -220,7 +220,7 @@ function ExpandedCard({
           缩小
         </Button>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-zinc-200 bg-card p-4 dark:border-zinc-800 dark:bg-zinc-900">
         {children}
       </div>
     </div>

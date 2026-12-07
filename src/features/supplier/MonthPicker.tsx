@@ -132,7 +132,7 @@ export function MonthPicker({
                     blocked
                       ? 'cursor-not-allowed rounded-md px-2 py-1.5 text-sm text-zinc-300 dark:text-zinc-600'
                       : active
-                        ? 'rounded-md bg-blue-600 px-2 py-1.5 text-sm text-white'
+                        ? 'rounded-md bg-[var(--metric)] px-2 py-1.5 text-sm text-white dark:bg-blue-600'
                         : 'rounded-md px-2 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800'
                   }
                   onClick={() => {

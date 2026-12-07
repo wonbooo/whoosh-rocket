@@ -4,7 +4,47 @@
 
 @layer base {
   :root {
+    color-scheme: light;
+    --metric: #087f79;
+    --table-head: #ecf5f4;
+    --table-head-foreground: #58605c;
+    --table-line: #e4ebe8;
+    --buzz-white: #080808;
+    --buzz-green: #087f79;
+    --buzz-purple-deep: #ecf5f4;
+    --buzz-purple: #087f79;
+    --buzz-silver: #58605c;
+    --buzz-gold: #c4a574;
+    --buzz-void: #ffffff;
+    --buzz-cyan: #3aa89a;
+    --background: 0 0% 100%;
+    --foreground: 0 0% 3%;
+    --card: 80 16% 96%;
+    --card-foreground: 0 0% 3%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 3%;
+    --primary: 177 88% 26.5%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 80 16% 96%;
+    --secondary-foreground: 0 0% 3%;
+    --muted: 173 31% 94%;
+    --muted-foreground: 150 11% 36%;
+    --accent: 173 31% 94%;
+    --accent-foreground: 177 88% 22%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 154 15% 91%;
+    --input: 154 15% 91%;
+    --ring: 177 88% 26.5%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
     color-scheme: dark;
+    --metric: #4cff6a;
+    --table-head: rgb(5 3 15 / 0.72);
+    --table-head-foreground: rgb(242 246 250 / 0.68);
+    --table-line: rgb(185 194 207 / 0.22);
     --buzz-white: #f2f6fa;
     --buzz-green: #4cff6a;
     --buzz-purple-deep: #2a1550;
@@ -44,17 +84,59 @@
   body {
     background: var(--buzz-void);
     color: hsl(var(--foreground));
+    font-family: 'Noto Sans SC', ui-sans-serif, system-ui, sans-serif;
     @apply antialiased;
   }
 }
 
+@layer components {
+  .data-head {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--table-head);
+    color: var(--table-head-foreground);
+    font-weight: 500;
+    box-shadow: inset 0 -1px 0 var(--table-line);
+  }
+
+  .metric-value {
+    color: var(--metric);
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 600;
+  }
+
+  .dark .metric-value[data-tone='good'] {
+    color: #16a34a;
+  }
+
+  .dark .metric-value[data-tone='bad'] {
+    color: #dc2626;
+  }
+
+  .dark .metric-value[data-tone='empty'] {
+    color: rgb(242 246 250 / 0.68);
+  }
+}
+
 .buzz-chrome {
-  background: rgb(5 3 15 / 0.2);
+  background: rgb(255 255 255 / 0.92);
   backdrop-filter: blur(10px);
-  box-shadow: none;
+  box-shadow: inset 0 -1px 0 rgb(8 8 8 / 0.06);
 }
 
 .buzz-glass {
+  background: #f6f7f4;
+  border: 1px solid transparent;
+}
+
+.dark .buzz-chrome {
+  background: rgb(5 3 15 / 0.2);
+  box-shadow: none;
+}
+
+.dark .buzz-glass {
   background: rgb(0 0 0 / 0.28);
   border: 1px solid rgb(255 255 255 / 0.14);
   backdrop-filter: blur(2px);

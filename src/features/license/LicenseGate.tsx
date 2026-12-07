@@ -42,7 +42,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
 
   if (!status) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-50 text-zinc-900">
+      <div className="flex min-h-screen items-center justify-center bg-background text-foreground">
         正在检查授权...
       </div>
     );

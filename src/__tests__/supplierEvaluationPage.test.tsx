@@ -223,7 +223,11 @@ describe('SupplierEvaluationPage', () => {
 
     const overallText = formatRate(monthOverallRate(lines, ''));
     expect(screen.getByTestId('overall-rate')).toHaveTextContent(overallText);
-    expect(screen.getByTestId('overall-rate')).toHaveClass('text-red-600');
+    expect(screen.getByTestId('overall-rate')).toHaveClass('metric-value');
+    expect(screen.getByTestId('overall-rate')).toHaveAttribute(
+      'data-tone',
+      'bad',
+    );
     expect(screen.queryByText('请选择供应商')).not.toBeInTheDocument();
     expect(screen.getAllByText('螺丝').length).toBeGreaterThan(0);
     expect(screen.getByText('垫片')).toBeInTheDocument();
@@ -339,7 +343,11 @@ describe('SupplierEvaluationPage', () => {
     expect(within(detail).getByText('商品01')).toBeInTheDocument();
     expect(within(detail).queryByText('商品21')).not.toBeInTheDocument();
     expect(within(summary).getByText('共 21 条')).toBeInTheDocument();
-    expect(screen.getByTestId('overall-rate')).toHaveClass('text-green-600');
+    expect(screen.getByTestId('overall-rate')).toHaveClass('metric-value');
+    expect(screen.getByTestId('overall-rate')).toHaveAttribute(
+      'data-tone',
+      'good',
+    );
     expect(within(detail).getByText('共 21 条')).toBeInTheDocument();
 
     await user.click(within(summary).getByRole('button', { name: '下一页' }));

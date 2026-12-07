@@ -38,8 +38,7 @@ import {
 
 const LAYOUT_KEY = 'supplier-timeliness-layout';
 const PAGE_SIZE = 20;
-const stickyHead =
-  'sticky top-0 z-10 border-b border-zinc-200 bg-white px-2 py-1.5 font-medium dark:border-zinc-800 dark:bg-zinc-900';
+const stickyHead = 'data-head sticky top-0 px-2 py-1.5 text-left font-medium';
 
 type WidgetId = 'rates' | 'qty' | 'detail' | 'late' | 'months' | 'overdue';
 
@@ -677,13 +676,8 @@ function DetailTable({ result }: { result: TimelinessEvaluation }) {
         综合到货及时率{' '}
         <span
           data-testid="overall-timeliness-rate"
-          className={
-            overall == null
-              ? 'text-2xl font-semibold text-zinc-500'
-              : overall === 1
-                ? 'text-2xl font-semibold text-green-600'
-                : 'text-2xl font-semibold text-red-600'
-          }
+          data-tone={overall == null ? 'empty' : overall === 1 ? 'good' : 'bad'}
+          className="metric-value"
         >
           {overallText}
         </span>

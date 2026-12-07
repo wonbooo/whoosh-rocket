@@ -5,9 +5,9 @@
   "type": "module",
   "packageManager": "bun@1.4.1",
   "scripts": {
-    "dev": "node scripts/vendor-freelm.mjs && vite",
-    "build": "node scripts/vendor-freelm.mjs && tsc -b && vite build",
-    "vendor:freelm": "node scripts/vendor-freelm.mjs",
+    "dev": "node scripts/vendor-freellmapi.mjs && vite",
+    "build": "node scripts/vendor-freellmapi.mjs && tsc -b && vite build",
+    "vendor:freellmapi": "node scripts/vendor-freellmapi.mjs",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@antv/g2": "5.4.8",
+    "@fontsource/noto-sans-sc": "^5.3.2",
     "@hookform/resolvers": "^5.2.1",
     "@radix-ui/react-dialog": "^1.1.23",
     "@radix-ui/react-slot": "^1.2.3",

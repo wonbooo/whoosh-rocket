@@ -36,7 +36,7 @@ const orderTypes = [
     id: 'subcontract',
     title: '委外下单',
     icon: FileText,
-    iconClass: 'bg-blue-50 text-blue-600',
+    iconClass: 'bg-[#ECF5F4] text-[#087F79] dark:bg-blue-50 dark:text-blue-600',
     template: '委外订单模板.xlsx',
     sheet: () => ({ rows: [Object.values(SUBCONTRACT_COLUMNS)] }),
   },
@@ -44,7 +44,8 @@ const orderTypes = [
     id: 'packaging',
     title: '包材下单',
     icon: Briefcase,
-    iconClass: 'bg-emerald-50 text-emerald-600',
+    iconClass:
+      'bg-[#E5F2F0] text-[#0A5C58] dark:bg-emerald-50 dark:text-emerald-600',
     template: '入库申请单模板.xlsx',
     sheet: () => PACKAGING_TEMPLATE,
   },
@@ -52,7 +53,8 @@ const orderTypes = [
     id: 'aftersale',
     title: '售后包材下单',
     icon: Plus,
-    iconClass: 'bg-orange-50 text-orange-500',
+    iconClass:
+      'bg-[#F6F1E8] text-[#8C6B45] dark:bg-orange-50 dark:text-orange-500',
     template: '采购申请单模板.xlsx',
     sheet: () => ({ rows: [Object.values(AFTERSALE_COLUMNS)] }),
   },

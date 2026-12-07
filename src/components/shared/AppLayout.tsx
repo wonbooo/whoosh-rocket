@@ -3,11 +3,13 @@ import { Outlet } from 'react-router-dom';
 import { BuzzScene } from '@/components/shared/BuzzScene';
 import { Header } from '@/components/shared/Header';
 import { SideNav } from '@/components/shared/SideNav';
+import { useColorMode } from '@/theme/mode';
 
 export function AppLayout() {
+  const mode = useColorMode();
   return (
-    <div className="dark relative flex min-h-screen flex-col">
-      <BuzzScene />
+    <div className="relative flex min-h-screen flex-col">
+      {mode === 'dark' ? <BuzzScene /> : null}
       <div className="relative z-10 flex min-h-screen flex-col pointer-events-none">
         <Header />
         <div className="relative z-10 flex flex-1 flex-col md:flex-row">

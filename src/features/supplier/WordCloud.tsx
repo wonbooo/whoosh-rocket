@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NamedValue } from '@/features/supplier/aftersaleQuality';
+import { LIGHT_SERIES } from '@/theme/palette';
+import { useColorMode } from '@/theme/mode';
 
 const WORD_COLORS = [
   '#93C5FD',
@@ -93,6 +95,7 @@ function tryLayout(
   factor: number,
   sizeFor: (count: number) => number,
   seed: number,
+  colors: readonly string[],
 ): PlacedWord[] {
   const placed: { word: PlacedWord; box: Box }[] = [];
   const random = mulberry32(seed);
@@ -125,7 +128,8 @@ function tryLayout(
             y,
             fontSize,
             rotate,
-            color: WORD_COLORS[placed.length % WORD_COLORS.length] ?? '#93C5FD',
+            color:
+              colors[placed.length % colors.length] ?? colors[0] ?? '#087F79',
           },
           box,
         });
@@ -141,6 +145,7 @@ export function layoutWords(
   points: NamedValue[],
   width: number,
   height: number,
+  colors: readonly string[] = LIGHT_SERIES,
 ): PlacedWord[] {
   if (width < 80 || height < 60 || points.length === 0) {
     return [];
@@ -167,7 +172,15 @@ export function layoutWords(
 
   let best: PlacedWord[] = [];
   for (const factor of [1, 0.86, 0.72, 0.6]) {
-    const placed = tryLayout(items, width, height, factor, sizeFor, 20261123);
+    const placed = tryLayout(
+      items,
+      width,
+      height,
+      factor,
+      sizeFor,
+      20261123,
+      colors,
+    );
     if (placed.length > best.length) {
       best = placed;
     }
@@ -201,9 +214,11 @@ export function WordCloud({
     return () => observer.disconnect();
   }, []);
 
+  const mode = useColorMode();
+  const colors = mode === 'dark' ? WORD_COLORS : LIGHT_SERIES;
   const placed = useMemo(
-    () => layoutWords(points, size.width, size.height),
-    [points, size.width, size.height],
+    () => layoutWords(points, size.width, size.height, colors),
+    [colors, points, size.width, size.height],
   );
 
   return (

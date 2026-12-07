@@ -270,7 +270,7 @@ export function AftersaleOrderDialog({
 
         <Button
           type="button"
-          className="h-10 shrink-0 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          className="h-10 shrink-0 rounded-lg bg-[var(--metric)] text-white hover:bg-[var(--metric)]/90 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           onClick={() => fileInputRef.current?.click()}
         >
           <Upload className="h-4 w-4" />
@@ -367,7 +367,7 @@ export function AftersaleOrderDialog({
           <DialogFooter className="shrink-0">
             <Button
               type="button"
-              className="rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+              className="rounded-lg bg-[var(--metric)] text-white hover:bg-[var(--metric)]/90 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               disabled={selectedRows.length === 0 || submitting}
               onClick={() => {
                 void handleOrder();
@@ -383,7 +383,7 @@ export function AftersaleOrderDialog({
             <div className="min-h-[180px] min-w-0 flex-1 overflow-y-auto rounded-lg border">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="sticky top-0 z-10 border-b bg-zinc-50 text-left text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
+                  <tr className="data-head z-10 text-left">
                     <th className="w-10 px-3 py-2 font-medium">
                       <input
                         type="checkbox"

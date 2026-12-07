@@ -44,8 +44,7 @@ import { useKingdeeStore } from '@/store/useKingdeeStore';
 
 const LAYOUT_KEY = 'supplier-evaluation-layout-v2';
 const PAGE_SIZE = 20;
-const stickyHead =
-  'sticky top-0 z-10 border-b border-zinc-200 bg-white px-2 py-1.5 font-medium dark:border-zinc-800 dark:bg-zinc-900';
+const stickyHead = 'data-head sticky top-0 px-2 py-1.5 text-left font-medium';
 
 type WidgetId = 'summary' | 'detail';
 
@@ -268,7 +267,7 @@ export function SupplierEvaluationPage() {
               className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors ${
                 checked
                   ? 'border-[var(--buzz-green)]/60 bg-[var(--buzz-green)]/12 text-[var(--buzz-green)]'
-                  : 'border-white/15 bg-black/25 text-[var(--buzz-silver)] hover:bg-white/10'
+                  : 'border-black/10 bg-card text-[var(--buzz-silver)] hover:bg-black/5 dark:border-white/15 dark:bg-black/25 dark:hover:bg-white/10'
               }`}
             >
               <input
@@ -525,11 +524,8 @@ function DetailPanel({
           综合到货合格率{' '}
           <span
             data-testid="overall-rate"
-            className={
-              overallPerfect
-                ? 'text-2xl font-semibold text-green-600'
-                : 'text-2xl font-semibold text-red-600'
-            }
+            data-tone={overallPerfect ? 'good' : 'bad'}
+            className="metric-value"
           >
             {overall}
           </span>

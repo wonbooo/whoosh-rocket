@@ -1,19 +1,9 @@
 import type { G2Spec, Theme } from '@antv/g2';
 import type { AggregatedRow } from '@/features/analysis/model';
 import type { ChartType, Dataset } from '@/features/analysis/types';
+import { LIGHT_SERIES } from '@/theme/palette';
 
-const FALLBACK_COLORS = [
-  '#1783FF',
-  '#00C9C9',
-  '#F0884D',
-  '#D580FF',
-  '#7863FF',
-  '#60C42D',
-  '#BD8F24',
-  '#FF80CA',
-  '#2491B3',
-  '#17C76F',
-];
+const FALLBACK_COLORS = [...LIGHT_SERIES];
 
 const numberFormat = new Intl.NumberFormat('zh-CN', {
   maximumFractionDigits: 2,

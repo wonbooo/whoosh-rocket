@@ -36,7 +36,7 @@ describe('LicenseGate', () => {
 
     expect(await screen.findByText('需要授权')).toBeInTheDocument();
     expect(screen.getByText('请先导入授权')).toBeInTheDocument();
-    expect(screen.getByText('MACHINE-001')).toBeInTheDocument();
+    expect(await screen.findByText('MACHINE-001')).toBeInTheDocument();
     expect(screen.queryByText('首页内容')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: '签发授权' }),
