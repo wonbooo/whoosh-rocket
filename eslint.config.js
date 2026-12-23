@@ -5,7 +5,16 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'coverage', 'node_modules', 'src-tauri'] },
+  {
+    ignores: [
+      'dist',
+      'coverage',
+      'node_modules',
+      'src-tauri',
+      'src/deskling',
+      'pipeline',
+    ],
+  },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

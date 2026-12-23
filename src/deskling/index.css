@@ -1,0 +1,391 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  /* 设置页的界面字号倍率；1 = 原始大小。 */
+  --font-scale: 1;
+  --font-sans:
+    'ZCOOL QingKe HuangYou', 'YouYuan', '幼圆', 'Yuanti SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+#root {
+  position: absolute;
+  inset: 0;
+}
+
+body {
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  font-family: var(--font-sans);
+}
+
+/* 舞台与视频：A/B 双缓冲靠 .is-front 交叉淡入，保持最小 CSS。 */
+.stage.squash {
+  animation: deskling-squash 0.24s cubic-bezier(0.2, 0.72, 0.3, 1);
+}
+
+@keyframes deskling-squash {
+  0% {
+    transform: translateX(-50%) scale(1, 1);
+  }
+  35% {
+    transform: translateX(-50%) scale(1.06, 0.55);
+  }
+  100% {
+    transform: translateX(-50%) scale(1, 1);
+  }
+}
+
+.pet-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  filter: url(#deskling-alpha-fix);
+}
+
+.pet-video.is-front {
+  opacity: 1;
+}
+
+/* 命中区只覆盖身体；命中区外（含透明像素）由 Rust 设成穿透。 */
+.pet-hit {
+  position: absolute;
+  inset: 16% 20% 4% 20%;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-drag: none;
+  user-select: none;
+  z-index: 2;
+}
+
+.pet-hit.dragging {
+  cursor: grabbing;
+}
+
+/* 换装配饰：叠在视频上、命中区下面。 */
+.pet-accessory {
+  position: absolute;
+  height: auto;
+  z-index: 1;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.18));
+  transform-origin: 50% 50%;
+}
+
+/* ---------- 界面字号：只放大文字，不缩放窗口/宠物 ---------- */
+.text-\[10px\] {
+  font-size: calc(10px * var(--font-scale)) !important;
+}
+.text-\[11px\] {
+  font-size: calc(11px * var(--font-scale)) !important;
+}
+.text-\[12px\] {
+  font-size: calc(12px * var(--font-scale)) !important;
+}
+.text-\[13px\] {
+  font-size: calc(13px * var(--font-scale)) !important;
+}
+.text-\[14px\] {
+  font-size: calc(14px * var(--font-scale)) !important;
+}
+.text-\[15px\] {
+  font-size: calc(15px * var(--font-scale)) !important;
+}
+.text-\[17px\] {
+  font-size: calc(17px * var(--font-scale)) !important;
+}
+.text-\[19px\] {
+  font-size: calc(19px * var(--font-scale)) !important;
+}
+.text-\[34px\] {
+  font-size: calc(34px * var(--font-scale)) !important;
+}
+
+/* 用 hidden 属性控制显隐，避免 display 工具类把 UA 的 [hidden] 覆盖掉。 */
+[hidden] {
+  display: none !important;
+}
+
+/* ---------- dsh-pet 风格的浅色气泡/浮层 ---------- */
+
+.cute {
+  font-family:
+    'ZCOOL QingKe HuangYou', 'YouYuan', '幼圆', 'Yuanti SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.speech-card {
+  --bubble-bg: rgba(255, 255, 255, 0.94);
+  background: var(--bubble-bg);
+  color: #2b2b2b;
+  border-radius: 16px;
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.16),
+    0 1px 4px rgba(0, 0, 0, 0.08);
+  backdrop-filter: blur(8px);
+}
+
+/* 指向宠物的底部小尾巴。 */
+.speech-card::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  border: 9px solid transparent;
+  border-top-color: var(--bubble-bg);
+  border-bottom: none;
+  pointer-events: none;
+}
+
+.speech-card.no-tail::after {
+  display: none;
+}
+
+.cute-card {
+  background: rgba(255, 255, 255, 0.97);
+  color: #2b2b2b;
+  border: 1px solid rgba(43, 43, 43, 0.09);
+  border-radius: 16px;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.18),
+    0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.cute-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: calc(12px * var(--font-scale));
+  color: rgba(43, 43, 43, 0.5);
+}
+
+.cute-input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid rgba(43, 43, 43, 0.13);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: calc(14px * var(--font-scale));
+  line-height: 1.4;
+  color: #2b2b2b;
+  outline: none;
+}
+
+.cute-input::placeholder {
+  color: rgba(43, 43, 43, 0.35);
+}
+
+.cute-input:focus {
+  border-color: rgba(74, 125, 255, 0.55);
+  box-shadow: 0 0 0 2px rgba(74, 125, 255, 0.14);
+}
+
+.cute-btn,
+.cute-btn-primary {
+  flex: none;
+  border-radius: 10px;
+  padding: 7px 14px;
+  font: inherit;
+  font-size: calc(13px * var(--font-scale));
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cute-btn {
+  border: 1px solid rgba(43, 43, 43, 0.13);
+  background: rgba(255, 255, 255, 0.85);
+  color: #2b2b2b;
+}
+
+.cute-btn:hover {
+  background: rgba(43, 43, 43, 0.05);
+}
+
+.cute-btn-primary {
+  border: 1px solid transparent;
+  background: #4a7dff;
+  color: #fff;
+}
+
+.cute-btn-primary:hover {
+  background: #3a6ce8;
+}
+
+.cute-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(43, 43, 43, 0.2) transparent;
+}
+
+.cute-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.cute-scroll::-webkit-scrollbar-thumb {
+  background: rgba(43, 43, 43, 0.18);
+  border-radius: 3px;
+}
+
+/* 右键菜单：白底圆角，和天气、待办浮层同一套。 */
+.desk-menu {
+  padding: 6px;
+  color: #2b2b2b;
+  font-size: calc(14px * var(--font-scale));
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid rgba(43, 43, 43, 0.09);
+  border-radius: 14px;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.18),
+    0 1px 4px rgba(0, 0, 0, 0.08);
+  backdrop-filter: blur(8px);
+}
+
+.desk-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 9px;
+  appearance: none;
+  background-color: transparent;
+  padding: 7px 10px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.desk-menu-item:hover,
+.desk-menu-item.is-open {
+  background-color: rgba(43, 43, 43, 0.06);
+}
+
+.desk-menu-hint,
+.desk-menu-caret {
+  flex: none;
+  font-size: calc(11px * var(--font-scale));
+  color: rgba(43, 43, 43, 0.35);
+}
+
+.desk-menu-sep {
+  height: 1px;
+  margin: 5px 8px;
+  background: rgba(43, 43, 43, 0.08);
+}
+
+.settings-sheet {
+  background: rgba(252, 251, 248, 0.985);
+  color: #2b2b2b;
+}
+
+/* ---------- 接住飞行中的宠物：得分信息卡与粒子 ---------- */
+
+.score-popup {
+  position: fixed;
+  z-index: 30;
+  min-width: 120px;
+  padding: 8px 16px 9px;
+  border: 1px solid rgba(255, 179, 0, 0.35);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow:
+    0 10px 32px rgba(0, 0, 0, 0.22),
+    0 1px 4px rgba(0, 0, 0, 0.08);
+  text-align: center;
+  pointer-events: none;
+  animation: deskling-score-pop 0.28s ease;
+}
+
+.score-popup-val {
+  font-size: calc(22px * var(--font-scale));
+  font-weight: 700;
+  line-height: 1.25;
+  color: #ff8f00;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-popup-sub {
+  margin-top: 2px;
+  font-size: calc(11px * var(--font-scale));
+  line-height: 1.4;
+  color: rgba(43, 43, 43, 0.6);
+  white-space: nowrap;
+}
+
+.score-burst {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.score-particle {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  animation-name: deskling-score-fly;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes deskling-score-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes deskling-score-fly {
+  0% {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+  50% {
+    transform: translate(var(--score-mid-x), var(--score-mid-y));
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(var(--score-dx), var(--score-dy));
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .score-popup {
+    animation: none;
+  }
+
+  .score-burst {
+    display: none;
+  }
+}

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "咻咻小火箭",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "identifier": "com.whoosh.rocket",
   "build": {
     "frontendDist": "../dist",
@@ -24,10 +24,119 @@
         "center": true,
         "visible": false,
         "devtools": false
+      },
+      {
+        "label": "pet",
+        "title": "桌宠",
+        "url": "deskling.html",
+        "width": 580,
+        "height": 600,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "pet-2",
+        "title": "桌宠",
+        "url": "deskling.html",
+        "width": 580,
+        "height": 600,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "pet-3",
+        "title": "桌宠",
+        "url": "deskling.html",
+        "width": 580,
+        "height": 600,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "settings",
+        "title": "桌宠设置",
+        "url": "deskling.html",
+        "width": 780,
+        "height": 720,
+        "minWidth": 560,
+        "minHeight": 480,
+        "transparent": false,
+        "decorations": true,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "resizable": true,
+        "center": true,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "history",
+        "title": "桌宠聊天记录",
+        "url": "deskling.html",
+        "width": 760,
+        "height": 720,
+        "minWidth": 520,
+        "minHeight": 480,
+        "transparent": false,
+        "decorations": true,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "resizable": true,
+        "center": true,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
+      },
+      {
+        "label": "setup",
+        "title": "桌宠首次启动",
+        "url": "deskling.html",
+        "width": 560,
+        "height": 620,
+        "minWidth": 520,
+        "minHeight": 560,
+        "transparent": false,
+        "decorations": true,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "resizable": false,
+        "center": true,
+        "visible": false,
+        "focus": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/pets/**", "$APPDATA/overlays/**"]
+      }
     }
   },
   "plugins": {
@@ -42,7 +151,15 @@
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": ["nsis"],
-    "resources": ["resources/freellmapi/"],
+    "resources": {
+      "resources/freellmapi/": "resources/freellmapi/",
+      "../voice/server.mjs": "voice/server.mjs",
+      "../voice/stt.ps1": "voice/stt.ps1",
+      "../voice/package.json": "voice/package.json",
+      "../voice/node_modules": "voice/node_modules/",
+      "../runtime/pipeline/**/*": "runtime/pipeline/",
+      "../runtime/hevc-alpha": "runtime/hevc-alpha"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

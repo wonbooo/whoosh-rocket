@@ -4,7 +4,7 @@ use chrono::{Local, NaiveDate};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
@@ -15,6 +15,16 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .on_permission_request(|_, kind| match kind {
+            tauri::webview::PermissionKind::Microphone => {
+                tauri::webview::PermissionResponse::Allow
+            }
+            _ => tauri::webview::PermissionResponse::Default,
+        });
+    let builder = deskling_host::manage_state(builder);
+    builder
         .setup(|app| {
             let path =
                 store::database_path(&app.path().app_data_dir().map_err(|err| err.to_string())?);
@@ -29,8 +39,18 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
+                let handle = app.handle().clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { .. } = event {
+                        // 主窗口关闭即完全退出，桌宠窗口不能把进程留下来。
+                        handle.exit(0);
+                    }
+                });
             }
             freelm::start_on_launch(app.handle().clone());
+            deskling_host::prepare(app)?;
+            // 桌面端主窗口启动完成后再启动桌宠。
+            deskling_host::start_after_host_ready(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -43,20 +63,112 @@ pub fn run() {
             db_delete,
             db_list,
             freelm::freelm_complete,
+            deskling_host::set_interactive_rects,
+            deskling_host::set_view_metrics,
+            deskling_host::get_window_position_css,
+            deskling_host::move_window_css,
+            deskling_host::set_window_size_css,
+            deskling_host::get_desktop_geometry,
+            deskling_host::quit_app,
+            deskling_host::hide_window,
+            deskling_host::debug_log,
+            deskling_host::ai_get_settings,
+            deskling_host::ai_set_settings,
+            deskling_host::ai_has_key,
+            deskling_host::ai_set_key,
+            deskling_host::ai_history,
+            deskling_host::ai_history_delete,
+            deskling_host::ai_history_clear_round,
+            deskling_host::ai_clear_history,
+            deskling_host::ai_chat,
+            deskling_host::ai_cancel,
+            deskling_host::ai_test,
+            deskling_host::ai_mutter,
+            deskling_host::ai_models,
+            deskling_host::ai_image,
+            freellmapi::freellmapi_status,
+            freellmapi::freellmapi_start,
+            freellmapi::freellmapi_stop,
+            freellmapi::freellmapi_open_console,
+            todos::todos_get,
+            todos::todos_save,
+            environment::environment_get,
+            environment::environment_get_city,
+            environment::environment_set_city,
+            stock::stock_search,
+            system::system_stats,
+            settings::settings_get,
+            settings::settings_save,
+            settings::settings_reset,
+            settings::settings_window_focus,
+            deskling_host::open_settings,
+            deskling_host::open_history,
+            deskling_host::sync_pet_windows,
+            voice::voice_status,
+            voice::voice_start,
+            voice::voice_stop,
+            voice::voice_speak,
+            voice::voice_voices,
+            stt::stt_listen,
+            foreground::foreground_get,
+            pet_state::report_pet_state,
+            pet_state::get_pet_states,
+            pet_import::import_scan_folder,
+            pet_import::import_pet,
+            pet_import::imported_pets_list,
+            pet_import::imported_pet_config,
+            pet_manage::pet_overlay_info,
+            pet_manage::pet_save_config,
+            pet_manage::pet_add_actions,
+            pet_manage::delete_imported_pet,
+            pet_manage::pet_reset_overlay,
+            runtime::runtime_status,
+            bootstrap::bootstrap_status,
+            bootstrap::bootstrap_start,
+            bootstrap::bootstrap_cancel,
+            bootstrap::bootstrap_enter,
+            bootstrap::bootstrap_open,
+            bootstrap::bootstrap_import,
+            memory::memory_list,
+            memory::memory_search,
+            memory::memory_add,
+            memory::memory_delete,
+            memory::memory_clear,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                deskling_host::shutdown(app);
                 freelm::shutdown();
             }
         });
 }
 
+mod ai;
+mod api;
+mod bootstrap;
+mod deskling_host;
+mod environment;
+mod foreground;
 mod freelm;
+mod freellmapi;
+mod hevc;
 mod license;
 mod license_keys;
+mod memory;
+mod pet_import;
+mod pet_manage;
+mod pet_state;
+mod runtime;
+mod settings;
+mod stock;
 mod store;
+mod stt;
+mod system;
+mod todos;
+mod tools;
+mod voice;
 
 use tauri::Manager;
 
@@ -66,7 +178,9 @@ fn with_db<T>(
     app: &tauri::AppHandle,
     body: impl FnOnce(&store::Store) -> Result<T, String>,
 ) -> Result<T, String> {
-    let state = app.state::<Db>();
+    let state = app
+        .try_state::<Db>()
+        .ok_or_else(|| "数据库还没准备好".to_string())?;
     let guard = state.0.lock().map_err(|err| err.to_string())?;
     body(&guard)
 }

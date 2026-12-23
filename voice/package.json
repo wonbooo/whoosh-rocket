@@ -1,0 +1,10 @@
+{
+  "name": "deskling-voice",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Deskling's local Edge TTS bridge (system Node sidecar)",
+  "dependencies": {
+    "@andresaya/edge-tts": "^1.9.1"
+  }
+}

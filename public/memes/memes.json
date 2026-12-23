@@ -1,0 +1,10 @@
+{
+  "memes": [
+    { "name": "加油", "file": "cheer.svg", "desc": "举着小拳头给主人加油" },
+    { "name": "困了", "file": "sleepy.svg", "desc": "眼皮打架、想睡觉" },
+    { "name": "摸摸", "file": "pat.svg", "desc": "想被摸摸头，很乖" },
+    { "name": "汗", "file": "sweat.svg", "desc": "有点无语、流汗" },
+    { "name": "开心", "file": "happy.svg", "desc": "开心得冒小花" },
+    { "name": "思考", "file": "think.svg", "desc": "歪头思考、头顶问号" }
+  ]
+}

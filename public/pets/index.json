@@ -1,0 +1,9 @@
+{
+  "pets": [
+    {
+      "id": "lulu",
+      "name": "Lulu",
+      "description": "橙色小河马（默认宠物）"
+    }
+  ]
+}

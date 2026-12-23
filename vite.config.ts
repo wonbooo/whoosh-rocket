@@ -169,6 +169,12 @@ export default defineConfig(({ command }) => {
       sourcemap: false,
       minify: true,
       cssMinify: true,
+      rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          deskling: path.resolve(__dirname, 'deskling.html'),
+        },
+      },
     },
     resolve: {
       alias: {

@@ -26,14 +26,35 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
     if (!enforced) {
       return;
     }
-    void refresh().catch((error) => {
-      setStatus({
-        valid: false,
-        machineId: '',
-        expiresAt: null,
-        reason: error instanceof Error ? error.message : '无法读取授权',
-      });
-    });
+    let cancelled = false;
+    const load = async (attempt: number) => {
+      try {
+        const next = await fetchLicenseStatus();
+        if (!cancelled) {
+          setStatus(next);
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : '无法读取授权';
+        if (!cancelled && reason.includes('还没准备好') && attempt < 20) {
+          window.setTimeout(() => {
+            void load(attempt + 1);
+          }, 100);
+          return;
+        }
+        if (!cancelled) {
+          setStatus({
+            valid: false,
+            machineId: '',
+            expiresAt: null,
+            reason,
+          });
+        }
+      }
+    };
+    void load(0);
+    return () => {
+      cancelled = true;
+    };
   }, [enforced]);
 
   if (!enforced) {

@@ -127,6 +127,11 @@ dist
 # Tauri
 src-tauri/target
 src-tauri/gen
+# Deskling portable runtime, rebuilt by prepare-deskling-runtime
+runtime/**
+!runtime/pipeline/
+!runtime/pipeline/**
+voice/node_modules/
 # Bundled FreeLLMAPI router, rebuilt by npm run vendor:freellmapi
 src-tauri/resources/freellmapi/**
 !src-tauri/resources/freellmapi/.gitkeep
