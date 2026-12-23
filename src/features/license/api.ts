@@ -7,11 +7,19 @@ export function isLicenseEnforced(): boolean {
 }
 
 export async function fetchMachineId(): Promise<string> {
-  return invoke<string>('get_machine_id');
+  try {
+    return await invoke<string>('get_machine_id');
+  } catch (error) {
+    throw toError(error);
+  }
 }
 
 export async function fetchLicenseStatus(): Promise<LicenseStatus> {
-  return invoke<LicenseStatus>('get_license_status');
+  try {
+    return await invoke<LicenseStatus>('get_license_status');
+  } catch (error) {
+    throw toError(error);
+  }
 }
 
 export async function importLicense(content: string): Promise<LicenseStatus> {

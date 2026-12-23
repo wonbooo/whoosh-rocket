@@ -34,7 +34,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
           setStatus(next);
         }
       } catch (error) {
-        const reason = error instanceof Error ? error.message : '无法读取授权';
+        const reason = licenseErrorMessage(error);
         if (!cancelled && reason.includes('还没准备好') && attempt < 20) {
           window.setTimeout(() => {
             void load(attempt + 1);
@@ -84,4 +84,14 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
       }}
     />
   );
+}
+
+function licenseErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) {
+    return error.message;
+  }
+  if (typeof error === 'string' && error.trim()) {
+    return error;
+  }
+  return '无法读取授权';
 }

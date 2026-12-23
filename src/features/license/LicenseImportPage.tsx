@@ -26,13 +26,38 @@ export function LicenseImportPage({
   const { toast } = useToast();
 
   useEffect(() => {
-    void Promise.all([fetchLicenseStatus(), fetchMachineId()])
-      .then(([status, id]) => {
-        setMachineId(status.machineId || id);
+    let cancelled = false;
+    const loadMachineId = async (attempt: number) => {
+      try {
+        const id = await fetchMachineId();
+        if (!cancelled && id) {
+          setMachineId(id);
+        }
+      } catch {
+        if (!cancelled && attempt < 20) {
+          window.setTimeout(() => {
+            void loadMachineId(attempt + 1);
+          }, 100);
+          return;
+        }
+        if (!cancelled) {
+          setMachineId('读取失败');
+        }
+      }
+    };
+    void loadMachineId(0);
+    void fetchLicenseStatus()
+      .then((status) => {
+        if (!cancelled && status.machineId) {
+          setMachineId(status.machineId);
+        }
       })
       .catch(() => {
-        setMachineId('');
+        // 机器码单独读取；授权状态失败时也不要把机器码清掉。
       });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleCopy = async () => {
@@ -99,7 +124,7 @@ export function LicenseImportPage({
               <Button
                 type="button"
                 variant="outline"
-                disabled={!machineId}
+                disabled={!machineId || machineId === '读取失败'}
                 onClick={() => {
                   void handleCopy();
                 }}

@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LicenseGate } from '@/features/license/LicenseGate';
+import { LicenseImportPage } from '@/features/license/LicenseImportPage';
 import { IssueLicenseHotkey } from '@/features/license/IssueLicenseHotkey';
 
 const mocks = vi.hoisted(() => ({
@@ -41,6 +42,37 @@ describe('LicenseGate', () => {
     expect(
       screen.queryByRole('button', { name: '签发授权' }),
     ).not.toBeInTheDocument();
+  });
+
+  it('retries license status when startup reports the database is not ready', async () => {
+    mocks.fetchLicenseStatus
+      .mockRejectedValueOnce('数据库还没准备好')
+      .mockResolvedValue({
+        valid: false,
+        machineId: 'MACHINE-001',
+        expiresAt: null,
+        reason: '请先导入授权',
+      });
+
+    render(
+      <LicenseGate>
+        <div>首页内容</div>
+      </LicenseGate>,
+    );
+
+    expect(await screen.findByText('请先导入授权')).toBeInTheDocument();
+    expect(await screen.findByText('MACHINE-001')).toBeInTheDocument();
+    expect(screen.queryByText('无法读取授权')).not.toBeInTheDocument();
+  });
+
+  it('shows the machine id even if license status fails on the import page', async () => {
+    mocks.fetchLicenseStatus.mockRejectedValue('数据库还没准备好');
+    mocks.fetchMachineId.mockResolvedValue('MACHINE-001');
+
+    render(<LicenseImportPage title="需要授权" description="无法读取授权" />);
+
+    expect(await screen.findByText('MACHINE-001')).toBeInTheDocument();
+    expect(screen.queryByText('读取中...')).not.toBeInTheDocument();
   });
 
   it('shows children after a valid license is imported', async () => {
