@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
+import { singleColumn } from '@/features/analysis/boardLayout';
 import GridLayout, { getCompactor, useContainerWidth } from 'react-grid-layout';
 import type { LayoutItem } from 'react-grid-layout';
 import { Button } from '@/components/ui/button';
@@ -40,6 +41,7 @@ export function DashboardGrid<Id extends string>({
     [defaultLayout, storageKey, widgets],
   );
   const gridWidth = width > 0 ? width : 1280;
+  const stack = gridWidth < 690;
   const expandedTitle =
     widgets.find((widget) => widget.id === expanded)?.title ?? '';
 
@@ -48,18 +50,18 @@ export function DashboardGrid<Id extends string>({
       {mounted ? (
         <GridLayout
           width={gridWidth}
-          layout={layout}
+          layout={stack ? singleColumn(layout) : layout}
           gridConfig={{ cols: 12, rowHeight: 32, margin: [16, 16] }}
           compactor={getCompactor(null, true)}
           dragConfig={{
-            enabled: true,
+            enabled: !stack,
             bounded: false,
             handle: '.widget-drag',
             cancel: '',
             threshold: 3,
           }}
-          resizeConfig={{ enabled: true, handles: ['se'] }}
-          onLayoutChange={handleLayoutChange}
+          resizeConfig={{ enabled: !stack, handles: ['se'] }}
+          onLayoutChange={stack ? undefined : handleLayoutChange}
         >
           {widgets.map((widget) => (
             <div key={widget.id}>

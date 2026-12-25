@@ -17,5 +17,8 @@ fn main() {
     if !hevc.exists() {
         let _ = std::fs::write(&hevc, b"");
     }
-    tauri_build::build()
+    println!("cargo:rerun-if-changed=command_names.rs");
+    let manifest = tauri_build::AppManifest::new().commands(include!("command_names.rs"));
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+        .expect("generate window permission manifest")
 }

@@ -1,0 +1,96 @@
+import { useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useKingdeeStore, connectionKey } from '@/store/useKingdeeStore';
+import { findBatchGroup, useBatches } from '@/features/orders/batches';
+import { BatchDetails } from '@/features/orders/BatchDetails';
+import { BatchList } from '@/features/orders/BatchList';
+import { RangePager } from '@/components/shared/RangePager';
+import { Input } from '@/components/ui/input';
+
+export default function Batches() {
+  const key = useKingdeeStore(connectionKey);
+  return <AccountBatches key={key} />;
+}
+
+function AccountBatches() {
+  const { id } = useParams();
+  const [params] = useSearchParams();
+  const [page, setPage] = useState(0);
+  const group = Number(params.get('group')) - 1;
+  const { batches, ready, error } = useBatches();
+  const connected = useKingdeeStore((s) => !!s.sessionId);
+  const [query, setQuery] = useState('');
+  const batch = batches.find((b) => b.id === id);
+  const needle = query.trim().toLowerCase();
+  const found =
+    !needle || id
+      ? batches
+      : batches.filter(
+          (b) =>
+            [b.id, b.filename].some((t) => t.toLowerCase().includes(needle)) ||
+            findBatchGroup(b, needle) >= 0,
+        );
+  const size = 30;
+  const shownPage = Math.min(
+    page,
+    Math.max(0, Math.ceil(found.length / size) - 1),
+  );
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 p-5">
+      <h1 className="text-xl font-semibold">批次记录</h1>
+      {id && (
+        <Link
+          className="inline-block text-sm text-[var(--metric)]"
+          to="/batches"
+        >
+          ← 全部批次
+        </Link>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+      {!connected ? (
+        <p>连接金蝶后查看当前账套、组织与操作人的本机记录。</p>
+      ) : error && !batches.length ? null : !ready ? (
+        <p>正在读取本机批次…</p>
+      ) : id ? (
+        batch ? (
+          <fieldset disabled={!!error} className="min-w-0">
+            <BatchDetails
+              key={batch.id + group}
+              batch={batch}
+              focusGroup={group}
+            />
+          </fieldset>
+        ) : (
+          <p>当前账号下没有这条记录。</p>
+        )
+      ) : (
+        <>
+          <Input
+            placeholder="搜索文件名、批次、金蝶单号或供应商"
+            aria-label="搜索批次"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(0);
+            }}
+          />
+          <RangePager
+            page={shownPage}
+            size={size}
+            count={found.length}
+            label="批次"
+            onPage={setPage}
+          />
+          <BatchList
+            batches={found.slice(shownPage * size, (shownPage + 1) * size)}
+            needle={needle}
+          />
+        </>
+      )}
+    </div>
+  );
+}

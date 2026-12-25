@@ -68,10 +68,11 @@ export function asMsgCode(value: unknown): number | null {
 
 export function* responseStatuses(
   data: unknown,
+  field: 'ResponseStatus' | 'ConvertResponseStatus' = 'ResponseStatus',
 ): Generator<KingdeeResponseStatus> {
   if (Array.isArray(data)) {
     for (const item of data) {
-      yield* responseStatuses(item);
+      yield* responseStatuses(item, field);
     }
     return;
   }
@@ -81,14 +82,15 @@ export function* responseStatuses(
   }
 
   const record = data as Record<string, unknown>;
-  const status = record.ResponseStatus;
-  if (status && typeof status === 'object') {
-    yield status as KingdeeResponseStatus;
+  const statuses = record[field];
+  for (const status of Array.isArray(statuses) ? statuses : [statuses]) {
+    if (status && typeof status === 'object')
+      yield status as KingdeeResponseStatus;
   }
 
   const result = record.Result;
   if (result && typeof result === 'object') {
-    yield* responseStatuses(result);
+    yield* responseStatuses(result, field);
   }
 }
 

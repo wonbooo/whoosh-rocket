@@ -5,15 +5,15 @@ import { cn } from '@/lib/utils';
 const panels = [
   {
     to: '/analysis/board',
-    title: '采购下单面板',
-    description: '按采购、入库等单据做图表分析',
+    title: '自定义数据分析',
+    description: '打开我的看板，自选表单和字段创建图表，或使用内置采购模板',
     icon: LineChart,
     iconClass: 'bg-violet-50 text-violet-600',
   },
   {
     to: '/analysis/supplier',
     title: '供应商评价',
-    description: '到货检验、及时率、售后质量与综合评分',
+    description: '已检数量合格率、已到期履约率、售后质量与综合评分',
     icon: ClipboardCheck,
     iconClass: 'bg-amber-50 text-amber-600',
   },

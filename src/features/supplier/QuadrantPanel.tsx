@@ -22,11 +22,12 @@ export function QuadrantPanel({
   loading: boolean;
 }) {
   const [axis, setAxis] = useState<RateAxis>('timeliness');
+  const [chosenCurrency, setCurrency] = useState('');
   const model = useMemo(
-    () => buildQuadrant(portraits, axis),
-    [axis, portraits],
+    () => buildQuadrant(portraits, axis, chosenCurrency),
+    [axis, portraits, chosenCurrency],
   );
-  const xLabel = axis === 'timeliness' ? '及时率' : '合格率';
+  const xLabel = axis === 'timeliness' ? '已到期及时率' : '已检数量合格率';
 
   return (
     <section id="supplier-quadrant" className="mt-8 scroll-mt-24">
@@ -43,29 +44,20 @@ export function QuadrantPanel({
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           当前筛选下没有供应商。
         </p>
-      ) : model.points.length === 0 || model.meanAmount == null ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          当前供应商没有同时具备{xLabel}
-          和采购金额，无法落点。采购金额取采购订单分录的价税合计；元数据里没有该字段时这里保持空白。
-        </p>
       ) : (
         <DashboardGrid
           storageKey={LAYOUT_KEY}
           widgets={[...WIDGETS]}
           defaultLayout={DEFAULT_LAYOUT}
-          render={() =>
-            model.meanAmount == null ? null : (
-              <MatrixCard
-                axis={axis}
-                xLabel={xLabel}
-                points={model.points}
-                target={model.target}
-                meanAmount={model.meanAmount}
-                summary={model.summary}
-                onAxis={setAxis}
-              />
-            )
-          }
+          render={() => (
+            <MatrixCard
+              axis={axis}
+              xLabel={xLabel}
+              model={model}
+              onAxis={setAxis}
+              onCurrency={setCurrency}
+            />
+          )}
         />
       )}
     </section>
@@ -75,20 +67,18 @@ export function QuadrantPanel({
 function MatrixCard({
   axis,
   xLabel,
-  points,
-  target,
-  meanAmount,
-  summary,
+  model,
   onAxis,
+  onCurrency,
 }: {
   axis: RateAxis;
   xLabel: string;
-  points: ReturnType<typeof buildQuadrant>['points'];
-  target: number;
-  meanAmount: number;
-  summary: string;
+  model: ReturnType<typeof buildQuadrant>;
   onAxis: (axis: RateAxis) => void;
+  onCurrency: (currency: string) => void;
 }) {
+  const { points, target, meanAmount, summary, currency, currencies } = model;
+  const yLabel = '采购含税额（万' + (currency ? ' ' + currency : '') + '）';
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div
@@ -96,10 +86,26 @@ function MatrixCard({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          X 为{xLabel}，Y
-          为所选期间采购金额（万元），气泡大小为采购单量。竖线是目标{' '}
-          {RATE_TARGET * 100}%，横线是金额均值。
+          横轴为{xLabel}，纵轴为按交期汇总的{yLabel}，气泡大小为采购单量。
+          参考线为目标 {RATE_TARGET * 100}% 和当前币别的金额均值。
         </p>
+        {currencies.length > 1 && (
+          <label className="flex items-center gap-2 text-sm">
+            采购币别
+            <select
+              className="rounded border border-current/20 bg-transparent px-2 py-1"
+              aria-label="象限采购币别"
+              value={currency}
+              onChange={(event) => onCurrency(event.target.value)}
+            >
+              {currencies.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="flex rounded-lg border border-zinc-200 p-0.5 text-sm dark:border-zinc-700">
           {(
             [
@@ -123,12 +129,20 @@ function MatrixCard({
           ))}
         </div>
       </div>
-      <QuadrantChart
-        points={points}
-        target={target}
-        meanAmount={meanAmount}
-        xLabel={xLabel}
-      />
+      {meanAmount == null ? (
+        <p className="my-auto text-center text-sm text-zinc-500 dark:text-zinc-400">
+          当前范围没有同时具备{xLabel}
+          、同币别采购金额和单量的供应商。可以切换指标或调整筛选。
+        </p>
+      ) : (
+        <QuadrantChart
+          yLabel={yLabel}
+          points={points}
+          target={target}
+          meanAmount={meanAmount}
+          xLabel={xLabel}
+        />
+      )}
       <p className="mt-3 shrink-0 text-sm text-zinc-600 dark:text-zinc-300">
         {summary}
       </p>

@@ -2,6 +2,7 @@ use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
 
 const SCHEMA: &str = "
+PRAGMA secure_delete=ON;
 CREATE TABLE IF NOT EXISTS kv (
   namespace TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -51,6 +52,47 @@ impl Store {
             .map_err(|err| err.to_string())
     }
 
+    /// A version test and the associated update are a single SQLite operation.
+    pub fn compare_exchange(
+        &self,
+        namespace: &str,
+        key: &str,
+        expected: Option<&str>,
+        value: Option<&str>,
+    ) -> Result<bool, String> {
+        let affected = match (expected, value) {
+            (None, Some(new)) => self.connection.execute(
+                "INSERT OR IGNORE INTO kv (namespace,key,value) VALUES (?1,?2,?3)",
+                params![namespace, key, new],
+            ),
+            (Some(old), Some(new)) => self.connection.execute(
+                "UPDATE kv SET value=?4 WHERE namespace=?1 AND key=?2 AND value=?3",
+                params![namespace, key, old, new],
+            ),
+            (Some(old), None) => self.connection.execute(
+                "DELETE FROM kv WHERE namespace=?1 AND key=?2 AND value=?3",
+                params![namespace, key, old],
+            ),
+            (None, None) => return self.get(namespace, key).map(|v| v.is_none()),
+        }
+        .map_err(|err| err.to_string())?;
+        Ok(affected == 1)
+    }
+
+    pub fn save_time(
+        &self,
+        namespace: &str,
+        at: (&str, &str),
+        date: (&str, &str),
+    ) -> Result<(), String> {
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        self.put(namespace, at.0, at.1)?;
+        self.put(namespace, date.0, date.1)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
     pub fn delete(&self, namespace: &str, key: &str) -> Result<(), String> {
         self.connection
             .execute(
@@ -99,6 +141,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn stale_versions_cannot_overwrite_or_remove_a_newer_record() {
+        let (_dir, store) = temp_store();
+        let cas = |old, new| {
+            store
+                .compare_exchange("months", "2026-12", old, new)
+                .unwrap()
+        };
+        assert!(cas(None, Some("a")));
+        assert!(!cas(None, Some("b")));
+        assert!(cas(Some("a"), Some("b")));
+        assert!(!cas(Some("a"), Some("c")));
+        assert!(!cas(Some("a"), None));
+        assert_eq!(
+            store.get("months", "2026-12").unwrap().as_deref(),
+            Some("b")
+        );
+        assert!(cas(Some("b"), None));
+    }
     #[test]
     fn overwrites_on_second_put() {
         let (_dir, store) = temp_store();

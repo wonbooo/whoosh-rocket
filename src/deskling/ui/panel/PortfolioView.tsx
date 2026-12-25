@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { fetchQuotes, type MarketQuote } from '../../market/biquote';
+import { useState } from 'react';
+import type { MarketQuote } from '../../market/biquote';
 import { MARKET_CATALOG } from '../../market/catalog';
 import {
   type PositionView,
@@ -58,26 +58,10 @@ export function PortfolioView({
   const [quantity, setQuantity] = useState('');
   const [cost, setCost] = useState('');
   const [error, setError] = useState('');
-  const [fx, setFx] = useState({ usdCny: 0, usdHkd: 0 });
-
-  useEffect(() => {
-    let alive = true;
-    const load = async (): Promise<void> => {
-      const quotes = await fetchQuotes(['USDCNH', 'USDHKD']).catch(() => null);
-      if (!alive || !quotes) return;
-      setFx({
-        usdCny: quotes.USDCNH?.mid ?? 0,
-        usdHkd: quotes.USDHKD?.mid ?? 0,
-      });
-    };
-    void load();
-    const timer = window.setInterval(() => void load(), 5 * 60 * 1000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, []);
-
+  const fx = {
+    usdCny: globalQuotes.USDCNH?.mid ?? 0,
+    usdHkd: globalQuotes.USDHKD?.mid ?? 0,
+  };
   const globalOptions = globalWatchlist.map((item) => ({
     symbol: item,
     name: MARKET_CATALOG.find((entry) => entry.symbol === item)?.label ?? item,

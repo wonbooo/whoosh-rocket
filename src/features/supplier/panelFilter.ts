@@ -1,7 +1,8 @@
 import { createRecord, whenHydrated } from '@/lib/persistedRecord';
 import type { SupplierMatch } from '@/features/supplier/aggregate';
 
-const NAMESPACE = 'supplier-filters';
+import { privateNamespace } from '@/store/useKingdeeStore';
+const namespace = () => privateNamespace('supplier-filters');
 
 export const FILTER_PANELS = ['inspect', 'timeliness', 'aftersale'] as const;
 
@@ -51,7 +52,7 @@ export function normalizePanelFilter(value: unknown): PanelFilter {
 }
 
 export function loadPanelFilter(panel: FilterPanel): PanelFilter {
-  const raw = createRecord(NAMESPACE).get(panel);
+  const raw = createRecord(namespace()).get(panel);
   if (!raw) {
     return EMPTY_PANEL_FILTER;
   }
@@ -66,9 +67,9 @@ export function savePanelFilter(
   panel: FilterPanel,
   filter: PanelFilter,
 ): void | Promise<void> {
-  return createRecord(NAMESPACE).set(panel, JSON.stringify(filter));
+  return createRecord(namespace()).set(panel, JSON.stringify(filter));
 }
 
 export function whenFiltersHydrated(): Promise<void> {
-  return whenHydrated(NAMESPACE);
+  return whenHydrated(namespace());
 }

@@ -1,4 +1,4 @@
-//! 本地 HTTP 控制接口：默认 `127.0.0.1:17340`，无鉴权，只面向本机脚本/插件。
+//! 本机脚本可显式配置 DESKLING_CONTROL_TOKEN。仅在桌宠启用期间监听，不接受浏览器跨域调用。
 //!
 //! 动作类接口通过 Tauri 事件 `pet-command` 发给目标宠物窗口：
 //! `POST /say`、`/anim`、`/throw`、`/position`、`/sleep`、`/wake`；
@@ -26,10 +26,7 @@ fn respond(request: tiny_http::Request, status: u16, body: Value) {
     let text = body.to_string();
     let response = Response::from_string(text)
         .with_status_code(status)
-        .with_header(header("Content-Type", "application/json; charset=utf-8"))
-        .with_header(header("Access-Control-Allow-Origin", "*"))
-        .with_header(header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"))
-        .with_header(header("Access-Control-Allow-Headers", "Content-Type"));
+        .with_header(header("Content-Type", "application/json; charset=utf-8"));
     let _ = request.respond(response);
 }
 
@@ -58,9 +55,12 @@ fn body_json(request: &mut tiny_http::Request) -> Result<Value, String> {
     let mut text = String::new();
     request
         .as_reader()
-        .take(MAX_BODY)
+        .take(MAX_BODY + 1)
         .read_to_string(&mut text)
         .map_err(|error| format!("读取请求体失败：{error}"))?;
+    if text.len() as u64 > MAX_BODY {
+        return Err("请求内容过长".into());
+    }
     if text.trim().is_empty() {
         return Ok(Value::Null);
     }
@@ -75,17 +75,35 @@ fn emit(app: &AppHandle, target: &str, mut command: Value) -> Result<(), String>
         .map_err(|error| format!("发送命令失败：{error}"))
 }
 
-fn handle(app: &AppHandle, mut request: tiny_http::Request) {
-    let method = request.method().clone();
-    if method == Method::Options {
-        let response = Response::empty(204)
-            .with_header(header("Access-Control-Allow-Origin", "*"))
-            .with_header(header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"))
-            .with_header(header("Access-Control-Allow-Headers", "Content-Type"));
-        let _ = request.respond(response);
+fn valid_token(token: &str) -> bool {
+    token.len() >= 32 && token.len() <= 256 && token.bytes().all(|b| b.is_ascii_graphic())
+}
+fn permitted(host: Option<&str>, origin: Option<&str>, auth: Option<&str>, token: &str) -> bool {
+    host == Some("127.0.0.1:17340")
+        && origin.is_none()
+        && valid_token(token)
+        && auth.and_then(|v| v.strip_prefix("Bearer ")) == Some(token)
+}
+fn handle(app: &AppHandle, mut request: tiny_http::Request, token: &str) {
+    let header_value = |name: &'static str| {
+        request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv(name))
+            .map(|h| h.value.as_str())
+    };
+    if !crate::desktop::enabled(app)
+        || !permitted(
+            header_value("Host"),
+            header_value("Origin"),
+            header_value("Authorization"),
+            token,
+        )
+    {
+        respond(request, 403, json!({"ok":false,"error":"未授权"}));
         return;
     }
-
+    let method = request.method().clone();
     let path = request.url().split('?').next().unwrap_or("/").to_string();
     if method == Method::Get {
         match path.as_str() {
@@ -232,19 +250,46 @@ fn handle(app: &AppHandle, mut request: tiny_http::Request) {
     }
 }
 
-/// 启动 HTTP 接口线程；端口被占用时只记录，不影响应用启动。
-pub fn start(app: AppHandle) {
+pub struct Controller(std::sync::Arc<Server>);
+impl Drop for Controller {
+    fn drop(&mut self) {
+        self.0.unblock();
+    }
+}
+
+pub fn start(app: AppHandle) -> Option<Controller> {
+    let token = std::env::var("DESKLING_CONTROL_TOKEN")
+        .ok()
+        .filter(|s| valid_token(s))?;
+    let server = std::sync::Arc::new(Server::http(("127.0.0.1", PORT)).ok()?);
+    let worker = server.clone();
     thread::spawn(move || {
-        let server = match Server::http(("127.0.0.1", PORT)) {
-            Ok(server) => server,
-            Err(error) => {
-                eprintln!("[deskling] HTTP API 启动失败（127.0.0.1:{PORT}）：{error}");
-                return;
+        while let Ok(request) = worker.recv() {
+            if !crate::desktop::enabled(&app) {
+                break;
             }
-        };
-        eprintln!("[deskling] HTTP API listening on http://127.0.0.1:{PORT}");
-        for request in server.incoming_requests() {
-            handle(&app, request);
+            handle(&app, request, &token);
         }
     });
+    Some(Controller(server))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_control_requires_opt_in_and_rejects_browser_origins() {
+        let token = "x".repeat(36);
+        let auth = format!("Bearer {token}");
+        let h = Some("127.0.0.1:17340");
+        assert!(permitted(h, None, Some(&auth), &token));
+        assert!(!permitted(h, None, None, &token));
+        assert!(!permitted(h, None, Some("Bearer short"), "short"));
+        assert!(!permitted(None, None, Some(&auth), &token));
+        assert!(!permitted(
+            h,
+            Some("https://example.test"),
+            Some(&auth),
+            &token
+        ));
+    }
 }

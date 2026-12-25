@@ -192,7 +192,6 @@ describe('evaluateTimeliness', () => {
     ).toEqual([
       ['PO-9', 2, 33],
       ['PO-1', 30, 17],
-      ['PO-X', 8, 16],
       ['PO-4', 6, 1],
     ]);
     expect(result.lateBars.find((row) => row.name === '甲供')).toMatchObject({

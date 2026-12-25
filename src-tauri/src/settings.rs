@@ -5,7 +5,8 @@
 //! 宠物包自己的 `pet.jsonc` 仍是默认值来源；这里的 size / physics / animations / persona
 //! 是可选的覆盖项，没写就跟随宠物包。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -459,7 +460,7 @@ pub struct AppSettings {
     pub chat: ChatSettings,
     #[serde(default)]
     pub behavior: BehaviorSettings,
-    #[serde(default = "now_ms")]
+    #[serde(default)]
     pub updated_at: i64,
 }
 
@@ -477,7 +478,7 @@ impl Default for AppSettings {
             voice: VoiceSettings::default(),
             chat: ChatSettings::default(),
             behavior: BehaviorSettings::default(),
-            updated_at: now_ms(),
+            updated_at: 0,
         }
     }
 }
@@ -576,7 +577,6 @@ fn normalize(mut settings: AppSettings) -> AppSettings {
         .mutter_max_seconds
         .clamp(settings.behavior.mutter_min_seconds, 7200);
     settings.behavior.memory_rounds = settings.behavior.memory_rounds.clamp(1, 50);
-    settings.updated_at = now_ms();
     settings
 }
 
@@ -590,59 +590,69 @@ pub struct SettingsEnvelope {
     pub settings: AppSettings,
 }
 
-pub fn load(app: &AppHandle) -> SettingsEnvelope {
-    let Ok(path) = settings_path(app) else {
-        return SettingsEnvelope {
-            exists: false,
-            settings: AppSettings::default(),
-        };
+// 所有偏好写入在同一进程内串行，只有保存成功才换版本。读取旧版无时间戳的文件使用 0。
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+fn read_settings(path: &Path) -> Result<SettingsEnvelope, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SettingsEnvelope {
+                exists: false,
+                settings: AppSettings::default(),
+            });
+        }
+        Err(e) => return Err(format!("偏好读取失败，已保留原文件。{e}")),
     };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return SettingsEnvelope {
-            exists: false,
-            settings: AppSettings::default(),
-        };
-    };
-    match serde_json::from_str::<AppSettings>(&text) {
-        Ok(settings) => SettingsEnvelope {
-            exists: true,
-            settings: normalize(settings),
-        },
-        Err(_) => SettingsEnvelope {
-            exists: false,
-            settings: AppSettings::default(),
-        },
+    let settings = serde_json::from_str::<AppSettings>(&text)
+        .map_err(|_| "偏好文件损坏，已保留。请检查应用数据目录内的 settings.json")?;
+    if settings.version > SETTINGS_VERSION
+        || !(0..9_007_199_254_740_991).contains(&settings.updated_at)
+    {
+        return Err("无法读取此版本的偏好文件，已保留原文件。".into());
     }
+    Ok(SettingsEnvelope {
+        exists: true,
+        settings: normalize(settings),
+    })
 }
 
-fn save(app: &AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
-    let normalized = normalize(settings);
-    let path = settings_path(app)?;
+fn save(path: &Path, settings: AppSettings) -> Result<AppSettings, String> {
+    let _lock = WRITE_LOCK.lock().map_err(|_| "偏好存储暂不可用")?;
+    let revision = read_settings(path)?.settings.updated_at;
+    if revision != settings.updated_at {
+        return Err("偏好已被其他窗口更新。请核对修改后重新保存。".into());
+    }
+    let mut normalized = normalize(settings);
+    normalized.updated_at = now_ms().max(revision + 1);
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, json).map_err(|e| format!("保存设置失败：{e}"))?;
-    std::fs::rename(&temp, &path).map_err(|e| format!("保存设置失败：{e}"))?;
+    std::fs::rename(&temp, path).map_err(|e| format!("保存设置失败：{e}"))?;
     Ok(normalized)
 }
 
 #[tauri::command]
-pub fn settings_get(app: AppHandle) -> SettingsEnvelope {
-    load(&app)
+pub fn settings_get(app: AppHandle) -> Result<SettingsEnvelope, String> {
+    read_settings(&settings_path(&app)?)
 }
 
 #[tauri::command]
 pub fn settings_save(app: AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
-    let saved = save(&app, settings)?;
+    let saved = save(&settings_path(&app)?, settings)?;
     let _ = app.emit("settings-changed", &saved);
     Ok(saved)
 }
 
 #[tauri::command]
-pub fn settings_reset(app: AppHandle) -> Result<AppSettings, String> {
-    let settings = AppSettings::default();
-    let saved = save(&app, settings)?;
-    let _ = app.emit("settings-changed", &saved);
-    Ok(saved)
+pub fn settings_reset(app: AppHandle, expected: i64) -> Result<AppSettings, String> {
+    settings_save(
+        app,
+        AppSettings {
+            updated_at: expected,
+            ..Default::default()
+        },
+    )
 }
 
 /// 给设置窗口更新标题/可见性用；真正的窗口创建在 lib.rs。
@@ -657,19 +667,55 @@ pub fn settings_window_focus(app: AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize, AppSettings, PetSettings};
+    use super::{normalize, read_settings, save, AppSettings, PetSettings};
+
+    #[test]
+    fn saves_are_versioned_and_stale_updates_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let empty = read_settings(&file).unwrap();
+        assert!(!empty.exists);
+        assert_eq!(empty.settings.updated_at, 0);
+        std::fs::write(&file, r#"{"appearance":{"fontScale":1.1}}"#).unwrap();
+        let old = read_settings(&file).unwrap().settings;
+        let first = save(&file, old.clone()).unwrap();
+        assert!(first.updated_at > 0);
+        assert_eq!(
+            first.updated_at,
+            read_settings(&file).unwrap().settings.updated_at
+        );
+        assert!(save(&file, old).is_err());
+        let rev = first.updated_at;
+        let next = save(&file, first).unwrap();
+        assert!(next.updated_at > rev);
+        assert_eq!(next.appearance.font_scale, 1.1);
+    }
+
+    #[test]
+    fn unreadable_preferences_are_not_replaced_with_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        for data in ["{", r#"{"version":999}"#, r#"{"updatedAt":-1}"#] {
+            std::fs::write(&file, data).unwrap();
+            assert!(read_settings(&file).is_err());
+            assert!(save(&file, AppSettings::default()).is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), data);
+        }
+    }
 
     #[test]
     fn keeps_at_most_two_extras_and_clamps() {
-        let mut settings = AppSettings::default();
-        settings.extras = vec![
-            PetSettings {
-                pack: "  ".into(),
-                size: Some(9999),
-                ..PetSettings::default()
-            };
-            3
-        ];
+        let settings = AppSettings {
+            extras: vec![
+                PetSettings {
+                    pack: "  ".into(),
+                    size: Some(9999),
+                    ..PetSettings::default()
+                };
+                3
+            ],
+            ..Default::default()
+        };
         let normalized = normalize(settings);
         assert_eq!(normalized.extras.len(), 2);
         assert_eq!(normalized.extras[0].pack, "lulu");

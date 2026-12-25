@@ -12,17 +12,11 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .manage(desktop::Desktop::default())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_dialog::init())
-        .on_permission_request(|_, kind| match kind {
-            tauri::webview::PermissionKind::Microphone => {
-                tauri::webview::PermissionResponse::Allow
-            }
-            _ => tauri::webview::PermissionResponse::Default,
-        });
+        .plugin(tauri_plugin_dialog::init());
     let builder = deskling_host::manage_state(builder);
     builder
         .setup(|app| {
@@ -41,19 +35,20 @@ pub fn run() {
                 let _ = window.set_focus();
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { .. } = event {
+                    if let tauri::WindowEvent::Destroyed = event {
                         // 主窗口关闭即完全退出，桌宠窗口不能把进程留下来。
                         handle.exit(0);
                     }
                 });
             }
-            freelm::start_on_launch(app.handle().clone());
-            deskling_host::prepare(app)?;
-            // 桌面端主窗口启动完成后再启动桌宠。
-            deskling_host::start_after_host_ready(app.handle());
+            desktop::restore(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop::desktop_get,
+            desktop::desktop_set,
+            desktop::desktop_action,
+            desktop::pet_mode,
             get_machine_id,
             get_license_status,
             import_license,
@@ -62,7 +57,13 @@ pub fn run() {
             db_put,
             db_delete,
             db_list,
+            db_compare_exchange,
+            kingdee::kingdee_credential,
+            kingdee::kingdee_request,
+            kingdee::kingdee_cancel,
             freelm::freelm_complete,
+            freelm::freelm_destination,
+            freelm::freelm_cancel,
             deskling_host::set_interactive_rects,
             deskling_host::set_view_metrics,
             deskling_host::get_window_position_css,
@@ -103,6 +104,7 @@ pub fn run() {
             settings::settings_window_focus,
             deskling_host::open_settings,
             deskling_host::open_history,
+            deskling_host::history_selection,
             deskling_host::sync_pet_windows,
             voice::voice_status,
             voice::voice_start,
@@ -129,6 +131,7 @@ pub fn run() {
             bootstrap::bootstrap_enter,
             bootstrap::bootstrap_open,
             bootstrap::bootstrap_import,
+            bootstrap::offline::bootstrap_preview,
             memory::memory_list,
             memory::memory_search,
             memory::memory_add,
@@ -140,7 +143,6 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 deskling_host::shutdown(app);
-                freelm::shutdown();
             }
         });
 }
@@ -149,14 +151,17 @@ mod ai;
 mod api;
 mod bootstrap;
 mod deskling_host;
+mod desktop;
 mod environment;
 mod foreground;
-mod freelm;
 mod freellmapi;
+mod freelm;
 mod hevc;
+mod kingdee;
 mod license;
 mod license_keys;
 mod memory;
+mod pending_requests;
 mod pet_import;
 mod pet_manage;
 mod pet_state;
@@ -186,32 +191,86 @@ fn with_db<T>(
 }
 
 #[tauri::command]
-fn db_get(app: tauri::AppHandle, namespace: String, key: String) -> Result<Option<String>, String> {
-    require_license(&app)?;
+async fn db_get(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    namespace: String,
+    key: String,
+) -> Result<Option<String>, String> {
+    require_business(&window, &app, Some(&namespace)).await?;
     with_db(&app, |store| store.get(&namespace, &key))
 }
 
 #[tauri::command]
-fn db_put(
+async fn db_put(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     namespace: String,
     key: String,
     value: String,
 ) -> Result<(), String> {
-    require_license(&app)?;
+    require_business(&window, &app, Some(&namespace)).await?;
     with_db(&app, |store| store.put(&namespace, &key, &value))
 }
 
 #[tauri::command]
-fn db_delete(app: tauri::AppHandle, namespace: String, key: String) -> Result<(), String> {
-    require_license(&app)?;
+async fn db_delete(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    namespace: String,
+    key: String,
+) -> Result<(), String> {
+    require_business(&window, &app, Some(&namespace)).await?;
     with_db(&app, |store| store.delete(&namespace, &key))
 }
 
 #[tauri::command]
-fn db_list(app: tauri::AppHandle, namespace: String) -> Result<Vec<(String, String)>, String> {
-    require_license(&app)?;
+async fn db_list(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    namespace: String,
+) -> Result<Vec<(String, String)>, String> {
+    require_business(&window, &app, Some(&namespace)).await?;
     with_db(&app, |store| store.namespace_entries(&namespace))
+}
+
+fn require_main(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可操作业务数据".into());
+    }
+    Ok(())
+}
+
+async fn require_business(
+    window: &tauri::WebviewWindow,
+    app: &tauri::AppHandle,
+    namespace: Option<&str>,
+) -> Result<(), String> {
+    require_main(window)?;
+    if namespace.is_some_and(|value| {
+        value == license::LICENSE_NAMESPACE || value == desktop::NAMESPACE || value.is_empty()
+    }) {
+        return Err("该命名空间不开放".into());
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || require_license(&handle))
+        .await
+        .map_err(|_| "无法检查授权".to_string())?
+}
+
+#[tauri::command]
+async fn db_compare_exchange(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    namespace: String,
+    key: String,
+    expected: Option<String>,
+    value: Option<String>,
+) -> Result<bool, String> {
+    require_business(&window, &app, Some(&namespace)).await?;
+    with_db(&app, |store| {
+        store.compare_exchange(&namespace, &key, expected.as_deref(), value.as_deref())
+    })
 }
 
 fn app_license_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -231,15 +290,23 @@ fn require_license(app: &tauri::AppHandle) -> Result<(), String> {
 /// hours so brief outages still work; past that it is refreshed. With no
 /// reading at all the check fails rather than trusting the system clock.
 fn trusted_today(app: &tauri::AppHandle) -> Result<NaiveDate, String> {
+    use std::time::{Duration, Instant};
+    static LAST_FAILURE: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last_failure = LAST_FAILURE.lock().map_err(|_| "校时服务不可用")?;
     let cached = cached_network_time(app);
     if cached.is_some_and(|(fetched_at, _)| network_time_is_fresh(fetched_at)) {
         return Ok(license::effective_today(cached));
     }
+    if last_failure.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+        return Err(license::LicenseError::Offline.to_string());
+    }
     if let Some(fetched_at) = license::fetch_network_time() {
+        *last_failure = None;
         let fetched_on = fetched_at.date_naive();
-        store_network_time(app, fetched_at, fetched_on);
+        store_network_time(app, fetched_at, fetched_on)?;
         return Ok(license::effective_today(Some((fetched_at, fetched_on))));
     }
+    *last_failure = Some(Instant::now());
     Err(license::LicenseError::Offline.to_string())
 }
 
@@ -269,11 +336,17 @@ fn store_network_time(
     app: &tauri::AppHandle,
     fetched_at: chrono::DateTime<chrono::Utc>,
     fetched_on: NaiveDate,
-) {
+) -> Result<(), String> {
     let at = fetched_at.to_rfc3339();
     let on = fetched_on.format("%Y-%m-%d").to_string();
-    let _ = with_db(app, |store| store.put(TIME_NAMESPACE, TIME_FETCHED_AT, &at));
-    let _ = with_db(app, |store| store.put(TIME_NAMESPACE, TIME_FETCHED_ON, &on));
+    with_db(app, |store| {
+        store.save_time(
+            TIME_NAMESPACE,
+            (TIME_FETCHED_AT, &at),
+            (TIME_FETCHED_ON, &on),
+        )
+    })
+    .map_err(|err| format!("校时记录写入失败：{err}"))
 }
 
 fn current_license(app: &tauri::AppHandle) -> Result<Option<String>, String> {
@@ -299,29 +372,55 @@ fn current_license(app: &tauri::AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn get_machine_id() -> Result<String, String> {
+fn get_machine_id(window: tauri::WebviewWindow) -> Result<String, String> {
+    require_main(&window)?;
     license::machine_id().map_err(|err| err.to_string())
 }
 
 #[tauri::command]
-fn get_license_status(app: tauri::AppHandle) -> Result<license::LicenseStatus, String> {
+async fn get_license_status(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<license::LicenseStatus, String> {
+    require_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || license_status(app))
+        .await
+        .map_err(|_| "授权检查失败".to_string())?
+}
+fn license_status(app: tauri::AppHandle) -> Result<license::LicenseStatus, String> {
     let machine_id = license::machine_id().map_err(|err| err.to_string())?;
     let text = current_license(&app)?;
     let key = license::verifying_key().map_err(|err| err.to_string())?;
     Ok(license::status_from_text(
         text.as_deref(),
         &machine_id,
-        trusted_today(&app)?,
+        if text.is_some() {
+            trusted_today(&app)?
+        } else {
+            license::today()
+        },
         &key,
     ))
 }
 
 #[tauri::command]
-fn import_license(
+async fn import_license(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    content: String,
+) -> Result<license::LicenseStatus, String> {
+    require_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || import_checked(app, content))
+        .await
+        .map_err(|_| "授权导入失败".to_string())?
+}
+fn import_checked(
     app: tauri::AppHandle,
     content: String,
 ) -> Result<license::LicenseStatus, String> {
     let machine_id = license::machine_id().map_err(|err| err.to_string())?;
+    static IMPORT: Mutex<()> = Mutex::new(());
+    let _guard = IMPORT.lock().map_err(|_| "授权操作失败")?;
     let today = trusted_today(&app)?;
     let attempts = import_attempts(&app)?;
     if license::attempts_for_today(attempts.as_deref(), today) >= license::IMPORT_ATTEMPT_LIMIT {
@@ -357,7 +456,12 @@ fn import_attempts(app: &tauri::AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn issue_license(password: String, machine_id: String) -> Result<String, String> {
+fn issue_license(
+    window: tauri::WebviewWindow,
+    password: String,
+    machine_id: String,
+) -> Result<String, String> {
+    require_main(&window)?;
     license::issue_license_text(&password, &machine_id, license::today())
         .map_err(|err| err.to_string())
 }

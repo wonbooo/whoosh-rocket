@@ -1,6 +1,17 @@
 import type { CatalogField, FieldCatalog } from '@/features/analysis/catalog';
 
-export interface PurchaseFields {
+import {
+  catalogKey,
+  identityFields,
+  sourceEntry,
+  type SourceIdentityFields,
+} from './sourceFields';
+export interface PurchaseFields extends SourceIdentityFields {
+  remainingStockQty?: string;
+  remainingReceiveQty?: string;
+  stockInQty?: string;
+  mrbQty?: string;
+  specification?: string;
   billNo: string;
   supplier: string;
   materialName: string;
@@ -12,14 +23,23 @@ export interface PurchaseFields {
   mrpClose: string;
   mrpFreeze: string;
   mrpTerminate: string;
-  cancelStatus: string;
+  cancelStatus?: string;
   amount?: string;
+  unit?: string;
   orderDate?: string;
   /** 累计收货数量，金蝶字段 FReceiveQty，元数据里不一定暴露。 */
   receivedQty?: string;
 }
 
-export interface ArrivalBillFields {
+export interface ArrivalBillFields extends SourceIdentityFields {
+  sourceType?: string;
+  inspectionRequired?: string;
+  inspectedQty?: string;
+  purchaseQty?: string;
+  purchaseUnit?: string;
+  receiptNo?: string;
+  receiptEntry?: string;
+  unit?: string;
   date: string;
   qty: string;
   billNo: string;
@@ -45,7 +65,9 @@ function findByKey(
   catalog: FieldCatalog,
   key: string,
 ): CatalogField | undefined {
-  return catalog.fields.find((field) => field.key === key);
+  return catalog.fields.find(
+    (field) => field.key.toUpperCase() === key.toUpperCase(),
+  );
 }
 
 function firstCaption(
@@ -108,7 +130,11 @@ function findEntryAmount(catalog: FieldCatalog, lineEntity: string): string {
   if (!lineEntity || lineEntity === 'FBillHead') {
     return '';
   }
-  for (const name of ['价税合计', '含税金额', '金额']) {
+  const amount = catalog.fields.find(
+    (f) => f.entity === lineEntity && f.key.toUpperCase() === 'FALLAMOUNT',
+  );
+  if (amount) return amount.key;
+  for (const name of ['价税合计', '含税金额']) {
     const field = catalog.fields.find(
       (item) => item.name === name && item.entity === lineEntity,
     );
@@ -154,8 +180,18 @@ export function resolvePurchaseFields(catalog: FieldCatalog): {
     : `${lineEntity(catalog)}_FEntryID`;
   const amount = findEntryAmount(catalog, qtyField?.entity ?? '');
   const orderDate =
-    findByName(catalog, '单据日期') ?? findByName(catalog, '采购日期');
+    findByKey(catalog, 'FDate') ??
+    findByName(catalog, '单据日期') ??
+    findByName(catalog, '采购日期');
+  const unit = findByKey(catalog, 'FUnitID') ?? findByKey(catalog, 'FUnitId');
   const fields: Partial<PurchaseFields> = {
+    ...identityFields(catalog),
+    remainingStockQty: catalogKey(catalog, 'FRemainStockINQty'),
+    remainingReceiveQty: catalogKey(catalog, 'FRemainReceiveQty'),
+    stockInQty: catalogKey(catalog, 'FStockInQty'),
+    mrbQty: catalogKey(catalog, 'FMrbQty'),
+    specification: catalogKey(catalog, 'FMaterialModel'),
+    ...(unit ? { unit: unit.key + '.FNumber' } : {}),
     ...(billField ? { billNo: billField.key } : {}),
     ...(supplierField ? { supplier: `${supplierField.key}.FName` } : {}),
     ...(material.materialName ? { materialName: material.materialName } : {}),
@@ -213,22 +249,50 @@ function resolveArrivalFields(
   bills: string[],
 ): { fields: Partial<ArrivalBillFields>; missing: string[] } {
   const dateField = firstCaption(catalog, dates) ?? findByKey(catalog, 'FDate');
-  const qtyField = firstCaption(catalog, quantities);
+  // FMustQty 在部分账套为计划量，只在元数据明确为实收时才使用。
+  const qtyField =
+    (catalog.formId.toUpperCase() === 'STK_INSTOCK'
+      ? findByKey(catalog, 'FRealQty')
+      : findByKey(catalog, 'FActReceiveQty')) ??
+    firstCaption(catalog, quantities);
   const billField =
     firstCaption(catalog, bills) ??
     findByKey(catalog, 'FOrderBillNo') ??
     findByKey(catalog, 'FPOOrderNo');
   const entryField =
     findByName(catalog, '采购订单分录内码') ??
-    findByKey(catalog, 'FPOOrderEntryId') ??
-    findByKey(catalog, 'FSrcEntryId');
+    findByKey(catalog, 'FPOOrderEntryId');
   const material = materialKeys(catalog);
   const amount = findEntryAmount(catalog, qtyField?.entity ?? '');
+  const receiptNo =
+    findByKey(catalog, 'FBillNo') ?? findByName(catalog, '单据编号');
+  const receiptEntry = sourceEntry(catalog, qtyField?.entity);
+  const purchaseUnit = catalogKey(catalog, 'FRemainInStockUnitId');
+  const converted = findByKey(catalog, 'FRemainInStockQty');
+  const purchaseQty =
+    converted &&
+    /实收|实入|实际入库|采购单位/i.test(converted.name) &&
+    !/剩余|未入|待入|应收/.test(converted.name)
+      ? converted.key
+      : undefined;
+  const unit = findByKey(catalog, 'FUnitID') ?? findByKey(catalog, 'FUnitId');
   const fields: Partial<ArrivalBillFields> = {
+    ...identityFields(catalog),
+    sourceType: catalogKey(catalog, 'FSRCBILLTYPEID'),
+    inspectionRequired: catalogKey(catalog, 'FCheckInComing'),
+    inspectedQty: catalogKey(catalog, 'FCheckQty'),
+    purchaseQty: purchaseUnit ? purchaseQty : undefined,
+    purchaseUnit:
+      purchaseUnit && purchaseQty ? purchaseUnit + '.FNumber' : undefined,
+    ...(unit ? { unit: unit.key + '.FNumber' } : {}),
+    ...(receiptNo && receiptNo.key !== billField?.key
+      ? { receiptNo: receiptNo.key }
+      : {}),
+    ...(receiptEntry ? { receiptEntry } : {}),
     ...(dateField ? { date: dateField.key } : {}),
     ...(qtyField ? { qty: qtyField.key } : {}),
     ...(billField ? { billNo: billField.key } : {}),
-    ...(entryField ? { entryId: entryField.key } : {}),
+    entryId: entryField?.key ?? 'FPOORDERENTRYID',
     ...(material.materialNumber
       ? { materialNumber: material.materialNumber }
       : {}),
@@ -254,7 +318,7 @@ export function resolveReceiveFields(catalog: FieldCatalog): {
   return resolveArrivalFields(
     catalog,
     ['收料日期', '单据日期'],
-    ['实收数量', '交货数量', '实到数量'],
+    ['实收数量', '实收数', '交货数量', '实到数量'],
     ['订单单号', '采购订单号', '源单编号'],
   );
 }

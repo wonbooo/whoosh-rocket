@@ -2,6 +2,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Todo, TodoStore } from '../../types';
+import {
+  changesFor,
+  TODO_MAX,
+  TODO_TEXT_MAX,
+  type TodoSnapshot,
+} from './todo-changes';
 import { sortTodos } from './todo-policy';
 
 let idSeq = 0;
@@ -13,105 +19,91 @@ function newTodoId(): string {
     .slice(2, 6)}`;
 }
 
-/** 待办：前端持有列表，变更后整份交给 Rust 校验/排序/落盘。 */
+/** 只提交改动条目。后端返回持久化后的版本，旧回单和旧广播不得覆盖新数据。 */
 export function useTodos(isDesktop: boolean): TodoStore {
   const [items, setItems] = useState<Todo[]>([]);
   const [error, setError] = useState('');
-  const current = useRef(items);
-  current.current = items;
-
-  /** 保存串行队列：连续修改按顺序落盘，最后一份快照为准。 */
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  /** 本地修改序号：旧保存的返回值不能覆盖新状态。 */
-  const revision = useRef(0);
-
-  useEffect(() => {
-    if (!isDesktop) return;
-    let alive = true;
-    void (async () => {
-      try {
-        const list = await invoke<Todo[]>('todos_get');
-        if (!alive) return;
-        current.current = list;
-        setItems(list);
-      } catch (reason) {
-        if (alive) setError(String(reason));
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [isDesktop]);
-
-  // 多宠物/设置窗口共享一份待办：别的窗口保存后刷新本窗口。
-  useEffect(() => {
-    if (!isDesktop) return;
-    let unlisten: UnlistenFn | undefined;
-    let alive = true;
-    void listen<Todo[]>('todos-changed', (event) => {
-      if (!alive) return;
-      const list = Array.isArray(event.payload) ? event.payload : [];
-      current.current = list;
-      setItems(list);
-      setError('');
-    }).then((fn) => {
-      if (alive) unlisten = fn;
-      else fn();
-    });
-    return () => {
-      alive = false;
-      unlisten?.();
-    };
-  }, [isDesktop]);
-
-  const enqueueSave = useCallback(
-    (next: Todo[]) => {
-      if (!isDesktop) return;
-      const mine = revision.current;
-      queue.current = queue.current.then(async () => {
-        try {
-          const saved = await invoke<Todo[]>('todos_save', { todos: next });
-          if (mine === revision.current) {
-            current.current = saved;
-            setItems(saved);
-          }
-          setError('');
-        } catch (reason) {
-          if (mine === revision.current) setError(String(reason));
-        }
-      });
-    },
-    [isDesktop],
-  );
-
-  const commit = useCallback(
-    (next: Todo[]) => {
-      const sorted = sortTodos(next);
-      revision.current += 1;
-      current.current = sorted;
-      setItems(sorted);
-      enqueueSave(sorted);
-    },
-    [enqueueSave],
-  );
-
+  const current = useRef<Todo[]>([]);
+  const revision = useRef(-1);
+  const queue = useRef(Promise.resolve());
+  const apply = useCallback((data: TodoSnapshot) => {
+    if (data.revision < revision.current) return;
+    revision.current = data.revision;
+    current.current = data.todos;
+    setItems(data.todos);
+  }, []);
   const refresh = useCallback(async () => {
     if (!isDesktop) return;
     try {
-      const list = await invoke<Todo[]>('todos_get');
-      revision.current += 1;
-      current.current = list;
-      setItems(list);
+      apply(await invoke<TodoSnapshot>('todos_get'));
       setError('');
     } catch (reason) {
       setError(String(reason));
     }
-  }, [isDesktop]);
+  }, [apply, isDesktop]);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    let unlisten: UnlistenFn | undefined;
+    let alive = true;
+    void listen<TodoSnapshot>('todos-changed', (event) => {
+      if (alive && Array.isArray(event.payload?.todos)) apply(event.payload);
+    })
+      .then((stop) => {
+        if (!alive) {
+          stop();
+          return;
+        }
+        unlisten = stop;
+        void refresh();
+      })
+      .catch((reason) => {
+        if (alive) setError(String(reason));
+      });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [apply, isDesktop, refresh]);
+
+  const commit = useCallback(
+    (next: Todo[], before = current.current) => {
+      const changes = changesFor(before, next);
+      if (!changes.length) return Promise.resolve(true);
+      if (!isDesktop) {
+        apply({ todos: sortTodos(next), revision: revision.current + 1 });
+        setError('');
+        return Promise.resolve(true);
+      }
+      const saved = queue.current.then(async () => {
+        try {
+          const result = await invoke<TodoSnapshot>('todos_save', { changes });
+          apply(result);
+          setError('');
+          return true;
+        } catch (reason) {
+          await refresh();
+          setError(String(reason));
+          return false;
+        }
+      });
+      queue.current = saved.then(() => undefined);
+      return saved;
+    },
+    [apply, refresh, isDesktop],
+  );
 
   const add = useCallback(
     (text: string, dueAt: number | null) => {
-      const trimmed = text.trim().slice(0, 200);
-      if (!trimmed) return;
+      const trimmed = text.trim();
+      if (!trimmed || Array.from(trimmed).length > TODO_TEXT_MAX) {
+        setError('请输入 1 至 200 字的待办正文');
+        return Promise.resolve(false);
+      }
+      if (current.current.length >= TODO_MAX) {
+        setError('待办已满，请先清除已完成项');
+        return Promise.resolve(false);
+      }
       const now = Date.now();
       const manual = current.current.some(
         (todo) => todo.order !== null && todo.order !== undefined,
@@ -120,7 +112,7 @@ export function useTodos(isDesktop: boolean): TodoStore {
         (max, todo) => Math.max(max, todo.order ?? -1),
         -1,
       );
-      commit([
+      return commit([
         ...current.current,
         {
           id: newTodoId(),
@@ -139,15 +131,29 @@ export function useTodos(isDesktop: boolean): TodoStore {
   );
 
   const update = useCallback(
-    (id: string, patch: { text?: string; dueAt?: number | null }) => {
+    (
+      id: string,
+      patch: { text?: string; dueAt?: number | null },
+      original?: Todo,
+    ) => {
       const now = Date.now();
-      commit(
-        current.current.map((todo) => {
+      if (
+        patch.text !== undefined &&
+        (!patch.text.trim() ||
+          Array.from(patch.text.trim()).length > TODO_TEXT_MAX)
+      ) {
+        setError('请输入 1 至 200 字的待办正文');
+        return Promise.resolve(false);
+      }
+      const base = original ? [original] : current.current;
+      if (!base.some((t) => t.id === id)) {
+        setError('这条待办已被删除');
+        return Promise.resolve(false);
+      }
+      return commit(
+        base.map((todo) => {
           if (todo.id !== id) return todo;
-          const text =
-            patch.text === undefined
-              ? todo.text
-              : patch.text.trim().slice(0, 200);
+          const text = patch.text === undefined ? todo.text : patch.text.trim();
           if (!text) return todo;
           const dueAt = patch.dueAt === undefined ? todo.dueAt : patch.dueAt;
           return {
@@ -158,6 +164,7 @@ export function useTodos(isDesktop: boolean): TodoStore {
             lastRemindedAt: dueAt !== todo.dueAt ? null : todo.lastRemindedAt,
           };
         }),
+        base,
       );
     },
     [commit],

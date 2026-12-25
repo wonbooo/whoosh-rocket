@@ -3,96 +3,157 @@ import type {
   Dashboard,
   Dataset,
   SavedBoardTemplate,
-} from '@/features/analysis/types';
+} from './types';
+import { normalizeDashboard, normalizeDataset } from './normalize';
+import { verifyWorkspace } from './validation';
+import { DEFAULT_THEME_ID } from './themes';
 import {
-  normalizeDashboard,
-  normalizeDataset,
-  normalizeSavedTemplate,
-} from '@/features/analysis/normalize';
-import { DEFAULT_THEME_ID } from '@/features/analysis/themes';
-import { createRecord, type PersistedRecord } from '@/lib/persistedRecord';
+  createRecord,
+  replaceIfCurrent,
+  type PersistedRecord,
+} from '@/lib/persistedRecord';
+import { privateNamespace } from '@/store/useKingdeeStore';
 
-const DATASETS = 'datasets';
-const DASHBOARDS = 'dashboards';
-const HIDDEN_TEMPLATES = 'hiddenTemplates';
-const SAVED_TEMPLATES = 'savedTemplates';
+export const analysisNamespace = () => privateNamespace('analysis');
+const currentRecord = () => createRecord(analysisNamespace());
+export const WORKSPACE_KEY = 'workspace-v2';
+export interface AnalysisSettings {
+  themeId: string;
+  hiddenTemplateIds: string[];
+}
+export type AnalysisWorkspace = AnalysisState &
+  Pick<AnalysisSettings, 'hiddenTemplateIds'>;
+type Contents = {
+  datasets: Dataset[];
+  dashboards: Dashboard[];
+  savedTemplates?: SavedBoardTemplate[];
+  hiddenTemplateIds?: string[];
+};
 
 export function emptyAnalysisState(): AnalysisState {
   return { datasets: [], dashboards: [], savedTemplates: [] };
 }
 
-function readList<T>(record: PersistedRecord, key: string): T[] {
-  const raw = record.get(key);
-  if (!raw) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
+function normalize(raw: unknown): AnalysisWorkspace {
+  const data = verifyWorkspace(raw);
+  return {
+    datasets: data.datasets.map(normalizeDataset),
+    dashboards: data.dashboards.map(normalizeDashboard),
+    savedTemplates: data.savedTemplates.map((t) => ({
+      ...normalizeDashboard(t),
+      datasets: t.datasets.map(normalizeDataset),
+    })),
+    hiddenTemplateIds: data.hiddenTemplateIds,
+  };
+}
+
+function legacy(record: PersistedRecord) {
+  const list = (key: string) => {
+    const raw = record.get(key);
+    if (!raw) return [];
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (Array.isArray(value)) return value;
+    } catch {
+      /* handled below */
+    }
+    throw new Error('旧版 ' + key + ' 格式损坏，未修改源记录');
+  };
+  return normalize({
+    datasets: list('datasets'),
+    dashboards: list('dashboards'),
+    savedTemplates: list('savedTemplates'),
+    hiddenTemplateIds: list('hiddenTemplates'),
+  });
+}
+
+function unpack(raw: string) {
+  const value = JSON.parse(raw) as {
+    version?: number;
+    current?: unknown;
+    previous?: unknown;
+  };
+  if (value?.version !== 2) throw new Error('不支持的看板快照版本');
+  return value;
+}
+
+export function readWorkspace(
+  record: PersistedRecord = currentRecord(),
+  previous = false,
+) {
+  const raw = record.get(WORKSPACE_KEY);
+  if (!raw && !previous) return legacy(record);
+  if (!raw) throw new Error('还没有可恢复的版本');
+  const data = unpack(raw);
+  if (previous && !data.previous) throw new Error('还没有可恢复的版本');
+  return normalize(previous ? data.previous : data.current);
 }
 
 export function loadAnalysisState(
-  record: PersistedRecord = createRecord('analysis'),
+  record: PersistedRecord = currentRecord(),
 ): AnalysisState {
-  return {
-    datasets: readList<Dataset>(record, DATASETS).map(normalizeDataset),
-    dashboards: readList<Dashboard>(record, DASHBOARDS).map(normalizeDashboard),
-    savedTemplates: readList<unknown>(record, SAVED_TEMPLATES)
-      .map(normalizeSavedTemplate)
-      .filter((item): item is SavedBoardTemplate => item != null),
-  };
-}
-
-export interface AnalysisSettings {
-  themeId: string;
-  hiddenTemplateIds: string[];
-}
-
-function readHiddenTemplateIds(record: PersistedRecord): string[] {
-  const raw = record.get(HIDDEN_TEMPLATES);
-  if (!raw) {
-    return [];
-  }
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === 'string')
-      : [];
+    const { datasets, dashboards, savedTemplates } = readWorkspace(record);
+    return { datasets, dashboards, savedTemplates };
   } catch {
-    return [];
+    return emptyAnalysisState();
   }
 }
-
 export function loadAnalysisSettings(
-  record: PersistedRecord = createRecord('analysis'),
+  record: PersistedRecord = currentRecord(),
 ): AnalysisSettings {
-  return {
-    themeId: DEFAULT_THEME_ID,
-    hiddenTemplateIds: readHiddenTemplateIds(record),
-  };
+  try {
+    return {
+      themeId: DEFAULT_THEME_ID,
+      hiddenTemplateIds: readWorkspace(record).hiddenTemplateIds,
+    };
+  } catch {
+    return { themeId: DEFAULT_THEME_ID, hiddenTemplateIds: [] };
+  }
 }
 
-export function saveAnalysisSettings(
-  settings: { themeId: string; hiddenTemplateIds?: string[] },
-  record: PersistedRecord = createRecord('analysis'),
-): void {
-  if (settings.hiddenTemplateIds !== undefined) {
-    record.set(HIDDEN_TEMPLATES, JSON.stringify(settings.hiddenTemplateIds));
-  }
+export function encodeWorkspace(
+  state: Contents,
+  previous: AnalysisWorkspace | null,
+) {
+  const current = normalize({
+    datasets: state.datasets,
+    dashboards: state.dashboards,
+    savedTemplates: state.savedTemplates ?? [],
+    hiddenTemplateIds:
+      state.hiddenTemplateIds ?? previous?.hiddenTemplateIds ?? [],
+  });
+  return JSON.stringify({ version: 2, current, previous });
+}
+
+/** 一个键一次原子写入。比较读取时取得的原文，防止覆盖其他窗口的新版本。 */
+export async function commitWorkspace(
+  record: PersistedRecord,
+  expected: string | null,
+  next: Contents,
+  previous: AnalysisWorkspace | null,
+) {
+  const raw = encodeWorkspace(next, previous);
+  if (!(await replaceIfCurrent(record, WORKSPACE_KEY, expected, raw)))
+    throw new Error('配置已在其他窗口变更，请重新加载后再编辑');
+  return raw;
 }
 
 export function saveAnalysisState(
-  state: {
-    datasets: Dataset[];
-    dashboards: Dashboard[];
-    savedTemplates?: SavedBoardTemplate[];
-  },
-  record: PersistedRecord = createRecord('analysis'),
-): void {
-  record.set(DATASETS, JSON.stringify(state.datasets));
-  record.set(DASHBOARDS, JSON.stringify(state.dashboards));
-  record.set(SAVED_TEMPLATES, JSON.stringify(state.savedTemplates ?? []));
+  state: Contents,
+  record: PersistedRecord = currentRecord(),
+) {
+  const previous = readWorkspace(record);
+  return record.set(WORKSPACE_KEY, encodeWorkspace(state, previous));
+}
+export function saveAnalysisSettings(
+  settings: { themeId: string; hiddenTemplateIds?: string[] },
+  record: PersistedRecord = currentRecord(),
+) {
+  if (!settings.hiddenTemplateIds) return;
+  const current = readWorkspace(record);
+  return saveAnalysisState(
+    { ...current, hiddenTemplateIds: settings.hiddenTemplateIds },
+    record,
+  );
 }

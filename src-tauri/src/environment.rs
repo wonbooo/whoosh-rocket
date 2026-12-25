@@ -169,8 +169,9 @@ fn geo_cache() -> &'static Mutex<HashMap<String, Cached<Place>>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn weather_cache() -> &'static Mutex<Option<(String, Cached<WeatherFacts>)>> {
-    static CACHE: OnceLock<Mutex<Option<(String, Cached<WeatherFacts>)>>> = OnceLock::new();
+type WeatherCache = Mutex<Option<(String, Cached<WeatherFacts>)>>;
+fn weather_cache() -> &'static WeatherCache {
+    static CACHE: OnceLock<WeatherCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(None))
 }
 

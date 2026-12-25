@@ -99,6 +99,7 @@ export function DeskPanel({
   );
 
   const stt = useStt(isDesktop, log);
+  const stopVoice = voice.stop;
   const voiceOnRef = useRef(settings.voice.enabled);
   voiceOnRef.current = settings.voice.enabled;
   const speakChatRef = useRef(settings.voice.speakChat);
@@ -310,14 +311,16 @@ export function DeskPanel({
       );
       const result = await invoke<ChatResult>('ai_chat', {
         onEvent: channel,
-        pack: config.pack,
-        message: visibleText,
-        system: system + memoryBlock,
-        memoryRounds: settings.behavior.memoryRounds,
-        images,
-        historyImages: settings.chat.historyImages,
-        maxHistoryImages: settings.chat.maxHistoryImages,
-        toolsEnabled: settings.chat.tools,
+        request: {
+          pack: config.pack,
+          message: visibleText,
+          system: system + memoryBlock,
+          memoryRounds: settings.behavior.memoryRounds,
+          images,
+          historyImages: settings.chat.historyImages,
+          maxHistoryImages: settings.chat.maxHistoryImages,
+          toolsEnabled: settings.chat.tools,
+        },
       });
       const memePool = settings.chat.memes ? await loadMemes() : [];
       const parsed = parseMeme(result.text, memePool);
@@ -433,7 +436,7 @@ export function DeskPanel({
   // 打开时加载历史；关闭时收设置面板、停朗读。
   useEffect(() => {
     if (!open) {
-      voice.stop();
+      stopVoice();
       return;
     }
     if (!isDesktop) return;
@@ -486,7 +489,7 @@ export function DeskPanel({
     return () => {
       alive = false;
     };
-  }, [open, isDesktop, voice.stop, settings.chat.memes, config.pack]);
+  }, [open, isDesktop, stopVoice, settings.chat.memes, config.pack]);
 
   const copyText = useCallback(
     async (text: string) => {

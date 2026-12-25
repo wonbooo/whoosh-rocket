@@ -1,5 +1,8 @@
 import * as XLSX from 'xlsx';
-import type { PersistedRecord } from '@/lib/persistedRecord';
+import { readFirstSheet } from '@/lib/excel';
+import { excelSerialToYmd, toYmd } from '@/lib/businessDate';
+import { redactDescription } from './privacy';
+import { replaceIfCurrent, type PersistedRecord } from '@/lib/persistedRecord';
 
 const STORAGE_KEY = 'months';
 
@@ -19,8 +22,6 @@ type ColumnKey =
   (typeof REQUIRED_COLUMNS)[number][0] | 'category' | 'issue' | 'description';
 
 const MISSING_TOKENS = new Set(['-', '—', '–', '－', '/', '／']);
-const UNIT_SUFFIX =
-  /(?:个|箱|盒|罐|包|袋|件|瓶|支|条|份|只|片|杯|桶|提|组|套|台|张|卷|板|双|对|根|块|颗|粒|枚|本|册)$/;
 
 export interface ComplaintEvent {
   supplier: string;
@@ -36,6 +37,11 @@ export interface ComplaintEvent {
 
 export interface AftersaleMonth {
   month: string;
+  version?: number;
+  revision?: string;
+  updatedAt?: string;
+  operator?: string;
+  previous?: AftersaleMonth;
   events: ComplaintEvent[];
   sheet?: AftersaleSheet;
 }
@@ -83,18 +89,8 @@ export function normalizeSupplier(raw: string): string {
 export function parseAftersaleQualityWorkbook(
   data: ArrayBuffer | Uint8Array,
 ): AftersaleUpload {
-  let workbook: XLSX.WorkBook;
-  try {
-    workbook = XLSX.read(data, { type: 'array' });
-  } catch {
-    throw new Error('无法读取 Excel。');
-  }
-  const sheetName = workbook.SheetNames[0];
-  const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
-  if (!sheet?.['!ref']) {
-    throw new Error('Excel 为空。');
-  }
-  return parseSheet(sheet);
+  const { sheet, date1904 } = readFirstSheet(data);
+  return parseSheet(sheet, date1904);
 }
 
 export function supplierSummaries(events: ComplaintEvent[]): SupplierSummary[] {
@@ -160,7 +156,7 @@ export function loadAftersaleMonths(record: PersistedRecord): AftersaleMonth[] {
     }
     return parsed
       .filter(isAftersaleMonth)
-      .map(sanitizeMonth)
+      .map((m) => sanitizeMonth(m))
       .sort((left, right) => left.month.localeCompare(right.month));
   } catch {
     return [];
@@ -174,24 +170,214 @@ export async function saveAftersaleMonth(
   return saveAftersaleMonths(record, [month]);
 }
 
+export function editableMonths(record: PersistedRecord) {
+  const raw = record.get(STORAGE_KEY);
+  if (!raw) return { raw, months: [] as AftersaleMonth[] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('已保存月表损坏，请先恢复备份');
+  }
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every(isAftersaleMonth) ||
+    new Set(parsed.map((m) => m.month)).size !== parsed.length
+  )
+    throw new Error('已保存月表损坏，请先恢复备份');
+  return { raw, months: parsed.map((m) => sanitizeMonth(m)) };
+}
+
 export async function saveAftersaleMonths(
   record: PersistedRecord,
   uploads: AftersaleMonth[],
+  expected?: AftersaleMonth[],
+  operator?: string,
 ): Promise<AftersaleMonth[]> {
-  const replaced = new Set(uploads.map((item) => item.month));
-  const next = [
-    ...loadAftersaleMonths(record).filter((item) => !replaced.has(item.month)),
-    ...uploads,
-  ].sort((left, right) => left.month.localeCompare(right.month));
-  await record.set(STORAGE_KEY, JSON.stringify(next));
+  const { raw, months } = editableMonths(record);
+  const replaced = new Set(uploads.map((i) => i.month));
+  if (replaced.size !== uploads.length || !uploads.every(isAftersaleMonth))
+    throw new Error('待保存月份重复或格式无效');
+  const next = months.filter((item) => !replaced.has(item.month));
+  for (const source of uploads) {
+    const old = months.find((item) => item.month === source.month);
+    if (expected) {
+      const before = expected.find((item) => item.month === source.month);
+      if (!!before !== !!old || before?.revision !== old?.revision)
+        throw new Error('月份版本已变化，请重新预览');
+    }
+    const value = sanitizeMonth(source);
+    const previous = old ? { ...old, previous: undefined } : undefined;
+    const version = (old ? (old.version ?? 1) : 0) + 1;
+    next.push({
+      ...value,
+      operator,
+      version,
+      revision: crypto.randomUUID(),
+      updatedAt: new Date().toISOString(),
+      previous,
+    });
+  }
+  next.sort((a, b) => a.month.localeCompare(b.month));
+  if (!(await replaceIfCurrent(record, STORAGE_KEY, raw, JSON.stringify(next))))
+    throw new Error('月表刚刚被更新，请重新核对');
   return next;
+}
+
+export async function removeMonth(
+  record: PersistedRecord,
+  target: AftersaleMonth,
+) {
+  const { raw, months } = editableMonths(record);
+  const saved = months.find((m) => m.month === target.month);
+  if (!saved || saved.revision !== target.revision)
+    throw new Error('月表已变化');
+  const next = months.filter((m) => m !== saved);
+  if (!(await replaceIfCurrent(record, STORAGE_KEY, raw, JSON.stringify(next))))
+    throw new Error('月表已更新，请刷新');
+  return next;
+}
+
+// 同月重传或删除后，旧任务不能恢复原表。并行异月任务仅合并各自匹配的关键词。
+export async function patchKeywords(
+  record: PersistedRecord,
+  patches: AftersaleMonth[],
+  cancel?: () => boolean,
+) {
+  const byMonth = new Map(patches.map((m) => [m.month, m]));
+  const proposals = patches.reduce(
+    (sum, m) => sum + m.events.filter((e) => e.keywords).length,
+    0,
+  );
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { raw, months } = editableMonths(record);
+    if (cancel?.()) return { months, skipped: proposals };
+    let applied = 0;
+    const next = months.map((current) => {
+      const patch = byMonth.get(current.month);
+      if (!patch || !current.revision || patch.revision !== current.revision)
+        return current;
+      const events = current.events.map((event, index) => {
+        const proposed = patch.events[index];
+        if (
+          !proposed?.keywords ||
+          proposed.description !== event.description ||
+          proposed.supplier !== event.supplier
+        )
+          return event;
+        applied++;
+        return { ...event, keywords: proposed.keywords };
+      });
+      return { ...current, events };
+    });
+    if (!applied || cancel?.()) return { months, skipped: proposals };
+    if (await replaceIfCurrent(record, STORAGE_KEY, raw, JSON.stringify(next)))
+      return { months: next, skipped: proposals - applied };
+  }
+  throw new Error('月表持续更新，关键词未保存，请重试');
+}
+
+export function monthDifference(
+  current: AftersaleMonth | undefined,
+  next: AftersaleMonth,
+) {
+  // 表格没有稳定的客诉编号，先抵消完全相同的记录，再按同厂家剩余数量估算变更。
+  const signature = (r: ComplaintEvent) =>
+    JSON.stringify([
+      r.supplier,
+      r.quantity,
+      r.companyPay,
+      r.factoryPay,
+      r.category,
+      r.pending,
+      r.issue,
+      r.description,
+    ]);
+  const remaining = new Map<string, number>(),
+    old = new Map<string, number>();
+  for (const e of current?.events ?? []) {
+    const key = signature(e);
+    remaining.set(key, (remaining.get(key) || 0) + 1);
+    old.set(e.supplier, (old.get(e.supplier) || 0) + 1);
+  }
+  const incoming = new Map<string, number>();
+  const distinct = new Set<string>();
+  for (const e of next.events) {
+    const key = signature(e);
+    distinct.add(key);
+    const count = remaining.get(key) || 0;
+    if (count > 0) {
+      remaining.set(key, count - 1);
+      old.set(e.supplier, old.get(e.supplier)! - 1);
+    } else incoming.set(e.supplier, (incoming.get(e.supplier) || 0) + 1);
+  }
+  let changed = 0,
+    added = 0,
+    removed = 0;
+  for (const [s, count] of incoming) {
+    const same = Math.min(count, old.get(s) || 0);
+    changed += same;
+    added += count - same;
+  }
+  for (const count of old.values()) removed += count;
+  return {
+    added,
+    removed: removed - changed,
+    changed,
+    repeated: next.events.length - distinct.size,
+  };
+}
+
+// 同汇总表按分计算。未填写金额时保留空值，避免把信息缺失误报成赔付归零。
+export function paymentComparison(
+  current: AftersaleMonth | undefined,
+  next: AftersaleMonth,
+  key: 'companyPay' | 'factoryPay',
+) {
+  function paid(month?: AftersaleMonth) {
+    let total: number | null = null;
+    let missing = 0;
+    for (const event of month?.events ?? []) {
+      const value = event[key];
+      if (value == null) missing++;
+      else total = (total ?? 0) + toCents(value);
+    }
+    return {
+      total,
+      missing,
+      text: formatMoney(total == null ? null : total / 100),
+    };
+  }
+  const before = paid(current);
+  const after = paid(next);
+  const change =
+    before.total === null || after.total === null
+      ? null
+      : after.total - before.total;
+  const delta =
+    change === null
+      ? ''
+      : change === 0
+        ? '（持平）'
+        : '（' + (change > 0 ? '+' : '') + formatMoney(change / 100) + '）';
+  const incomplete = before.missing || after.missing;
+  return (
+    (current ? before.text + ' → ' : '') +
+    after.text +
+    (incomplete
+      ? '（未填 ' +
+        (current ? before.missing + ' → ' : '') +
+        after.missing +
+        ' 行）'
+      : delta)
+  );
 }
 
 function normalizeHeader(label: string): string {
   return label.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')');
 }
 
-function parseSheet(sheet: XLSX.WorkSheet): AftersaleUpload {
+function parseSheet(sheet: XLSX.WorkSheet, date1904 = false): AftersaleUpload {
   const range = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1');
   const {
     row: headerRow,
@@ -242,7 +428,7 @@ function parseSheet(sheet: XLSX.WorkSheet): AftersaleUpload {
     if (rowIsEmpty(sheet, row, range)) {
       continue;
     }
-    const result = readEvent(sheet, row, columns);
+    const result = readEvent(sheet, row, columns, date1904);
     if (result.kind === 'empty') {
       continue;
     }
@@ -252,8 +438,9 @@ function parseSheet(sheet: XLSX.WorkSheet): AftersaleUpload {
     }
     const cells: string[] = [];
     for (let column = range.s.c; column <= range.e.c; column += 1) {
+      if (![...columns.values()].includes(column)) continue;
       cells.push(
-        cellString(readCell(sheet, row, column))
+        redactDescription(cellString(readCell(sheet, row, column)))
           .replace(/\r?\n/g, ' ')
           .trim(),
       );
@@ -274,7 +461,10 @@ function parseSheet(sheet: XLSX.WorkSheet): AftersaleUpload {
     .map(([month, bucket]) => ({
       month,
       events: bucket.events,
-      sheet: trimSheet(displayHeaders, bucket.rows),
+      sheet: trimSheet(
+        displayHeaders.filter((_, i) => [...columns.values()].includes(i)),
+        bucket.rows,
+      ),
     }));
   return { months, skipped };
 }
@@ -322,6 +512,7 @@ function readEvent(
   sheet: XLSX.WorkSheet,
   row: number,
   columns: Map<ColumnKey, number>,
+  date1904: boolean,
 ): RowResult {
   const supplierCell = readCell(sheet, row, columns.get('supplier') ?? -1);
   const quantityCell = readCell(sheet, row, columns.get('quantity') ?? -1);
@@ -343,7 +534,7 @@ function readEvent(
   const factoryText = cellString(factoryCell).trim();
   const category = firstSegment(categoryCell);
   const issue = optionalText(issueCell);
-  const description = optionalText(descriptionCell).slice(0, 300);
+  const description = redactDescription(optionalText(descriptionCell));
   const dateText = cellString(dateCell).trim();
   if (
     !supplier &&
@@ -360,7 +551,7 @@ function readEvent(
   ) {
     return { kind: 'empty' };
   }
-  const month = yearMonth(dateCell);
+  const month = yearMonth(dateCell, date1904);
   if (!month) {
     return { kind: 'skip', reason: 'noDate' };
   }
@@ -469,23 +660,16 @@ function toCents(value: number): number {
   return Math.round(value * 100);
 }
 
-function numericText(line: string): number | null {
-  const cleaned = line.replace(/,/g, '').trim();
-  if (!cleaned) {
+function numericText(line: string, quantity = false): number | null {
+  // 保留千分组直至格式校验完成，避免将 1,2 等异常内容当作 12。
+  const value = quantity ? line.replace(/\s*个$/, '').trim() : line.trim();
+  if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/.test(value))
     return null;
-  }
-  const direct = Number(cleaned);
-  if (Number.isFinite(direct)) {
-    return direct;
-  }
-  const stripped = cleaned.replace(UNIT_SUFFIX, '').trim();
-  if (stripped && stripped !== cleaned) {
-    const value = Number(stripped);
-    if (Number.isFinite(value)) {
-      return value;
-    }
-  }
-  return null;
+  const n = Number(value.replaceAll(',', ''));
+  return Number.isFinite(n) &&
+    Math.abs(n) <= Number.MAX_SAFE_INTEGER / (quantity ? 1 : 100)
+    ? n
+    : null;
 }
 
 function parseQuantity(cell: RawCell, row: number): number | null {
@@ -505,9 +689,11 @@ function parseQuantity(cell: RawCell, row: number): number | null {
     if (MISSING_TOKENS.has(line)) {
       continue;
     }
-    const value = numericText(line);
+    const value = numericText(line, true);
     if (value == null) {
-      throw new Error(`第 ${row + 1} 行数量无效。`);
+      throw new Error(
+        `第 ${row + 1} 行数量无效。数量（个）列限数字或以“个”结尾，其他单位请先核实换算。`,
+      );
     }
     numbers.push(value);
   }
@@ -536,7 +722,9 @@ function parseAmount(cell: RawCell, row: number, label: string): number | null {
     }
     const value = numericText(line);
     if (value == null) {
-      throw new Error(`第 ${row + 1} 行${label}无效。`);
+      throw new Error(
+        `第 ${row + 1} 行${label}无效。请填写十进制金额，千分位需每三位一组。`,
+      );
     }
     numbers.push(value);
   }
@@ -546,20 +734,21 @@ function parseAmount(cell: RawCell, row: number, label: string): number | null {
   return toCents(numbers.reduce((sum, value) => sum + value, 0)) / 100;
 }
 
-function yearMonth(cell: RawCell): string | null {
+function yearMonth(cell: RawCell, date1904 = false): string | null {
   if (cell.value instanceof Date && !Number.isNaN(cell.value.getTime())) {
     return formatMonth(cell.value.getFullYear(), cell.value.getMonth() + 1);
   }
   if (typeof cell.value === 'number' && Number.isFinite(cell.value)) {
-    const utc = Date.UTC(1899, 11, 30) + Math.round(cell.value) * 86_400_000;
-    const date = new Date(utc);
-    return formatMonth(date.getUTCFullYear(), date.getUTCMonth() + 1);
+    return excelSerialToYmd(cell.value, date1904).slice(0, 7).replace('/', '-');
   }
   const text = cellString(cell).trim();
   if (!text || MISSING_TOKENS.has(text) || LEGACY_MONTH_TOKENS.has(text)) {
     return null;
   }
-  const match = text.match(/^(\d{4})[./\-年](\d{1,2})/);
+  const match = text.match(
+    /^(\d{4})[./年-](\d{1,2})(?:[./月-](\d{1,2})日?)?(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$/,
+  );
+  if (match?.[3]) toYmd(Number(match[1]), Number(match[2]), Number(match[3]));
   if (!match) {
     throw new Error('登记日期无效');
   }
@@ -671,12 +860,62 @@ export function aftersalePreview(month: AftersaleMonth): AftersaleSheet {
   };
 }
 
-function sanitizeMonth(month: AftersaleMonth): AftersaleMonth {
-  const sheet = normalizeSheet(month.sheet);
-  if (!sheet) {
-    return { month: month.month, events: month.events };
-  }
-  return { month: month.month, events: month.events, sheet };
+function sanitizeMonth(
+  month: AftersaleMonth,
+  withHistory = true,
+): AftersaleMonth {
+  const src = normalizeSheet(month.sheet);
+  const allowed = new Set<string>([
+    ...REQUIRED_COLUMNS.map(([, label]) => normalizeHeader(label)),
+    ...CATEGORY_LABELS,
+    '问题小类',
+    '产品名称',
+  ]);
+  const keep = src?.headers.map(
+    (header) =>
+      allowed.has(normalizeHeader(header)) ||
+      normalizeHeader(header).startsWith('问题描述'),
+  );
+  const sheet = src
+    ? {
+        headers: src.headers.filter((_, i) => keep?.[i]),
+        rows: src.rows.map((row) =>
+          row.filter((_, i) => keep?.[i]).map(redactDescription),
+        ),
+      }
+    : undefined;
+  return {
+    month: month.month,
+    version: month.version,
+    revision: month.revision,
+    updatedAt: month.updatedAt,
+    operator: typeof month.operator === 'string' ? month.operator : undefined,
+    events: month.events.map((e) => ({
+      supplier: e.supplier,
+      quantity: e.quantity,
+      companyPay: e.companyPay,
+      factoryPay: e.factoryPay,
+      category: e.category,
+      pending: e.pending,
+      ...(typeof e.issue === 'string'
+        ? { issue: redactDescription(e.issue) }
+        : {}),
+      ...(Array.isArray(e.keywords) &&
+      e.keywords.every((k) => typeof k === 'string')
+        ? { keywords: e.keywords.map(redactDescription) }
+        : {}),
+      ...(typeof e.description === 'string'
+        ? { description: redactDescription(e.description) }
+        : {}),
+    })),
+    sheet,
+    previous:
+      withHistory &&
+      isAftersaleMonth(month.previous) &&
+      month.previous.month === month.month
+        ? sanitizeMonth(month.previous, false)
+        : undefined,
+  };
 }
 
 function normalizeSheet(value: unknown): AftersaleSheet | undefined {
@@ -707,7 +946,12 @@ function isAftersaleMonth(value: unknown): value is AftersaleMonth {
   const record = value as Partial<AftersaleMonth>;
   return (
     typeof record.month === 'string' &&
-    /^\d{4}-\d{2}$/.test(record.month) &&
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(record.month) &&
+    (record.version === undefined ||
+      (Number.isSafeInteger(record.version) && record.version > 0)) &&
+    (record.revision === undefined ||
+      (typeof record.revision === 'string' && !!record.revision)) &&
+    (record.updatedAt === undefined || typeof record.updatedAt === 'string') &&
     Array.isArray(record.events) &&
     record.events.every(isComplaintEvent)
   );

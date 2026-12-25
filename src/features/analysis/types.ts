@@ -57,6 +57,7 @@ export interface SeriesCase {
 
 export interface DatasetOrigin {
   templateId: string;
+  version?: number;
 }
 
 export interface Dataset {
@@ -67,7 +68,9 @@ export interface Dataset {
   series: FieldRef | null;
   seriesCases: SeriesCase[];
   measure: FieldRef;
-  aggregation: 'sum' | 'count';
+  aggregation: 'sum' | 'count' | 'billCount';
+  /** 同一板上参与到期跟催切换的指标与明细。 */
+  followUp?: 'backlog' | 'recent';
   columns: FieldRef[];
   filters: Filter[];
   limit: number;
@@ -94,6 +97,7 @@ export interface Widget {
 }
 
 export interface Dashboard {
+  review?: 'supplier';
   id: string;
   name: string;
   filters: Filter[];
@@ -101,6 +105,7 @@ export interface Dashboard {
 }
 
 export interface SavedBoardTemplate {
+  review?: 'supplier';
   id: string;
   name: string;
   datasets: Dataset[];

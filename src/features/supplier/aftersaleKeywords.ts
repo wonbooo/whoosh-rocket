@@ -1,6 +1,7 @@
 import { isTauriRuntime } from '@/apis/kingdee/transport';
 import {
-  saveAftersaleMonths,
+  patchKeywords,
+  loadAftersaleMonths,
   type AftersaleMonth,
   type ComplaintEvent,
   type NamedValue,
@@ -11,12 +12,11 @@ import {
 } from '@/features/supplier/freelm';
 import type { PersistedRecord } from '@/lib/persistedRecord';
 
-const CACHE_KEY = 'keyword-cache';
+import { redactDescription } from './privacy';
 const BATCH_SIZE = 50;
 const MAX_DESCRIPTION = 180;
 const MAX_KEYWORDS = 3;
 const MAX_KEYWORD_LENGTH = 12;
-const MAX_CACHE_ENTRIES = 8000;
 
 const GENERIC_WORDS = new Set([
   '产品',
@@ -101,7 +101,9 @@ export function keywordsForEvent(event: ComplaintEvent): string[] {
 }
 
 function descriptionOf(event: ComplaintEvent): string {
-  return typeof event.description === 'string' ? event.description.trim() : '';
+  return typeof event.description === 'string'
+    ? redactDescription(event.description.trim())
+    : '';
 }
 
 export function aggregateKeywords(
@@ -134,6 +136,7 @@ export function hashDescription(text: string): string {
 
 export function parseKeywordResponse(text: string): Map<number, string[]> {
   const result = new Map<number, string[]>();
+  const seen = new Set<number>();
   const cleaned = text.replace(/```(?:json)?/gi, '').trim();
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
@@ -155,27 +158,57 @@ export function parseKeywordResponse(text: string): Map<number, string[]> {
       continue;
     }
     const record = item as { i?: unknown; keywords?: unknown };
-    const index = Number(record.i);
+    const index = typeof record.i === 'number' ? record.i : NaN;
     if (!Number.isInteger(index) || index < 1) {
       continue;
     }
-    const keywords = Array.isArray(record.keywords)
-      ? record.keywords
-          .filter((keyword): keyword is string => typeof keyword === 'string')
-          .map(normalizeKeyword)
-          .filter(Boolean)
-      : [];
+    if (seen.has(index)) {
+      result.delete(index);
+      continue;
+    }
+    seen.add(index);
+    if (
+      !Array.isArray(record.keywords) ||
+      !record.keywords.every(
+        (k) =>
+          typeof k === 'string' &&
+          k.trim() &&
+          k.length <= 24 &&
+          !/[0-9@]/.test(k),
+      )
+    )
+      continue;
+    const keywords = record.keywords.map(normalizeKeyword).filter(Boolean);
+    if (!keywords.length && record.keywords.length) continue;
     result.set(index, [...new Set(keywords)].slice(0, MAX_KEYWORDS));
   }
   return result;
 }
 
+function keywordPlan(months: AftersaleMonth[], force: boolean) {
+  const known = new Map<string, string[]>();
+  const descriptions = new Set<string>();
+  for (const m of months)
+    for (const e of m.events) {
+      const text = descriptionOf(e);
+      if (!text) continue;
+      if (!force && Array.isArray(e.keywords)) known.set(text, e.keywords);
+      descriptions.add(text);
+    }
+  const pending = [...descriptions].filter((text) => !known.has(text));
+
+  return { known, pending };
+}
+function descriptionForPrompt(text: string) {
+  return text.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION);
+}
+export function keywordPreview(months: AftersaleMonth[], force: boolean) {
+  return keywordPlan(months, force).pending.map(descriptionForPrompt);
+}
+
 export function keywordPrompt(texts: string[]): string {
   return texts
-    .map(
-      (text, index) =>
-        `${index + 1}. ${text.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION)}`,
-    )
+    .map((text, index) => `${index + 1}. ${descriptionForPrompt(text)}`)
     .join('\n');
 }
 
@@ -186,104 +219,17 @@ export const KEYWORD_SYSTEM = [
   'i 必须与输入编号一致；无法提取时 keywords 输出空数组。',
 ].join('');
 
-type KeywordCache = Record<string, string[]>;
-
-function loadCache(record: PersistedRecord): KeywordCache {
-  const raw = record.get(CACHE_KEY);
-  if (!raw) {
-    return {};
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {};
-    }
-    const cache: KeywordCache = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (
-        Array.isArray(value) &&
-        value.every((item) => typeof item === 'string')
-      ) {
-        cache[key] = value;
-      }
-    }
-    return cache;
-  } catch {
-    return {};
-  }
-}
-
-async function saveCache(
-  record: PersistedRecord,
-  cache: KeywordCache,
-): Promise<void> {
-  const entries = Object.entries(cache);
-  const trimmed =
-    entries.length > MAX_CACHE_ENTRIES
-      ? Object.fromEntries(entries.slice(-MAX_CACHE_ENTRIES))
-      : cache;
-  await record.set(CACHE_KEY, JSON.stringify(trimmed));
-}
-
-function assignKeywords(
-  months: AftersaleMonth[],
-  cache: KeywordCache,
-): AftersaleMonth[] {
-  return months.map((month) => ({
-    ...month,
-    events: month.events.map((event) => {
-      const text = descriptionOf(event);
-      if (!text) {
-        return event;
-      }
-      const keywords = cache[hashDescription(text)];
-      if (!keywords) {
-        return event;
-      }
-      return { ...event, keywords };
-    }),
-  }));
-}
-
+// 只复用月表内同一脱敏文本已验证的结果，删除整月即同步清除相应缓存。
 export async function enrichMonthsWithKeywords(
   record: PersistedRecord,
   months: AftersaleMonth[],
   options: KeywordExtractionOptions = {},
 ): Promise<KeywordExtractionResult> {
-  const descriptions = new Map<string, string>();
-  for (const month of months) {
-    for (const event of month.events) {
-      const text = descriptionOf(event);
-      if (!text) {
-        continue;
-      }
-      if (
-        !options.force &&
-        Array.isArray(event.keywords) &&
-        event.keywords.length > 0
-      ) {
-        continue;
-      }
-      descriptions.set(hashDescription(text), text);
-    }
-  }
-  const cache = loadCache(record);
-  const pending = [...descriptions.entries()].filter(
-    ([hash]) => options.force || !(hash in cache),
-  );
+  const { pending, known } = keywordPlan(months, !!options.force);
   const total = pending.length;
-  if (total === 0) {
-    return {
-      months: assignKeywords(months, cache),
-      status: 'ready',
-      done: 0,
-      total: 0,
-    };
-  }
-
   const complete =
     options.complete ?? (isTauriRuntime() ? completeWithFreelm : null);
-  if (!complete) {
+  if (!complete && total)
     return {
       months,
       status: 'unavailable',
@@ -291,40 +237,64 @@ export async function enrichMonthsWithKeywords(
       total,
       message: '当前不是桌面端',
     };
-  }
-
   let done = 0;
-  let status: 'ready' | 'partial' = 'ready';
   let message: string | undefined;
-  for (let offset = 0; offset < pending.length; offset += BATCH_SIZE) {
-    if (options.shouldCancel?.()) {
-      status = 'partial';
-      message = '解析已取消';
-      break;
-    }
+  for (let offset = 0; offset < total; offset += BATCH_SIZE) {
+    if (options.shouldCancel?.()) break;
     const batch = pending.slice(offset, offset + BATCH_SIZE);
     try {
-      const answer = await complete({
+      const answer = await complete!({
         system: KEYWORD_SYSTEM,
-        user: keywordPrompt(batch.map(([, text]) => text)),
+        user: keywordPrompt(batch),
       });
+      if (options.shouldCancel?.()) break;
       const parsed = parseKeywordResponse(answer);
-      batch.forEach(([hash], index) => {
-        cache[hash] = parsed.get(index + 1) ?? [];
-      });
-      done += batch.length;
+      for (const [i, text] of batch.entries()) {
+        const keywords = parsed.get(i + 1);
+        if (!keywords) {
+          message = '部分回答格式错误，可只重试未完成项';
+          continue;
+        }
+        known.set(text, keywords);
+        done++;
+      }
       options.onProgress?.(done, total);
     } catch (error) {
-      status = 'partial';
       message = freelmErrorMessage(error);
       break;
     }
   }
-
-  await saveCache(record, cache);
-  const next = assignKeywords(months, cache);
-  if (done > 0) {
-    await saveAftersaleMonths(record, next);
-  }
-  return { months: next, status, done, total, message };
+  if (options.shouldCancel?.())
+    return {
+      months: loadAftersaleMonths(record),
+      status: 'partial',
+      done,
+      total,
+      message: '解析已取消',
+    };
+  const updates = months.map((m) => ({
+    ...m,
+    events: m.events.map((event) => {
+      const keywords = known.get(descriptionOf(event));
+      if (keywords && (!event.keywords || options.force))
+        return { ...event, keywords };
+      const unchanged = { ...event };
+      delete unchanged.keywords;
+      return unchanged;
+    }),
+  }));
+  const { months: next, skipped } = known.size
+    ? await patchKeywords(record, updates, options.shouldCancel)
+    : { months, skipped: 0 };
+  if (skipped)
+    message = [message, '月表已更新或删除，已跳过 ' + skipped + ' 条失效结果']
+      .filter(Boolean)
+      .join('。');
+  return {
+    months: next,
+    status: done === total && !skipped ? 'ready' : 'partial',
+    done,
+    total,
+    message,
+  };
 }

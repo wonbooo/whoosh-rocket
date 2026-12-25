@@ -1,3 +1,4 @@
+import { approved, openOrder } from './sourceRules';
 import type {
   ChartType,
   Dashboard,
@@ -7,65 +8,35 @@ import type {
   FieldRef,
   Filter,
   RelativeDate,
-  SeriesCase,
   Widget,
-} from '@/features/analysis/types';
+} from './types';
 
 type FieldSpec = readonly [string, FieldDisplay, boolean?];
-
 interface DatasetSpec {
   name: string;
-  formId: string;
-  dimension: FieldSpec;
+  formId?: string;
+  dimension?: FieldSpec;
   measure?: FieldSpec;
-  aggregation: 'sum' | 'count';
+  aggregation: Dataset['aggregation'];
   columns?: FieldSpec[];
-  seriesCases?: SeriesCase[];
   filters: Filter[];
-  limit: number;
+  followUp?: boolean;
+  limit?: number;
   chartType: ChartType;
   span?: 12 | 6;
   height?: number;
+  sources?: string[];
 }
-
 export interface BoardTemplate {
   id: string;
   name: string;
   description: string;
   build: () => { datasets: Dataset[] };
 }
-
 export interface InstantiatedBoard {
   datasets: Dataset[];
   dashboard: Dashboard;
 }
-
-const APPROVED: Filter = {
-  field: 'FDocumentStatus',
-  operator: 'eq',
-  value: 'C',
-};
-
-const NOT_FROZEN: Filter = {
-  field: 'FMRPFreezeStatus',
-  operator: 'eq',
-  value: 'A',
-};
-
-const NOT_TERMINATED: Filter = {
-  field: 'FMRPTerminateStatus',
-  operator: 'eq',
-  value: 'A',
-};
-
-const OPEN_ORDER: Filter[] = [
-  APPROVED,
-  { field: 'FCloseStatus', operator: 'eq', value: 'A' },
-  { field: 'FMRPCloseStatus', operator: 'eq', value: 'A' },
-  NOT_FROZEN,
-  NOT_TERMINATED,
-];
-
 function relative(
   field: string,
   value: RelativeDate,
@@ -73,340 +44,330 @@ function relative(
 ): Filter {
   return { field, operator, value, valueMode: 'relativeDate' };
 }
-
 function ref([field, display, sum]: FieldSpec): FieldRef {
   return sum ? { field, display, sum: true } : { field, display };
 }
-
 function qty(field: string): FieldSpec {
   return [field, 'value', true];
 }
-
 function dataset(spec: DatasetSpec, templateId: string): Dataset {
   return {
-    id: `template:${templateId}:${spec.name}`,
+    id: 'template:' + templateId + ':' + spec.name,
     name: spec.name,
-    formId: spec.formId,
-    dimension: ref(spec.dimension),
+    formId: spec.formId ?? 'PUR_PurchaseOrder',
+    dimension: ref(spec.dimension ?? ['FMaterialId', 'name']),
     series: null,
-    seriesCases: spec.seriesCases ?? [],
+    seriesCases: [],
     measure: spec.measure ? ref(spec.measure) : { field: '', display: 'value' },
     aggregation: spec.aggregation,
     columns: (spec.columns ?? []).map(ref),
-    filters: spec.filters,
-    limit: spec.limit,
+    filters: spec.filters.map((f) => ({ ...f })),
+    limit: spec.limit ?? 20,
     chartType: spec.chartType,
-    origin: { templateId },
+    followUp: spec.followUp
+      ? templateId === 'purchase-follow-up'
+        ? 'recent'
+        : 'backlog'
+      : undefined,
+    origin: { templateId, version: 2 },
   };
 }
-
-const ORDER_IDENTITY: FieldSpec[] = [
+const identity: FieldSpec[] = [
   ['FBillNo', 'value'],
+  ['FPurchaseOrgId', 'name'],
   ['FSupplierId', 'name'],
   ['FMaterialId', 'name'],
   ['FDeliveryDate', 'value'],
+  ['FUnitId', 'name'],
 ];
-
-const INBOUND_DETAIL: FieldSpec[] = [
-  ...ORDER_IDENTITY,
+const detail = [
+  ...identity,
   qty('FQty'),
+  qty('FReceiveQty'),
   qty('FStockInQty'),
   qty('FRemainStockINQty'),
 ];
-
-const MONTH_DETAIL: FieldSpec[] = [...ORDER_IDENTITY, qty('FQty')];
-
-const RECEIVE_DETAIL: FieldSpec[] = [
-  ...ORDER_IDENTITY,
+const receiveDetail = [
+  ...identity,
   qty('FQty'),
   qty('FReceiveQty'),
   qty('FStockInQty'),
 ];
-
-const purchaseInbound: DatasetSpec[] = [
+const waiting: Filter[] = [
+  ...openOrder,
+  { field: 'FRemainStockINQty', operator: 'gt', value: '0' },
+];
+const dueToday = [...waiting, relative('FDeliveryDate', 'today')];
+const overdue = [...waiting, relative('FDeliveryDate', 'today', 'lt')];
+const incoming: Filter[] = [
+  ...waiting,
+  { field: 'FReceiveQty', operator: 'gt', value: '0' },
   {
-    name: '今日应入库订单',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FMaterialId', 'name'],
-    aggregation: 'count',
-    filters: [
-      APPROVED,
-      NOT_FROZEN,
-      NOT_TERMINATED,
-      relative('FDeliveryDate', 'today'),
-    ],
-    limit: 20,
+    field: 'FStockInQty',
+    operator: 'lt',
+    value: 'FReceiveQty',
+    valueMode: 'field',
+  },
+];
+const month = [...approved, relative('FDate', 'thisMonth')];
+const bySupplier: FieldSpec = ['FSupplierId', 'name'];
+function orders(
+  name: string,
+  filters: Filter[],
+  followUp = false,
+): DatasetSpec {
+  return {
+    name,
+    filters,
+    aggregation: 'billCount',
     chartType: 'kpi',
     height: 4,
-  },
-  {
-    name: '逾期订单数',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FMaterialId', 'name'],
+    followUp,
+  };
+}
+function list(
+  name: string,
+  filters: Filter[],
+  columns: FieldSpec[] = detail,
+  followUp = false,
+): DatasetSpec {
+  return {
+    name,
+    filters,
+    columns,
     aggregation: 'count',
-    filters: [...OPEN_ORDER, relative('FDeliveryDate', 'today', 'lt')],
-    limit: 20,
-    chartType: 'kpi',
-    height: 4,
-  },
-  {
-    name: '收料待入库订单数',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FMaterialId', 'name'],
-    aggregation: 'count',
-    filters: [
-      ...OPEN_ORDER,
-      { field: 'FReceiveQty', operator: 'gt', value: '0' },
-      {
-        field: 'FStockInQty',
-        operator: 'lt',
-        value: 'FReceiveQty',
-        valueMode: 'field',
-      },
-      relative('FDate', 'thisYear'),
-    ],
-    limit: 20,
-    chartType: 'kpi',
-    height: 4,
-  },
-  {
-    name: '本月采购数',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FMaterialId', 'name'],
-    aggregation: 'count',
-    filters: [
-      APPROVED,
-      NOT_FROZEN,
-      NOT_TERMINATED,
-      relative('FDate', 'thisMonth'),
-    ],
-    limit: 20,
-    chartType: 'kpi',
-    height: 4,
-  },
-  {
-    name: '今日应入库订单明细',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FMaterialId', 'name'],
-    aggregation: 'count',
-    columns: INBOUND_DETAIL,
-    filters: [
-      APPROVED,
-      NOT_FROZEN,
-      NOT_TERMINATED,
-      relative('FDeliveryDate', 'today'),
-    ],
-    limit: 20,
-    chartType: 'kpi',
-    span: 12,
-  },
-  {
-    name: '逾期订单数明细',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FMaterialId', 'name'],
-    aggregation: 'count',
-    columns: INBOUND_DETAIL,
-    filters: [...OPEN_ORDER, relative('FDeliveryDate', 'today', 'lt')],
-    limit: 20,
-    chartType: 'kpi',
-    span: 12,
-  },
-  {
-    name: '收料待入库订单明细',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FMaterialId', 'name'],
-    aggregation: 'count',
-    columns: INBOUND_DETAIL,
-    filters: [
-      ...OPEN_ORDER,
-      { field: 'FReceiveQty', operator: 'gt', value: '0' },
-      {
-        field: 'FStockInQty',
-        operator: 'lt',
-        value: 'FReceiveQty',
-        valueMode: 'field',
-      },
-      relative('FDate', 'thisYear'),
-    ],
-    limit: 20,
-    chartType: 'kpi',
-    span: 12,
-  },
-  {
-    name: '本月采购明细',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FMaterialId', 'name'],
-    aggregation: 'count',
-    columns: MONTH_DETAIL,
-    filters: [
-      APPROVED,
-      NOT_FROZEN,
-      NOT_TERMINATED,
-      relative('FDate', 'thisMonth'),
-    ],
-    limit: 20,
-    chartType: 'kpi',
-    span: 12,
-  },
-  {
-    name: '订单收料明细',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FBillNo', 'value'],
-    aggregation: 'count',
-    columns: RECEIVE_DETAIL,
-    filters: [APPROVED],
-    limit: 50,
     chartType: 'bar',
     span: 12,
-  },
-  {
-    name: '采购金额·订单',
-    formId: 'PUR_PurchaseOrder',
+    followUp,
+  };
+}
+function daily(name: string, formId: string, sources?: string[]): DatasetSpec {
+  return {
+    name,
+    formId,
     dimension: ['FDate', 'value'],
     measure: ['FAllAmount', 'value'],
     aggregation: 'sum',
-    filters: [APPROVED, relative('FDate', 'thisMonth')],
-    limit: 12,
-    chartType: 'bar-stacked',
-    span: 12,
-  },
-  {
-    name: '采购金额·入库',
-    formId: 'STK_InStock',
-    dimension: ['FDate', 'value'],
-    measure: ['FAllAmount', 'value'],
-    aggregation: 'sum',
-    filters: [APPROVED, relative('FDate', 'thisMonth')],
-    limit: 12,
-    chartType: 'bar-stacked',
-  },
-  {
-    name: '采购金额·退料',
-    formId: 'PUR_MRB',
-    dimension: ['FDate', 'value'],
-    measure: ['FAllAmount', 'value'],
-    aggregation: 'sum',
-    filters: [APPROVED, relative('FDate', 'thisMonth')],
-    limit: 12,
-    chartType: 'bar-stacked',
-  },
+    filters: month,
+    chartType: 'bar',
+    span: sources ? 12 : 6,
+    sources,
+  };
+}
+const purchaseInbound: DatasetSpec[] = [
+  orders('今日应入库订单', dueToday),
+  orders('逾期订单数', overdue, true),
+  orders('收料待入库订单数', incoming),
+  orders('本月采购数', month),
+  list('今日应入库订单明细', dueToday),
+  list('逾期订单数明细', overdue, detail, true),
+  list('收料待入库订单明细', incoming),
+  list('本月采购明细', month, [...identity, qty('FQty'), qty('FAllAmount')]),
+  list('订单收料明细', approved, receiveDetail),
+  daily('采购金额·订单', 'PUR_PurchaseOrder', [
+    '采购金额·入库',
+    '采购金额·退料',
+  ]),
+  daily('采购金额·入库', 'STK_InStock'),
+  daily('采购金额·退料', 'PUR_MRB'),
   {
     name: '逾期订单统计',
-    formId: 'PUR_PurchaseOrder',
     dimension: ['FDeliveryDate', 'value'],
     aggregation: 'count',
-    seriesCases: [
-      {
-        label: '逾期',
-        field: 'FDeliveryDate',
-        operator: 'lt',
-        value: 'today',
-        valueMode: 'relativeDate',
-      },
-      {
-        label: '未逾期',
-        field: 'FDeliveryDate',
-        operator: 'gt',
-        value: 'today',
-        valueMode: 'relativeDate',
-      },
-    ],
-    filters: [APPROVED, relative('FDeliveryDate', 'last6Months')],
-    limit: 12,
+    filters: overdue,
+    followUp: true,
     chartType: 'bar',
   },
   {
     name: '供应商排名',
-    formId: 'PUR_PurchaseOrder',
-    dimension: ['FSupplierId', 'name'],
-    measure: ['FBillAllAmount', 'value'],
+    dimension: bySupplier,
+    measure: ['FAllAmount', 'value'],
     aggregation: 'sum',
-    filters: [APPROVED],
-    limit: 10,
+    filters: approved,
     chartType: 'bar-horizontal',
   },
 ];
-
-export const BOARD_TEMPLATES: BoardTemplate[] = [
+const chasing: DatasetSpec[] = [
+  orders('逾期未到单据', overdue, true),
   {
-    id: 'purchase-inbound',
-    name: '采购入库看板',
-    description:
-      '今日应入库、逾期、收料待入库、本月采购的指标卡和明细，加上采购金额、逾期统计和供应商排名',
-    build: () => ({
-      datasets: purchaseInbound.map((spec) =>
-        dataset(spec, 'purchase-inbound'),
-      ),
-    }),
+    name: '逾期未到分录',
+    filters: overdue,
+    aggregation: 'count',
+    chartType: 'kpi',
+    height: 4,
+    followUp: true,
+  },
+  {
+    name: '按供应商跟催 · 单据张数',
+    dimension: bySupplier,
+    filters: overdue,
+    aggregation: 'billCount',
+    chartType: 'bar-horizontal',
+    followUp: true,
+  },
+  {
+    name: '交期分布 · 欠量行数',
+    dimension: ['FDeliveryDate', 'value'],
+    filters: overdue,
+    aggregation: 'count',
+    chartType: 'bar',
+    followUp: true,
+  },
+  list(
+    '逐单核对 · 原单剩余量',
+    overdue,
+    [
+      ...identity,
+      ['FPOOrderEntry_FEntryID', 'value'],
+      qty('FQty'),
+      qty('FReceiveQty'),
+      qty('FStockInQty'),
+      qty('FMrbQty'),
+      qty('FRemainStockINQty'),
+    ],
+    true,
+  ),
+];
+function supplierAmount(name: string, formId: string): DatasetSpec {
+  const purchaseOnly: Filter[] =
+    formId === 'STK_InStock'
+      ? [{ field: 'FSRCBILLTYPEID', operator: 'neq', value: 'SAL_OUTSTOCK' }]
+      : [];
+  return {
+    name,
+    formId,
+    dimension: bySupplier,
+    measure: ['FAllAmount', 'value'],
+    aggregation: 'sum',
+    filters: [...approved, ...purchaseOnly, relative('FDate', 'last6Months')],
+    chartType: 'bar-horizontal',
+  };
+}
+const supplier: DatasetSpec[] = [
+  supplierAmount('采购金额 · 按下单日', 'PUR_PurchaseOrder'),
+  supplierAmount('入库金额 · 按入库日', 'STK_InStock'),
+  supplierAmount('退料金额 · 按退料日', 'PUR_MRB'),
+  {
+    name: '不合格分录 · 按检验单日',
+    formId: 'QM_InspectBill',
+    dimension: bySupplier,
+    aggregation: 'count',
+    filters: [
+      ...approved,
+      relative('FDate', 'last6Months'),
+      { field: 'FUnqualifiedQty', operator: 'gt', value: '0' },
+    ],
+    chartType: 'bar-horizontal',
+  },
+  {
+    name: '不合格检验明细',
+    formId: 'QM_InspectBill',
+    filters: [
+      ...approved,
+      relative('FDate', 'last6Months'),
+      { field: 'FUnqualifiedQty', operator: 'gt', value: '0' },
+    ],
+    columns: [
+      ['FBillNo', 'value'],
+      ['FDate', 'value'],
+      ['FSupplierId', 'name'],
+      ['FMaterialId', 'name'],
+      ['FUnitID', 'name'],
+      qty('FInspectQty'),
+      qty('FQualifiedQty'),
+      qty('FUnqualifiedQty'),
+      ['FMemo', 'value'],
+    ],
+    aggregation: 'count',
+    chartType: 'bar',
+    span: 12,
   },
 ];
-
-export function templateSpans(templateId: string): number[] {
-  if (templateId === 'purchase-inbound') {
-    return purchaseInbound.map((spec) => spec.span ?? 6);
-  }
-  return [];
+const specs = new Map<string, DatasetSpec[]>();
+function define(
+  id: string,
+  name: string,
+  description: string,
+  items: DatasetSpec[],
+): BoardTemplate {
+  specs.set(id, items);
+  return {
+    id,
+    name,
+    description,
+    build: () => ({ datasets: items.map((s) => dataset(s, id)) }),
+  };
 }
-
-function templateHeights(templateId: string): number[] {
-  if (templateId === 'purchase-inbound') {
-    return purchaseInbound.map((spec) => spec.height ?? 8);
-  }
-  return [];
+export const BOARD_TEMPLATES: BoardTemplate[] = [
+  define(
+    'purchase-inbound',
+    '采购入库看板',
+    '今日应入库、逾期和待入库按单据去重。本月三类含税金额按日并列，可查明细与历史供应商排名。',
+    purchaseInbound,
+  ),
+  define(
+    'purchase-follow-up',
+    '采购交期催办',
+    '按订单剩余量核对逾期欠量。可切换收料或入库、交期范围与宽限天数，逐行查看原单。',
+    chasing,
+  ),
+  define(
+    'supplier-performance',
+    '供应商履约与质量',
+    '近六个月按组织和供应商核对采购、入库、退料及检验异常，可展开履约率、风险预警和综合评分。',
+    supplier,
+  ),
+];
+export function templateSpans(templateId: string) {
+  return (specs.get(templateId) ?? []).map((s) => s.span ?? 6);
 }
-
-const AMOUNT_SOURCES = ['采购金额·入库', '采购金额·退料'];
-
 export function instantiateTemplate(
   template: BoardTemplate,
   dashboardName = template.name,
 ): InstantiatedBoard {
   const { datasets } = template.build();
-  const byName = new Map(datasets.map((item) => [item.name, item.id]));
-  const spans = templateSpans(template.id);
-  const heights = templateHeights(template.id);
-  let cursor = 0;
-  let rowHeight = 0;
-  const widgets: Widget[] = datasets.map((item, index) => {
-    const width = spans[index] ?? 6;
-    const height = heights[index] ?? 8;
-    const x = width >= 12 || cursor + width > 12 ? 0 : cursor;
-    const y = x === 0 ? rowHeight : rowHeight - height;
-    cursor = x + width;
-    rowHeight = x === 0 ? rowHeight + height : Math.max(rowHeight, y + height);
+  const items = specs.get(template.id);
+  const dashboardId = crypto.randomUUID();
+  const copies = datasets.map((d) => ({
+    ...d,
+    id: crypto.randomUUID(),
+    dashboardId,
+  }));
+  const byName = new Map(copies.map((d) => [d.name, d.id]));
+  let cursor = 0,
+    y = 0,
+    rowHeight = 0;
+  const widgets: Widget[] = copies.map((d, i) => {
+    const spec = items?.[i];
+    const width = spec?.span ?? 6,
+      height = spec?.height ?? 8;
+    if (cursor + width > 12) {
+      y += rowHeight;
+      rowHeight = 0;
+      cursor = 0;
+    }
+    const layout = { x: cursor, y, w: width, h: height };
+    cursor += width;
+    rowHeight = Math.max(rowHeight, height);
     return {
       id: crypto.randomUUID(),
-      title: item.name,
-      datasetId: item.id,
-      chartType: item.chartType,
-      sources:
-        item.name === '采购金额·订单'
-          ? AMOUNT_SOURCES.map((name) => byName.get(name)).filter(
-              (id): id is string => id != null,
-            )
-          : [],
-      layout: { x, y, w: width, h: height },
+      title: d.name,
+      datasetId: d.id,
+      chartType: d.chartType,
+      sources: (spec?.sources ?? []).map((name) => byName.get(name)!),
+      layout,
     };
   });
-  const dashboardId = crypto.randomUUID();
-  const idMap = new Map(
-    datasets.map((dataset) => [dataset.id, crypto.randomUUID()]),
-  );
   return {
-    datasets: datasets.map((dataset) => ({
-      ...dataset,
-      id: idMap.get(dataset.id) ?? crypto.randomUUID(),
-      dashboardId,
-    })),
+    datasets: copies,
     dashboard: {
+      ...(template.id === 'supplier-performance'
+        ? { review: 'supplier' as const }
+        : {}),
       id: dashboardId,
       name: dashboardName.trim() || template.name,
       filters: [],
-      widgets: widgets.map((widget) => ({
-        ...widget,
-        datasetId: idMap.get(widget.datasetId) ?? widget.datasetId,
-        sources: widget.sources.map((source) => idMap.get(source) ?? source),
-      })),
+      widgets,
     },
   };
 }
@@ -437,7 +398,7 @@ function instantiateBoard(
   );
   const datasets = board.datasets.map((dataset) => {
     const next = {
-      ...dataset,
+      ...structuredClone(dataset),
       id: idMap.get(dataset.id) ?? crypto.randomUUID(),
       dashboardId,
     };
@@ -452,6 +413,7 @@ function instantiateBoard(
     datasets,
     dashboard: {
       id: dashboardId,
+      ...(board.review ? { review: board.review } : {}),
       name,
       filters: board.filters.map((filter) => ({ ...filter })),
       widgets: board.widgets.map((widget) => ({

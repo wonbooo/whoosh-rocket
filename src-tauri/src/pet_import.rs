@@ -99,7 +99,7 @@ pub(crate) fn bun_command(app: &AppHandle) -> Command {
     {
         let mut command = Command::new("cmd");
         command.args(["/C", "bun"]);
-        return command;
+        command
     }
     #[cfg(not(windows))]
     {

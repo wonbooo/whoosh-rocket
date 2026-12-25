@@ -13,9 +13,4 @@ export interface AftersaleSupplierGroup {
   rows: AftersaleRow[];
 }
 
-export interface CreatedBill {
-  key: string;
-  billNo: string;
-  billId: string;
-  supplier: string;
-}
+export type { CreatedBill } from '@/apis/kingdee/receipts';

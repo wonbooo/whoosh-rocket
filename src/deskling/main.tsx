@@ -1,42 +1,44 @@
 import { createRoot } from 'react-dom/client';
 import '@fontsource/zcool-qingke-huangyou/400.css';
 import './index.css';
-import { App } from './App';
-import { HistoryApp } from './history/HistoryApp';
-import { SettingsApp } from './settings/SettingsApp';
-import { SetupApp } from './setup/SetupApp';
-import { registerVoiceProviders } from './voice/register';
 
-const root = document.getElementById('root');
-if (!root) throw new Error('missing #root');
+const element = document.getElementById('root');
+if (!element) throw new Error('missing #root');
+const root = createRoot(element);
 
-registerVoiceProviders();
-
-const isTauri = '__TAURI_INTERNALS__' in window;
-const queryView = new URLSearchParams(window.location.search).get('view');
-
-async function boot(): Promise<void> {
-  let view = queryView;
-  if (!view && isTauri) {
-    try {
-      // 设置/记录窗口由 Rust 动态创建，用窗口 label 决定渲染哪一页。
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      view = getCurrentWindow().label;
-    } catch {
-      view = 'pet';
-    }
+async function boot() {
+  // 桌面端只按宿主标签启动。查询参数仅用于浏览器开发预览。
+  const view =
+    '__TAURI_INTERNALS__' in window
+      ? (await import('@tauri-apps/api/window')).getCurrentWindow().label
+      : new URLSearchParams(location.search).get('view') || 'pet';
+  if (view === 'history') {
+    const { HistoryApp } = await import('./history/HistoryApp');
+    return root.render(<HistoryApp />);
   }
-  createRoot(root!).render(
-    view === 'settings' ? (
-      <SettingsApp />
-    ) : view === 'history' ? (
-      <HistoryApp />
-    ) : view === 'setup' ? (
-      <SetupApp />
-    ) : (
-      <App windowLabel={view ?? 'pet'} />
-    ),
-  );
+  if (view === 'setup') {
+    const { SetupApp } = await import('./setup/SetupApp');
+    return root.render(<SetupApp />);
+  }
+  const { registerVoiceProviders } = await import('./voice/register');
+  registerVoiceProviders();
+  if (view === 'settings') {
+    const { SettingsApp } = await import('./settings/SettingsApp');
+    return root.render(<SettingsApp />);
+  }
+  if (!['pet', 'pet-2', 'pet-3'].includes(view))
+    throw new Error('unknown label');
+  const { App } = await import('./App');
+  root.render(<App windowLabel={view} />);
 }
 
-void boot();
+void boot().catch(() => {
+  root.render(
+    <div className="bg-white p-4 text-black" role="alert">
+      无法加载桌面组件。
+      <button className="underline" onClick={() => location.reload()}>
+        重新加载
+      </button>
+    </div>,
+  );
+});

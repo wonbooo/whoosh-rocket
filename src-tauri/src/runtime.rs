@@ -27,6 +27,9 @@ pub fn normalize(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
         if let Some(rest) = text.strip_prefix("\\\\?\\") {
             return PathBuf::from(rest);
         }
@@ -41,6 +44,7 @@ fn has_runtime(root: &Path) -> bool {
         || root.join("pipeline").join("cli.ts").is_file()
 }
 
+#[cfg(debug_assertions)]
 fn dev_root() -> PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -94,13 +98,6 @@ fn roots(app: &AppHandle) -> Vec<PathBuf> {
     if let Some(resource) = resource_root(app) {
         push(resource);
     }
-    #[cfg(not(debug_assertions))]
-    {
-        let dev = dev_root();
-        if has_runtime(&dev) {
-            push(normalize(dev));
-        }
-    }
     roots
 }
 
@@ -111,14 +108,39 @@ fn find_binary(app: &AppHandle, sub: &str, name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// 在一处校验手动指定、离线包、旧版安装目录及系统 Node。不可用的候选不会遮住后续版本。
 pub fn node_binary(app: &AppHandle) -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("DESKLING_NODE") {
-        if !path.trim().is_empty() {
-            return Some(PathBuf::from(path));
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("DESKLING_NODE") {
+        candidates.push(PathBuf::from(path));
+    }
+    let name = executable("node");
+    candidates.extend(
+        roots(app)
+            .into_iter()
+            .map(|root| root.join("node").join(&name)),
+    );
+    if let Ok(resource) = app.path().resource_dir() {
+        candidates.push(resource.join("nodejs").join(&name))
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("nodejs").join(&name))
         }
     }
-    find_binary(app, "node", "node")
+    #[cfg(windows)]
+    if let Some(dir) = std::env::var_os("ProgramFiles") {
+        candidates.push(PathBuf::from(dir).join("nodejs").join(&name))
+    }
+    candidates.extend(system_tool_candidates(&name));
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .map(normalize)
+        .find(|p| p.is_absolute() && seen.insert(p.clone()) && p.is_file() && node_works(p))
 }
+pub const MISSING_NODE: &str =
+    "未找到兼容的 Node.js（至少 22.13）。可在本机诊断中准备 AI 与语音组件，或导入可信离线资源包。";
 
 pub fn bun_binary(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(path) = std::env::var("BUN") {
@@ -164,8 +186,6 @@ pub fn pipeline_dir(app: &AppHandle) -> Option<PathBuf> {
     if let Some(data) = data_root(app) {
         candidates.push(data.join("pipeline"));
     }
-    #[cfg(not(debug_assertions))]
-    candidates.push(dev_root().join("pipeline"));
 
     candidates
         .into_iter()
@@ -184,7 +204,7 @@ pub fn configure_pipeline(command: &mut Command, app: &AppHandle) {
     if let Some(path) = ffmpeg_binary(app).or_else(system_ffmpeg) {
         command.env("FFMPEG_PATH", path);
     }
-    if let Some(path) = ffprobe_binary(app).or_else(|| system_tool(&executable("ffprobe"))) {
+    if let Some(path) = ffprobe_binary(app).or_else(|| system_tool(executable("ffprobe"))) {
         command.env("FFPROBE_PATH", path);
     }
     if let Some(work) = pipeline_work_root(app) {
@@ -255,7 +275,7 @@ fn parse_major_minor(raw: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-fn node_works(path: &Path) -> bool {
+pub(crate) fn node_works(path: &Path) -> bool {
     let mut command = Command::new(path);
     command.arg("--version");
     no_window(&mut command);
@@ -266,17 +286,29 @@ fn node_works(path: &Path) -> bool {
         return false;
     }
     let version = String::from_utf8_lossy(&output.stdout);
-    parse_major_minor(&version).map_or(false, |(major, minor)| (major, minor) >= (22, 13))
+    supported_node(&version)
 }
 
-pub fn system_node() -> Option<PathBuf> {
-    system_tool_candidates(executable("node"))
-        .into_iter()
-        .find(|path| node_works(path))
+fn supported_node(version: &str) -> bool {
+    parse_major_minor(version).is_some_and(|v| v >= (22, 13))
+}
+
+#[cfg(test)]
+mod node_tests {
+    use super::supported_node;
+    #[test]
+    fn checks_compatible_versions() {
+        for v in ["", "none", "v20.8.0", "v22.12.5"] {
+            assert!(!supported_node(v))
+        }
+        for v in ["v22.13.0", "v24.19.0", "v24.22.0\r\n"] {
+            assert!(supported_node(v))
+        }
+    }
 }
 
 pub fn system_bun() -> Option<PathBuf> {
-    if let Some(path) = system_tool(&executable("bun")) {
+    if let Some(path) = system_tool(executable("bun")) {
         return Some(path);
     }
     // bun 的 npm 包不会把真实二进制放进 PATH（Windows 上只有 bun.cmd shim）。
@@ -297,16 +329,16 @@ pub fn system_bun() -> Option<PathBuf> {
 
 pub fn system_ffmpeg() -> Option<PathBuf> {
     match (
-        system_tool(&executable("ffmpeg")),
-        system_tool(&executable("ffprobe")),
+        system_tool(executable("ffmpeg")),
+        system_tool(executable("ffprobe")),
     ) {
-        (Some(_), Some(_)) => system_tool(&executable("ffmpeg")),
+        (Some(_), Some(_)) => system_tool(executable("ffmpeg")),
         _ => None,
     }
 }
 
 pub fn system_ffprobe() -> Option<PathBuf> {
-    system_tool(&executable("ffprobe"))
+    system_tool(executable("ffprobe"))
 }
 
 /// macOS 的 HEVC-with-Alpha 编码器（随安装包提供）。
@@ -343,10 +375,10 @@ pub struct RuntimeStatus {
 #[tauri::command]
 pub fn runtime_status(app: AppHandle) -> RuntimeStatus {
     let path = |value: Option<PathBuf>| value.map(|path| path.to_string_lossy().to_string());
-    let node = path(node_binary(&app).or_else(system_node));
+    let node = path(node_binary(&app));
     let bun = path(bun_binary(&app).or_else(system_bun));
     let ffmpeg = path(ffmpeg_binary(&app).or_else(system_ffmpeg));
-    let ffprobe = path(ffprobe_binary(&app).or_else(|| system_tool(&executable("ffprobe"))));
+    let ffprobe = path(ffprobe_binary(&app).or_else(|| system_tool(executable("ffprobe"))));
     let pipeline = pipeline_dir(&app).is_some();
     RuntimeStatus {
         bundled: !roots(&app).is_empty(),

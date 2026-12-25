@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 
-const KEYRING_SERVICE: &str = "deskling";
-const KEYRING_USER: &str = "ai-api-key";
+const KEYRING_SERVICE: &str = "whoosh-rocket.pet-ai";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AiSettings {
@@ -286,8 +285,16 @@ pub fn load_settings(app: &AppHandle) -> AiSettings {
 
 pub fn save_settings(app: &AppHandle, settings: &AiSettings) -> Result<(), String> {
     let path = settings_path(app)?;
-    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| format!("保存 AI 设置失败：{e}"))
+    let mut settings = settings.clone();
+    settings.base_url = normalized_base(&settings.base_url)?;
+    if settings.model.trim().is_empty() {
+        return Err("请填写模型名称".into());
+    }
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, text)
+        .and_then(|_| std::fs::rename(&temp, path))
+        .map_err(|e| format!("保存 AI 设置失败：{e}"))
 }
 
 pub fn load_history(app: &AppHandle, pack: &str) -> Vec<ChatMessage> {
@@ -383,16 +390,40 @@ fn prune_all_images(app: &AppHandle) {
     }
 }
 
-fn key_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| format!("凭据存储不可用：{e}"))
+pub fn normalized_base(raw: &str) -> Result<String, String> {
+    let url = reqwest::Url::parse(raw.trim()).map_err(|_| "模型地址无效")?;
+    if !matches!(url.scheme(), "https" | "http")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("请填写不含凭据、查询参数和片段的 HTTP(S) 模型地址".into());
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+fn credential_id(url: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(normalized_base(url)?.as_bytes())
+    ))
+}
+fn key_entry(url: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, &credential_id(url)?)
+        .map_err(|_| "系统凭据存储不可用".into())
 }
 
-pub fn get_api_key() -> Option<String> {
-    key_entry().ok()?.get_password().ok()
+fn get_api_key(url: &str) -> Option<String> {
+    key_entry(url).ok()?.get_password().ok()
 }
 
-pub fn set_api_key(key: &str) -> Result<(), String> {
-    let entry = key_entry()?;
+pub fn set_api_key(url: &str, key: &str) -> Result<(), String> {
+    if is_freellmapi_base(url) {
+        return Err("内置路由器自行管理凭据，无需设置 Key".into());
+    }
+    let entry = key_entry(url)?;
     if key.trim().is_empty() {
         match entry.delete_credential() {
             Ok(()) => Ok(()),
@@ -406,26 +437,46 @@ pub fn set_api_key(key: &str) -> Result<(), String> {
     }
 }
 
-pub fn has_api_key() -> bool {
-    get_api_key().is_some()
+pub fn has_api_key(url: &str) -> bool {
+    get_api_key(url).is_some()
 }
 
 fn is_local(url: &str) -> bool {
-    url.contains("127.0.0.1") || url.contains("localhost") || url.contains("[::1]")
+    reqwest::Url::parse(url)
+        .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
 }
 
 /// 是否是内置 FreeLLMAPI 的地址：这种情况下 Key 从 sidecar 的 SQLite 读，不要求用户填。
 pub fn is_freellmapi_base(url: &str) -> bool {
-    let url = url.trim().to_ascii_lowercase();
-    (url.contains("127.0.0.1:3001") || url.contains("localhost:3001")) && url.contains("/v1")
+    normalized_base(url).is_ok_and(|base| {
+        matches!(
+            base.as_str(),
+            "http://127.0.0.1:3001/v1" | "http://localhost:3001/v1" | "http://[::1]:3001/v1"
+        )
+    })
+}
+
+fn client_for(base: &str) -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if is_local(base) {
+        builder.no_proxy()
+    } else {
+        builder
+    }
+}
+
+fn checked_settings(app: &AppHandle) -> Result<AiSettings, String> {
+    let mut settings = load_settings(app);
+    settings.base_url = normalized_base(&settings.base_url)?;
+    Ok(settings)
 }
 
 /// 内置地址优先用 sidecar 的统一 Key；其他地址仍走凭据管理器。
 fn resolve_key(settings: &AiSettings, embedded_key: Option<String>) -> Option<String> {
     if is_freellmapi_base(&settings.base_url) {
-        embedded_key.or_else(get_api_key)
+        embedded_key
     } else {
-        get_api_key()
+        get_api_key(&settings.base_url)
     }
 }
 
@@ -448,7 +499,7 @@ pub async fn list_models(
     app: &AppHandle,
     embedded_key: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let settings = load_settings(app);
+    let settings = checked_settings(app)?;
     let key = resolve_key(&settings, embedded_key);
     if key.is_none() && is_freellmapi_base(&settings.base_url) {
         return Err(missing_key_message(&settings));
@@ -457,7 +508,7 @@ pub async fn list_models(
         return Err("还没有设置 API Key。".into());
     }
     let url = format!("{}/models", settings.base_url.trim_end_matches('/'));
-    let client = reqwest::Client::builder()
+    let client = client_for(&settings.base_url)
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
         .build()
@@ -469,9 +520,7 @@ pub async fn list_models(
     let response = request.send().await.map_err(|e| format!("连接失败：{e}"))?;
     let status = response.status();
     if !status.is_success() {
-        let text = response.text().await.unwrap_or_default();
-        let snippet: String = text.chars().take(200).collect();
-        return Err(format!("{status}：{snippet}"));
+        return Err(format!("模型列表请求失败，HTTP {status}"));
     }
     let value: serde_json::Value = response
         .json()
@@ -496,7 +545,7 @@ pub async fn mutter(
     context: String,
     embedded_key: Option<String>,
 ) -> Result<String, String> {
-    let settings = load_settings(app);
+    let settings = checked_settings(app)?;
     let key = resolve_key(&settings, embedded_key);
     if key.is_none() && is_freellmapi_base(&settings.base_url) {
         return Err(missing_key_message(&settings));
@@ -520,7 +569,7 @@ pub async fn mutter(
         "{}/chat/completions",
         settings.base_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = client_for(&settings.base_url)
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(30))
         .build()
@@ -535,11 +584,7 @@ pub async fn mutter(
         .map_err(|e| format!("碎碎念请求失败：{e}"))?;
     if !response.status().is_success() {
         let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "AI 返回 {status}：{}",
-            text.chars().take(200).collect::<String>()
-        ));
+        return Err(format!("模型请求失败，HTTP {status}"));
     }
     let value: serde_json::Value = response
         .json()
@@ -637,9 +682,7 @@ async fn stream_round(
         .map_err(|e| format!("AI 请求失败：{e}"))?;
     if !response.status().is_success() {
         let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        let snippet: String = text.chars().take(500).collect();
-        return Err(format!("AI 返回 {status}：{snippet}"));
+        return Err(format!("模型请求失败，HTTP {status}"));
     }
 
     let mut stream = response.bytes_stream();
@@ -751,11 +794,10 @@ async fn stream_round(
     })
 }
 
-/// 流式对话：delta 走 Channel，最终文本落历史并返回。`cancel` 置位时保留已收到的部分。
-pub async fn chat(
-    app: &AppHandle,
-    pack: &str,
-    on_event: Channel<AiEvent>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRequest {
+    pack: String,
     message: String,
     system: String,
     memory_rounds: usize,
@@ -763,9 +805,27 @@ pub async fn chat(
     history_images: bool,
     max_history_images: usize,
     tools_enabled: bool,
+}
+
+/// 流式对话通过 Channel 返回增量，取消时保留已经接收的部分。
+pub async fn chat(
+    app: &AppHandle,
+    request: ChatRequest,
+    on_event: Channel<AiEvent>,
     embedded_key: Option<String>,
     cancel: Arc<AtomicBool>,
 ) -> Result<ChatResult, String> {
+    let ChatRequest {
+        pack,
+        message,
+        system,
+        memory_rounds,
+        images,
+        history_images,
+        max_history_images,
+        tools_enabled,
+    } = request;
+    let pack = pack.as_str();
     cancel.store(false, Ordering::Relaxed);
     if images.len() > 4 {
         return Err("一次最多 4 张图片".into());
@@ -780,7 +840,7 @@ pub async fn chat(
     if total > 12 * 1024 * 1024 {
         return Err("图片总量太大（base64 上限约 12MB）".into());
     }
-    let settings = load_settings(app);
+    let settings = checked_settings(app)?;
     let key = resolve_key(&settings, embedded_key);
     if key.is_none() && is_freellmapi_base(&settings.base_url) {
         let message = missing_key_message(&settings);
@@ -807,7 +867,7 @@ pub async fn chat(
 
     // 后续轮次带历史图片：只取最近几条带图的用户消息，且受张数预算限制。
     let mut image_slots = if history_images {
-        max_history_images.min(8) as usize
+        max_history_images.min(8)
     } else {
         0
     };
@@ -828,8 +888,7 @@ pub async fn chat(
     prompt_chars.push_str(&system);
     prompt_chars.push_str(&message);
     let mut history_image_tokens = 0u32;
-    for index in start..history.len() {
-        let item = &history[index];
+    for (index, item) in history.iter().enumerate().skip(start) {
         prompt_chars.push_str(&item.content);
         let mut content = serde_json::json!(&item.content);
         if with_images.contains(&index) {
@@ -879,7 +938,7 @@ pub async fn chat(
         "{}/chat/completions",
         settings.base_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = client_for(&settings.base_url)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(120))
         .build()
@@ -1095,4 +1154,28 @@ pub async fn chat(
         usage,
         todos_changed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn embedded_endpoint_is_explicit_and_custom_keys_are_address_scoped() {
+        assert!(is_freellmapi_base("http://127.0.0.1:3001/v1/"));
+        assert!(is_freellmapi_base("http://localhost:3001/v1"));
+        assert!(!is_freellmapi_base("https://model.example/v1"));
+        assert!(normalized_base("https://model.example/?key=placeholder").is_err());
+        assert_eq!(
+            credential_id("https://model.example/v1/").unwrap(),
+            credential_id("https://MODEL.example/v1").unwrap()
+        );
+        assert_ne!(
+            credential_id("https://model.example/v1").unwrap(),
+            credential_id("https://model.example/other").unwrap()
+        );
+        assert_ne!(
+            credential_id("https://a.example/v1").unwrap(),
+            credential_id("https://b.example/v1").unwrap()
+        );
+    }
 }

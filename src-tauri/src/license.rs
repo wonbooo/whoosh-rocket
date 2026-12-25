@@ -229,7 +229,7 @@ const NETWORK_TIME_TTL_SECS: i64 = 6 * 60 * 60;
 /// network time is treated as stale and the clock wins.
 const CLOCK_SKEW_TOLERANCE: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
-/// Public NTP servers, tried in order. The first response wins.
+/// Public NTP servers. The first valid response wins within a shared budget.
 const NTP_SERVERS: &[&str] = &[
     "ntp1.ntsc.ac.cn",
     "ntp2.ntsc.ac.cn",
@@ -245,12 +245,18 @@ const NTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Current time from a public NTP server, or `None` when every server fails.
 pub fn fetch_network_time() -> Option<chrono::DateTime<chrono::Utc>> {
-    for server in NTP_SERVERS {
-        if let Some(time) = query_ntp(server) {
-            return Some(time);
-        }
+    use std::sync::mpsc;
+    let (tx, rx) = mpsc::channel();
+    for &server in NTP_SERVERS {
+        let result = tx.clone();
+        std::thread::spawn(move || {
+            if let Some(time) = query_ntp(server) {
+                let _ = result.send(time);
+            }
+        });
     }
-    None
+    drop(tx);
+    rx.recv_timeout(NTP_TIMEOUT).ok()
 }
 
 fn query_ntp(server: &str) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -262,9 +268,10 @@ fn query_ntp(server: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     // NTP client request: version 4, mode 3 (client).
     let mut packet = [0u8; 48];
     packet[0] = 0x23;
-    socket.send_to(&packet, address).ok()?;
-    let (size, _) = socket.recv_from(&mut packet).ok()?;
-    if size < 48 {
+    socket.connect(address).ok()?;
+    socket.send(&packet).ok()?;
+    let size = socket.recv(&mut packet).ok()?;
+    if size < 48 || packet[0] & 7 != 4 || packet[0] >> 6 == 3 || !(1..16).contains(&packet[1]) {
         return None;
     }
     let seconds = u32::from_be_bytes(packet[40..44].try_into().ok()?) as u64;

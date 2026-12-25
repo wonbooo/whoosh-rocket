@@ -1,4 +1,9 @@
-export interface InspectLine {
+import type { SupplierIdentity } from './sourceFields';
+export interface InspectLine extends SupplierIdentity {
+  billNo?: string;
+  date?: string;
+  unit?: string;
+  entryId?: string;
   supplier: string;
   materialNumber: string;
   materialName: string;
@@ -19,6 +24,7 @@ export interface SupplierMonthRates {
 }
 
 export interface ProductDetail {
+  unit?: string;
   supplier: string;
   month: string;
   materialNumber: string;
@@ -129,18 +135,38 @@ export function supplierMonthRates(
   lines: InspectLine[],
   months: string[],
 ): SupplierMonthRates[] {
-  const suppliers = [...new Set(lines.map((line) => line.supplier))].sort(
-    (left, right) => left.localeCompare(right, 'zh'),
-  );
-  return suppliers.map((supplier) => ({
+  const bySupplier = new Map<
+    string,
+    Map<string, { qualified: number; arrival: number; units: Set<string> }>
+  >();
+  for (const line of lines) {
+    let group = bySupplier.get(line.supplier);
+    if (!group) {
+      group = new Map();
+      bySupplier.set(line.supplier, group);
+    }
+    const item = group.get(line.month) ?? {
+      qualified: 0,
+      arrival: 0,
+      units: new Set<string>(),
+    };
+    item.units.add(line.unit || '');
+    item.qualified += line.qualifiedQty;
+    item.arrival += line.arrivalQty;
+    group.set(line.month, item);
+  }
+  const collator = new Intl.Collator('zh');
+  return [...bySupplier.keys()].sort(collator.compare).map((supplier) => ({
     supplier,
     months: months.map((month) => {
-      const { qualified, arrival } = totals(
-        lines.filter(
-          (line) => line.supplier === supplier && line.month === month,
-        ),
-      );
-      return { month, rate: ratio(qualified, arrival) };
+      const item = bySupplier.get(supplier)?.get(month);
+      return {
+        month,
+        rate:
+          item && item.units.size === 1
+            ? ratio(item.qualified, item.arrival)
+            : null,
+      };
     }),
   }));
 }
@@ -175,26 +201,40 @@ export function monthOverallRate(
       (!month || line.month === month) &&
       (!supplier || line.supplier === supplier),
   );
+  if (new Set(matched.map((l) => l.unit || '')).size > 1) return null;
   const { qualified, arrival } = totals(matched);
   return ratio(qualified, arrival);
 }
 
 export interface ReasonContribution {
+  unit?: string;
   remark: string;
   unqualifiedQty: number;
 }
 
 export function summarizeReasons(entries: ReasonContribution[]): string {
-  const counts = new Map<string, number>();
+  const counts = new Map<
+    string,
+    { remark: string; unit: string; qty: number }
+  >();
   for (const entry of entries) {
     const remark = entry.remark.trim();
     if (!remark || entry.unqualifiedQty <= 0) {
       continue;
     }
-    counts.set(remark, (counts.get(remark) ?? 0) + entry.unqualifiedQty);
+    const unit = entry.unit || '（单位未提供）';
+    const key = JSON.stringify([remark, unit]);
+    counts.set(key, {
+      remark,
+      unit,
+      qty: (counts.get(key)?.qty ?? 0) + entry.unqualifiedQty,
+    });
   }
-  return [...counts.entries()]
-    .map(([text, count]) => `${text}共计${count}件`)
+  return [...counts.values()]
+    .map(
+      ({ remark, qty, unit }) =>
+        `${remark}共计${Number(qty.toFixed(10))}${unit}`,
+    )
     .join('，');
 }
 
@@ -227,7 +267,7 @@ export function productDetails(
     ) {
       continue;
     }
-    const key = `${line.supplier}\0${line.month}\0${line.materialNumber}`;
+    const key = `${line.supplier}\0${line.month}\0${line.materialNumber}\0${line.unit ?? ''}`;
     const current = grouped.get(key) ?? {
       supplier: line.supplier,
       month: line.month,
@@ -243,6 +283,7 @@ export function productDetails(
     current.arrivalQty += line.arrivalQty;
     current.reasons.push({
       remark: line.remark,
+      unit: line.unit,
       unqualifiedQty: lineUnqualified(line),
     });
     grouped.set(key, current);
@@ -253,6 +294,7 @@ export function productDetails(
       supplier: item.supplier,
       month: item.month,
       materialNumber: key.split('\0')[2] ?? '',
+      ...(key.split('\0')[3] ? { unit: key.split('\0')[3] } : {}),
       materialName: item.materialName,
       qualifiedQty: item.qualifiedQty,
       arrivalQty: item.arrivalQty,

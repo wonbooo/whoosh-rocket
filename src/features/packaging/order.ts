@@ -1,13 +1,16 @@
 import { kingdeeApi } from '@/apis/kingdee/api';
+
+import { groupOnly } from '@/features/orders/types';
 import {
+  saveGroups,
   flattenCreatedBills,
-  operateAftersaleBills,
-  readSaveOutcome,
+  operateBills,
   toKingdeeDate,
+  type CreatedBill,
+  type SaveFn,
   type BillOperators,
   type PlaceOrderResult,
-} from '@/features/aftersale/requisition';
-import type { CreatedBill } from '@/features/aftersale/types';
+} from '@/apis/kingdee/receipts';
 import { groupPackagingBySupplier } from '@/features/packaging/parseExcel';
 import type { PackagingDetail } from '@/features/packaging/types';
 import { KINGDEE_FORM_IDS } from '@/types/kingdee';
@@ -21,6 +24,7 @@ export function basedata(number: string): { FNumber: string } {
 export function buildInStockApplyModel(
   details: PackagingDetail[],
 ): Record<string, unknown> {
+  groupOnly(details);
   const first = details[0];
   return {
     F_PRZG_GYS: basedata(first?.supplier ?? ''),
@@ -42,8 +46,6 @@ export function buildInStockApplyModel(
   };
 }
 
-type SaveFn = (model: Record<string, unknown>) => Promise<unknown>;
-
 export async function placePackagingOrders(
   details: PackagingDetail[],
   _orgId?: number | null,
@@ -53,31 +55,14 @@ export async function placePackagingOrders(
       model,
     }),
 ): Promise<PlaceOrderResult> {
-  const succeeded: PlaceOrderResult['succeeded'] = [];
-  const failed: PlaceOrderResult['failed'] = [];
-
-  for (const group of groupPackagingBySupplier(details)) {
-    try {
-      const data = await save(buildInStockApplyModel(group.details));
-      const outcome = readSaveOutcome(data);
-      if (outcome.success) {
-        succeeded.push({
-          supplier: group.supplier,
-          billNos: outcome.numbers,
-          billIds: outcome.ids,
-        });
-      } else {
-        failed.push({ supplier: group.supplier, message: outcome.message });
-      }
-    } catch (error) {
-      failed.push({
-        supplier: group.supplier,
-        message: error instanceof Error ? error.message : '下单失败',
-      });
-    }
-  }
-
-  return { succeeded, failed };
+  return saveGroups(
+    groupPackagingBySupplier(details).map((group) => ({
+      supplier: group.supplier,
+      rows: group.details,
+    })),
+    buildInStockApplyModel,
+    save,
+  );
 }
 
 const defaultOperators: BillOperators = {
@@ -108,5 +93,5 @@ export function operatePackagingBills(
   bills: CreatedBill[],
   operators: BillOperators = defaultOperators,
 ) {
-  return operateAftersaleBills(action, bills, operators);
+  return operateBills(action, bills, operators);
 }

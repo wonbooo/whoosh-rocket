@@ -38,6 +38,7 @@ function findMatch(
 }
 
 export function SuggestInput({
+  'aria-label': ariaLabel,
   value,
   options,
   placeholder,
@@ -46,6 +47,7 @@ export function SuggestInput({
   onPick,
   onQuery,
 }: {
+  'aria-label'?: string;
   value: string;
   options: SuggestOption[];
   placeholder?: string;
@@ -70,6 +72,22 @@ export function SuggestInput({
           option.value.toLowerCase().includes(keyword),
       )
     : options;
+
+  const expanded = open && matches.length > 0;
+  const optionId = (index: number) => listId + '-option-' + index;
+  useEffect(() => {
+    if (!expanded) return;
+    const list = container.current?.querySelector('[role="listbox"]');
+    const option = list?.children[active] as HTMLElement | undefined;
+    if (!list || !option) return;
+    if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
+    else if (
+      option.offsetTop + option.offsetHeight >
+      list.scrollTop + list.clientHeight
+    )
+      list.scrollTop =
+        option.offsetTop + option.offsetHeight - list.clientHeight;
+  }, [expanded, active]);
 
   useEffect(() => {
     setQuery(null);
@@ -124,8 +142,12 @@ export function SuggestInput({
     <div ref={container} className="relative">
       <Input
         role="combobox"
-        aria-expanded={open}
-        aria-controls={listId}
+        aria-label={ariaLabel}
+        aria-expanded={expanded}
+        aria-controls={expanded ? listId : undefined}
+        aria-activedescendant={
+          expanded && matches[active] ? optionId(active) : undefined
+        }
         aria-autocomplete="list"
         value={display}
         placeholder={placeholder}
@@ -140,14 +162,19 @@ export function SuggestInput({
           setActive(index >= 0 ? index : 0);
           event.currentTarget.select();
         }}
+        onClick={() => setOpen(true)}
         onBlur={() => {
+          setOpen(false);
           commitQuery();
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === 'ArrowDown') {
             event.preventDefault();
             setOpen(true);
-            setActive((current) => Math.min(current + 1, matches.length - 1));
+            setActive((current) =>
+              Math.max(0, Math.min(current + 1, matches.length - 1)),
+            );
           } else if (event.key === 'ArrowUp') {
             event.preventDefault();
             setActive((current) => Math.max(current - 1, 0));
@@ -160,7 +187,7 @@ export function SuggestInput({
           }
         }}
       />
-      {open && matches.length > 0 ? (
+      {expanded ? (
         <ul
           id={listId}
           role="listbox"
@@ -174,11 +201,13 @@ export function SuggestInput({
           {matches.map((option, index) => (
             <li
               key={option.value}
+              id={optionId(index)}
               role="option"
               aria-selected={index === active}
             >
               <button
                 type="button"
+                tabIndex={-1}
                 className="block w-full truncate px-3 py-1.5 text-left"
                 style={{
                   background:

@@ -17,6 +17,15 @@ export const db = {
     return invoke<void>('db_put', { namespace, key, value });
   },
 
+  compareExchange(
+    namespace: string,
+    key: string,
+    expected: string | null,
+    value: string | null,
+  ): Promise<boolean> {
+    return invoke('db_compare_exchange', { namespace, key, expected, value });
+  },
+
   delete(namespace: string, key: string): Promise<void> {
     return invoke<void>('db_delete', { namespace, key });
   },

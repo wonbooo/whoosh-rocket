@@ -1,3 +1,4 @@
+import { useDecision } from '@/components/shared/useDecision';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -24,14 +25,67 @@ function usageText(message: ChatMessage): string {
   return `${usage.estimated ? '≈ ' : ''}${usage.totalTokens} tokens`;
 }
 
+interface Selection {
+  pack: string;
+  name?: string | null;
+  revision: number;
+}
+
 export function HistoryApp() {
-  const [pack, setPack] = useState(
-    () => new URLSearchParams(window.location.search).get('pack') || 'lulu',
+  const [selection, setSelection] = useState<Selection | null>(() => {
+    if ('__TAURI_INTERNALS__' in window) return null;
+    const query = new URLSearchParams(window.location.search);
+    return {
+      pack: query.get('pack') || 'lulu',
+      name: query.get('name') ?? '',
+      revision: 0,
+    };
+  });
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    const choose = (next: Selection | null) => {
+      if (!active || !next) return;
+      setSelection((current) =>
+        current && current.revision >= next.revision ? current : next,
+      );
+    };
+    // 先监听变化，再读取首次打开的参数，按序号忽略迟到的旧选择。
+    void listen<Selection>('history-pack', (event) => choose(event.payload))
+      .then(async (unlisten) => {
+        if (!active) {
+          unlisten();
+          return;
+        }
+        stop = unlisten;
+        choose(await invoke<Selection | null>('history_selection'));
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, []);
+  if (!selection)
+    return (
+      <p role="status" className="p-4">
+        {failed ? '无法读取聊天对象，请重新打开。' : '正在打开聊天记录…'}
+      </p>
+    );
+  return (
+    <SelectedHistory
+      key={selection.revision}
+      pack={selection.pack}
+      petName={selection.name || ''}
+    />
   );
-  const [petName, setPetName] = useState(
-    () => new URLSearchParams(window.location.search).get('name') || '',
-  );
-  const [revision, setRevision] = useState(0);
+}
+function SelectedHistory({ pack, petName }: { pack: string; petName: string }) {
+  const decision = useDecision();
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -71,30 +125,8 @@ export function HistoryApp() {
   }, [pack]);
 
   useEffect(() => {
-    void revision;
     void load();
-  }, [load, revision]);
-
-  useEffect(() => {
-    if (!('__TAURI_INTERNALS__' in window)) return;
-    let alive = true;
-    let unlisten: (() => void) | undefined;
-    void listen<{ pack: string; name?: string | null }>(
-      'history-pack',
-      (event) => {
-        setPack(event.payload.pack || 'lulu');
-        setPetName(event.payload.name ?? '');
-        setRevision((value) => value + 1);
-      },
-    ).then((stop) => {
-      if (alive) unlisten = stop;
-      else stop();
-    });
-    return () => {
-      alive = false;
-      unlisten?.();
-    };
-  }, []);
+  }, [load]);
 
   const close = async () => {
     if ('__TAURI_INTERNALS__' in window) {
@@ -109,7 +141,16 @@ export function HistoryApp() {
   };
 
   const removeOne = async (index: number) => {
-    if (busy) return;
+    if (
+      busy ||
+      loading ||
+      !(await decision.confirm(
+        '该消息将从本机记录中删除。',
+        '删除这条聊天记录？',
+        '删除这条',
+      ))
+    )
+      return;
     setBusy(true);
     try {
       const history = await invoke<ChatMessage[]>('ai_history_delete', {
@@ -126,7 +167,16 @@ export function HistoryApp() {
   };
 
   const removeRound = async (index: number) => {
-    if (busy) return;
+    if (
+      busy ||
+      loading ||
+      !(await decision.confirm(
+        '本轮提问和对应回复都将从本机记录中删除。',
+        '删除这一轮聊天记录？',
+        '删除这一轮',
+      ))
+    )
+      return;
     setBusy(true);
     try {
       const history = await invoke<ChatMessage[]>('ai_history_clear_round', {
@@ -145,7 +195,12 @@ export function HistoryApp() {
   const clearAll = async () => {
     if (
       busy ||
-      !window.confirm(`清空「${petName || pack}」的全部聊天记录和图片？`)
+      loading ||
+      !(await decision.confirm(
+        '该宠物的全部聊天记录和对应图片将从本机删除。',
+        `清空「${petName || pack}」的聊天记录？`,
+        '确认清空',
+      ))
     )
       return;
     setBusy(true);
@@ -164,6 +219,7 @@ export function HistoryApp() {
 
   return (
     <div className="cute flex h-full flex-col bg-[#f3f1eb] text-[#2b2b2b]">
+      {decision.dialog}
       <header className="flex h-[54px] shrink-0 items-center gap-3 border-b border-black/[0.07] px-5">
         <span className="text-[18px] font-semibold">
           聊天记录{petName ? ` · ${petName}` : ''}
@@ -178,7 +234,7 @@ export function HistoryApp() {
         <button
           type="button"
           className="cute-btn"
-          disabled={busy}
+          disabled={busy || loading}
           onClick={() => void clearAll()}
         >
           清空该宠物
@@ -241,7 +297,7 @@ export function HistoryApp() {
                     <button
                       type="button"
                       className="rounded-md px-1.5 py-0.5 text-[11px] text-[rgba(43,43,43,0.4)] hover:bg-black/[0.05] hover:text-[#d94f3d]"
-                      disabled={busy}
+                      disabled={busy || loading}
                       onClick={() => void removeOne(row.index)}
                     >
                       删除这条
@@ -250,7 +306,7 @@ export function HistoryApp() {
                       <button
                         type="button"
                         className="rounded-md px-1.5 py-0.5 text-[11px] text-[rgba(43,43,43,0.4)] hover:bg-black/[0.05] hover:text-[#d94f3d]"
-                        disabled={busy}
+                        disabled={busy || loading}
                         onClick={() => void removeRound(row.index)}
                       >
                         删除这一轮
@@ -268,7 +324,12 @@ export function HistoryApp() {
         <span className="min-w-0 flex-1 truncate">
           {status || '悬停消息可删除单条或整轮。'}
         </span>
-        <button type="button" className="cute-btn" onClick={() => void load()}>
+        <button
+          type="button"
+          className="cute-btn"
+          disabled={loading || busy}
+          onClick={() => void load()}
+        >
           刷新
         </button>
       </footer>

@@ -1,3 +1,22 @@
+import { businessDay } from '@/lib/businessDate';
+import { groupOnly } from '@/features/orders/types';
+import {
+  saveGroups,
+  operateBills,
+  readSaveOutcome,
+  toKingdeeDate,
+  type BillOperators,
+  type SaveFn,
+  type PlaceOrderResult,
+} from '@/apis/kingdee/receipts';
+export {
+  flattenCreatedBills,
+  readSaveOutcome,
+  toKingdeeDate,
+  type PlaceOrderResult,
+  type BillOperators,
+  type PlaceOrderGroupResult,
+} from '@/apis/kingdee/receipts';
 import { kingdeeApi } from '@/apis/kingdee/api';
 import { getKingdeeConfig } from '@/apis/kingdee/client';
 import { responseStatuses } from '@/apis/kingdee/utils';
@@ -8,17 +27,12 @@ import { KINGDEE_FORM_IDS } from '@/types/kingdee';
 /** 售后 Excel 无单价，下推采购订单时用最小非零含税单价，避免「非赠品单价不能为 0」。 */
 export const AFTERSALE_DEFAULT_PRICE = 0.01;
 
-export function toKingdeeDate(ymd: string): string {
-  return ymd.replaceAll('/', '-');
-}
-
 export function buildPurchaseRequisitionModel(
   rows: AftersaleRow[],
   orgId?: number | null,
+  today = businessDay(),
 ): Record<string, unknown> {
-  const today = toKingdeeDate(
-    new Date().toISOString().slice(0, 10).replaceAll('-', '/'),
-  );
+  groupOnly(rows);
   const org = orgId ? { Id: orgId } : undefined;
   const model: Record<string, unknown> = {
     FBillTypeID: { FNumber: 'CGSQD01_SYS' },
@@ -55,56 +69,6 @@ export function buildPurchaseRequisitionModel(
   return model;
 }
 
-export function readSaveOutcome(data: unknown): {
-  success: boolean;
-  numbers: string[];
-  ids: string[];
-  message: string;
-} {
-  for (const status of responseStatuses(data)) {
-    const numbers = (status.SuccessEntitys ?? [])
-      .map((item) => String(item.Number ?? '').trim())
-      .filter(Boolean);
-    const ids = (status.SuccessEntitys ?? [])
-      .map((item) => String(item.Id ?? '').trim())
-      .filter(Boolean);
-    const message = (status.Errors ?? [])
-      .map((item) => item.Message)
-      .filter(Boolean)
-      .join('；');
-    if (status.IsSuccess) {
-      return { success: true, numbers, ids, message: '' };
-    }
-    if (message || status.IsSuccess === false) {
-      return {
-        success: false,
-        numbers,
-        ids,
-        message: message || '操作失败',
-      };
-    }
-  }
-  return {
-    success: false,
-    numbers: [],
-    ids: [],
-    message: '金蝶未返回保存结果',
-  };
-}
-
-export interface PlaceOrderGroupResult {
-  supplier: string;
-  billNos: string[];
-  billIds: string[];
-}
-
-export interface PlaceOrderResult {
-  succeeded: PlaceOrderGroupResult[];
-  failed: { supplier: string; message: string }[];
-}
-
-type SaveFn = (model: Record<string, unknown>) => Promise<unknown>;
-
 export async function placeAftersaleOrders(
   rows: AftersaleRow[],
   orgId?: number | null,
@@ -113,57 +77,14 @@ export async function placeAftersaleOrders(
       formId: KINGDEE_FORM_IDS.PUR_REQUISITION,
       model,
     }),
+  date = businessDay(),
 ): Promise<PlaceOrderResult> {
-  const succeeded: PlaceOrderGroupResult[] = [];
-  const failed: { supplier: string; message: string }[] = [];
-
-  for (const group of groupAftersaleBySupplier(rows)) {
-    try {
-      const data = await save(buildPurchaseRequisitionModel(group.rows, orgId));
-      const outcome = readSaveOutcome(data);
-      if (outcome.success) {
-        succeeded.push({
-          supplier: group.supplier,
-          billNos: outcome.numbers,
-          billIds: outcome.ids,
-        });
-      } else {
-        failed.push({ supplier: group.supplier, message: outcome.message });
-      }
-    } catch (error) {
-      failed.push({
-        supplier: group.supplier,
-        message: error instanceof Error ? error.message : '下单失败',
-      });
-    }
-  }
-
-  return { succeeded, failed };
+  return saveGroups(
+    groupAftersaleBySupplier(rows),
+    (group) => buildPurchaseRequisitionModel(group, orgId, date),
+    save,
+  );
 }
-
-export function flattenCreatedBills(
-  succeeded: PlaceOrderGroupResult[],
-): CreatedBill[] {
-  const bills: CreatedBill[] = [];
-  for (const group of succeeded) {
-    const count = Math.max(group.billNos.length, group.billIds.length);
-    for (let index = 0; index < count; index += 1) {
-      const billNo = group.billNos[index] ?? '';
-      const billId = group.billIds[index] ?? '';
-      if (!billNo && !billId) {
-        continue;
-      }
-      bills.push({
-        key: `${group.supplier}-${billNo || billId}-${index}`,
-        billNo,
-        billId,
-        supplier: group.supplier,
-      });
-    }
-  }
-  return bills;
-}
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -259,11 +180,28 @@ export async function pushAftersaleRequisitions(
     isEnableDefaultRule: true,
     isDraftWhenSaveFail: true,
   });
-  if (readSaveOutcome(pushed).success || !isNonGiftZeroPriceError(pushed)) {
+  const failed = [...responseStatuses(pushed)];
+  if (
+    readSaveOutcome(pushed).success ||
+    !isNonGiftZeroPriceError(pushed) ||
+    failed.some(
+      (s) =>
+        s.IsSuccess !== false ||
+        s.SuccessEntitys?.length ||
+        !s.Errors?.length ||
+        s.Errors.some((e) => !e.Message?.includes('非赠品单价不能为0')),
+    )
+  ) {
     return pushed;
   }
   const poIds = readConvertSuccessIds(pushed);
-  if (poIds.length === 0) {
+  if (
+    poIds.length !== 1 ||
+    !/^\d+$/.test(poIds[0]) ||
+    [...responseStatuses(pushed, 'ConvertResponseStatus')].some(
+      (s) => s.IsSuccess !== true || s.Errors?.length,
+    )
+  ) {
     return pushed;
   }
 
@@ -277,13 +215,27 @@ export async function pushAftersaleRequisitions(
     const entries = Array.isArray(model?.FPOOrderEntry)
       ? (model.FPOOrderEntry as Record<string, unknown>[])
       : [];
+    // 只允许修正这张转换草稿中明确为零价的分录，不能把全部现有价格改成默认价。
+    if (
+      !readSaveOutcome(viewed).success ||
+      String(model?.Id ?? model?.FID) !== poId ||
+      !entries.length ||
+      entries.some((e) => !purchaseOrderEntryId(e)) ||
+      new Set(entries.map((e) => String(purchaseOrderEntryId(e)))).size !==
+        entries.length
+    )
+      return pushed;
+    const zero = (v: unknown) =>
+      v === 0 || (typeof v === 'string' && /^0+(\.0+)?$/.test(v.trim()));
+    const missing = entries.filter((e) => zero(e.FPrice) && zero(e.FTaxPrice));
+    if (!missing.length) return pushed;
     last = await api.saveBill({
       formId: KINGDEE_FORM_IDS.PURCHASE_ORDER,
       model: {
         IsDeleteEntry: 'false',
         Model: {
           FID: poId,
-          FPOOrderEntry: entries.map((entry) => ({
+          FPOOrderEntry: missing.map((entry) => ({
             FENTRYID: purchaseOrderEntryId(entry),
             FPrice: AFTERSALE_DEFAULT_PRICE,
             FTaxPrice: AFTERSALE_DEFAULT_PRICE,
@@ -300,12 +252,6 @@ export async function pushAftersaleRequisitions(
 }
 
 export type AftersaleBillAction = 'submit' | 'audit' | 'push';
-
-export interface BillOperators {
-  submit: (numbers: string, ids: string) => Promise<unknown>;
-  audit: (numbers: string, ids: string) => Promise<unknown>;
-  push: (numbers: string, ids: string) => Promise<unknown>;
-}
 
 const defaultOperators: BillOperators = {
   submit: (numbers, ids) =>
@@ -329,17 +275,5 @@ export async function operateAftersaleBills(
   bills: CreatedBill[],
   operators: BillOperators = defaultOperators,
 ): Promise<{ success: boolean; message: string }> {
-  if (bills.length === 0) {
-    return { success: false, message: '请先勾选订单' };
-  }
-  const numbers = bills
-    .map((item) => item.billNo)
-    .filter(Boolean)
-    .join(',');
-  const ids = bills
-    .map((item) => item.billId)
-    .filter(Boolean)
-    .join(',');
-  const data = await operators[action](numbers, ids);
-  return readSaveOutcome(data);
+  return operateBills(action, bills, operators);
 }

@@ -132,7 +132,7 @@ fn search(entries: &[MemoryEntry], query: &str, limit: usize) -> Vec<MemoryEntry
 #[tauri::command]
 pub fn memory_list(app: AppHandle) -> Vec<MemoryEntry> {
     let mut entries = load(&app);
-    entries.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    entries.sort_by_key(|item| std::cmp::Reverse(item.created_at));
     entries
 }
 

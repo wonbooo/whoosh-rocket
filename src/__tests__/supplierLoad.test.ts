@@ -72,6 +72,26 @@ describe('loadInspectLines', () => {
     vi.mocked(kingdeeApi.queryMetadata).mockResolvedValue(metadata);
   });
 
+  it.each([
+    ['2026-02-30', 1, 1],
+    ['2026-10-20', 2, 1],
+    ['2026-10-20', '', 1],
+    ['2026-10-20', 1, '1,2'],
+    ['2026-10-20', 1, -2],
+  ])(
+    'rejects incomplete inspection data %s %s %s',
+    async (day, good, total) => {
+      vi.mocked(kingdeeApi.queryBill).mockResolvedValue({
+        rows: [[day, 'A', 'VEN', '纸箱', 'M1', good, total, '']],
+        rowCount: 1,
+        truncated: false,
+      });
+      await expect(loadInspectLines(new Date(2026, 9, 18))).rejects.toThrow(
+        '数据不完整',
+      );
+    },
+  );
+
   it('reads supplier names from ExecuteBillQuery rows, including localized names', async () => {
     vi.mocked(kingdeeApi.queryBill).mockImplementation(async (params) => {
       const rows =
@@ -101,7 +121,10 @@ describe('loadInspectLines', () => {
     expect(firstCall?.topCount).toBe(0);
     expect(firstCall?.fieldKeys).toContain('FSupplierId.FName');
     expect(firstCall?.fieldKeys).not.toContain('FHeadSupplier');
-    expect(lines.map((line) => line.supplier)).toEqual(['甲供', 'VEN002']);
+    expect(lines.map((line) => line.supplier)).toEqual([
+      '甲供 · VEN001',
+      '未命名供应商 · VEN002',
+    ]);
     expect(lines[0]?.materialName).toBe('螺丝');
   });
 });

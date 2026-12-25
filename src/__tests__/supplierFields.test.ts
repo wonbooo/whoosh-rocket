@@ -33,6 +33,7 @@ describe('resolveInspectFields', () => {
         field('FReceiveQty', '实收数量', 'number'),
         field('FQualifiedQty', '合格数量', 'number'),
         field('FArrivalQty', '到货数量', 'number'),
+        field('FInspectQty', '检验数量', 'number'),
         field('FMaterialName', '物料名称', 'lookup', 'BD_MATERIAL'),
         field('FMaterialId', '物料编码', 'lookup', 'BD_MATERIAL'),
       ]),
@@ -40,12 +41,12 @@ describe('resolveInspectFields', () => {
 
     expect(resolved.missing).toEqual([]);
     expect(resolved.fields).toEqual({
-      date: 'FInspectDate',
+      date: 'FDate',
       supplier: 'FSupplierId.FName',
       materialName: 'FMaterialName.FName',
       materialNumber: 'FMaterialId.FNumber',
       qualified: 'FQualifiedQty',
-      arrival: 'FArrivalQty',
+      arrival: 'FInspectQty',
       remark: 'FNote',
     });
   });
@@ -72,12 +73,12 @@ describe('resolveInspectFields', () => {
       materialName: 'FMaterialId.FName',
       materialNumber: 'FMaterialId.FNumber',
       qualified: 'FPassQty',
-      arrival: 'FRealQty',
+      arrival: 'FInspectQty',
       remark: 'FDescription',
     });
   });
 
-  it('uses FDate, then 收料数量, then 检验数量 when earlier captions are absent', () => {
+  it('uses inspection quantity in preference to received quantity', () => {
     const byReceive = resolveInspectFields(
       catalog([
         field('FDate', '日期', 'date'),
@@ -90,7 +91,7 @@ describe('resolveInspectFields', () => {
       ]),
     );
     expect(byReceive.fields.date).toBe('FDate');
-    expect(byReceive.fields.arrival).toBe('FReceiveQty');
+    expect(byReceive.fields.arrival).toBe('FInspectQty');
     expect(byReceive.fields.materialName).toBe('FMaterialId.FName');
     expect(byReceive.fields.materialNumber).toBe('FMaterialId.FNumber');
 
@@ -166,7 +167,7 @@ describe('resolveInspectFields', () => {
       '供应商',
       '商品',
       '合格数量',
-      '到货数量',
+      '检验数量',
       '备注',
     ]);
     expect(resolved.fields).toEqual({});

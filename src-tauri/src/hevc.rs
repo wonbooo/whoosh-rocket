@@ -70,8 +70,8 @@ fn probe(ffprobe: &Path, source: &Path) -> Result<(u32, u32, u32), String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let probe: Probe =
-        serde_json::from_slice(&output.stdout).map_err(|error| format!("解析 ffprobe 输出失败：{error}"))?;
+    let probe: Probe = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("解析 ffprobe 输出失败：{error}"))?;
     let stream = probe.streams.into_iter().next().ok_or("视频里没有画面流")?;
     if stream.width == 0 || stream.height == 0 {
         return Err("视频宽高为 0".into());
@@ -183,7 +183,9 @@ fn encode_one(
     if !decoder_status.success() || !encoder_output.status.success() {
         let _ = fs::remove_file(&temp);
         let message = if !encoder_output.status.success() {
-            String::from_utf8_lossy(&encoder_output.stderr).trim().to_string()
+            String::from_utf8_lossy(&encoder_output.stderr)
+                .trim()
+                .to_string()
         } else {
             decoder_error.trim().to_string()
         };
@@ -259,7 +261,10 @@ mod tests {
     #[test]
     fn parses_frame_rates() {
         assert_eq!(parse_rate("24/1"), Some(24.0));
-        assert_eq!(parse_rate("30000/1001").map(|value| value.round()), Some(30.0));
+        assert_eq!(
+            parse_rate("30000/1001").map(|value| value.round()),
+            Some(30.0)
+        );
         assert_eq!(parse_rate("0/1"), None);
         assert_eq!(parse_rate("nope"), None);
     }

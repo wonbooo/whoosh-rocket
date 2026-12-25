@@ -90,13 +90,15 @@ describe('buildPortraits', () => {
       instock: [
         receipt({
           entryId: 'E-oct',
-          billNo: 'RK-1',
+          billNo: 'PO-OCT',
+          receiptNo: 'RK-1',
           date: '2026-10-05',
           amount: 826_000,
         }),
         receipt({
           entryId: 'E-oct',
-          billNo: 'RK-OLD',
+          billNo: 'PO-OCT',
+          receiptNo: 'RK-OLD',
           date: '2025-10-05',
           amount: 400_000,
         }),
@@ -119,7 +121,8 @@ describe('buildPortraits', () => {
       instockOrderCount: 1,
       deliveryDays: 4,
       overdueLines: 0,
-      priceChange: 0.25,
+      // 两笔采购日都在 9 月，不能按跨月交期推断涨幅。
+      priceChange: null,
     });
     expect(yi).toMatchObject({
       category: '垫片',

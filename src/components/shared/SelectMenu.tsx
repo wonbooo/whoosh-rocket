@@ -14,6 +14,7 @@ export function SelectMenu({
   'aria-label': ariaLabel,
   onChange,
   onRemove,
+  removeLabel,
 }: {
   value: string;
   options: SuggestOption[];
@@ -23,6 +24,7 @@ export function SelectMenu({
   'aria-label'?: string;
   onChange: (value: string) => void;
   onRemove?: (value: string) => void;
+  removeLabel?: (option: SuggestOption) => string;
 }) {
   const listId = useId();
   const container = useRef<HTMLDivElement>(null);
@@ -124,11 +126,12 @@ export function SelectMenu({
               {onRemove ? (
                 <button
                   type="button"
-                  aria-label={`删除 ${option.label}`}
+                  aria-label={removeLabel?.(option) ?? `删除 ${option.label}`}
                   className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
-                  onMouseDown={(event) => {
-                    event.preventDefault();
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
                     event.stopPropagation();
+                    setOpen(false);
                     onRemove(option.value);
                   }}
                 >

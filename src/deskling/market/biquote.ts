@@ -93,8 +93,12 @@ async function request(url: string, signal?: AbortSignal): Promise<unknown> {
 export async function fetchQuotes(
   symbols: readonly string[],
   signal?: AbortSignal,
+  rates = false,
 ): Promise<MarketQuoteMap> {
   const list = normalizeWatchlist(symbols);
+  if (rates)
+    for (const symbol of ['USDCNH', 'USDHKD'])
+      if (!list.includes(symbol)) list.push(symbol);
   if (list.length === 0) return {};
   const query = list
     .map((symbol) => `symbols=${encodeURIComponent(symbol)}`)

@@ -1,3 +1,12 @@
+import type { OrganizationScope } from '@/features/analysis/sourceRules';
+import {
+  approvedFilter,
+  catalogKey,
+  identityFields,
+  supplierLabel,
+} from './sourceFields';
+import { sourceDay, sourceQuantity } from './sourceValues';
+import { completeQuery, queryGuard } from '@/apis/kingdee/pagination';
 import { kingdeeApi } from '@/apis/kingdee/api';
 import { buildDateFilter, iterDateChunks } from '@/apis/kingdee/utils';
 import { parseCatalog } from '@/features/analysis/catalog';
@@ -31,6 +40,8 @@ function fieldKeyList(fields: InspectFields): string[] {
     fields.qualified,
     fields.arrival,
     fields.remark,
+    fields.unit ?? '',
+    fields.entryId ?? '',
   ];
   return keys.filter(
     (key, index) => key.length > 0 && keys.indexOf(key) === index,
@@ -98,103 +109,124 @@ function asText(value: unknown): string {
   return String(value);
 }
 
-function asQty(value: unknown): number {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : 0;
-  }
-  if (typeof value === 'string') {
-    const parsed = Number(value.trim().replaceAll(',', ''));
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-  return 0;
-}
-
-function monthOf(value: unknown): string | null {
-  const match = /^(\d{4})-(\d{2})/.exec(asText(value).trim());
-  return match ? `${match[1]}-${match[2]}` : null;
-}
-
 function toInspectLine(
   row: unknown,
   fields: InspectFields,
   keys: string[],
-): InspectLine | null {
+  orgKey?: string,
+  unqualifiedKey?: string,
+): InspectLine {
   const read = (key: string) => cellAt(row, key, keys.indexOf(key));
-  const month = monthOf(read(fields.date));
-  if (!month) {
-    return null;
-  }
+  const date = sourceDay(asText(read(fields.date)));
+  const month = date.slice(0, 7);
+  if (!month) throw new Error('检验数据不完整，日期无效。');
   const supplierName = asText(read(fields.supplier)).trim();
   const supplierNumber = asText(
     read(supplierNumberKey(fields.supplier)),
   ).trim();
+  if (!supplierName && !supplierNumber)
+    throw new Error('检验数据不完整，供应商缺失。');
+  const qualifiedQty = sourceQuantity(read(fields.qualified), '检验合格');
+  const arrivalQty = sourceQuantity(read(fields.arrival), '检验');
+  if (qualifiedQty < 0 || arrivalQty < 0 || qualifiedQty > arrivalQty)
+    throw new Error(
+      '检验数据不完整，数量为负或合格数超过检验数，请核对金蝶分录。',
+    );
+  const orgId = orgKey ? asText(read(orgKey)).trim() : undefined;
+  if (unqualifiedKey) {
+    const rejected = sourceQuantity(read(unqualifiedKey), '检验不合格');
+    if (rejected < 0 || Math.abs(qualifiedQty + rejected - arrivalQty) > 1e-7)
+      throw new Error('合格数与不合格数之和不等于检验数量，请核对检验分录。');
+  }
   return {
-    supplier: supplierName || supplierNumber,
+    date,
+    orgId,
+    supplierNumber,
+    supplier: supplierLabel(supplierName, { supplierNumber, orgId }),
     materialNumber: asText(read(fields.materialNumber)).trim(),
     materialName: asText(read(fields.materialName)).trim(),
     month,
-    qualifiedQty: asQty(read(fields.qualified)),
-    arrivalQty: asQty(read(fields.arrival)),
+    qualifiedQty,
+    arrivalQty,
     remark: asText(read(fields.remark)).trim(),
+    ...(fields.unit ? { unit: asText(read(fields.unit)).trim() } : {}),
+    ...(fields.entryId ? { entryId: asText(read(fields.entryId)).trim() } : {}),
+    ...(keys.includes('FBillNo')
+      ? { billNo: asText(read('FBillNo')).trim() }
+      : {}),
   };
 }
 
-export async function loadInspectLines(today: Date): Promise<InspectLine[]> {
+export async function loadInspectLines(
+  today: Date,
+  signal?: AbortSignal,
+  scope?: OrganizationScope,
+): Promise<InspectLine[]> {
+  const guard = queryGuard(signal);
   const catalog = parseCatalog(
     FORM_ID,
-    await kingdeeApi.queryMetadata(FORM_ID),
+    await kingdeeApi.queryMetadata(FORM_ID, signal),
   );
+  guard();
   const { fields, missing } = resolveInspectFields(catalog);
   if (!isComplete(fields)) {
     throw new Error(`检验单缺少字段：${missing.join('、')}`);
   }
 
   const range = queryRange(today);
+  const identity = identityFields(catalog);
+  const rejected = catalogKey(catalog, 'FUnqualifiedQty');
   const keys = fieldKeyList(fields);
+  for (const key of [
+    'FID',
+    catalogKey(catalog, 'FBillNo'),
+    identity.orgId,
+    rejected,
+  ])
+    if (key && !keys.includes(key)) keys.push(key);
   const fieldKeys = keys.join(',');
   const rows: unknown[] = [];
+  const check = queryGuard(signal);
   for (const [from, to] of iterDateChunks(
     range.dateFrom,
     range.dateTo,
     'month',
   )) {
+    check();
     rows.push(
       ...(await queryChunk(
-        buildDateFilter(fields.date, from, to, "FDocumentStatus = 'C'"),
+        buildDateFilter(
+          fields.date,
+          from,
+          to,
+          approvedFilter(FORM_ID, identity.cancelStatus, scope),
+        ),
         fieldKeys,
+        signal,
       )),
     );
   }
 
-  return rows.flatMap((row) => {
-    const line = toInspectLine(row, fields, keys);
-    return line ? [line] : [];
-  });
+  const day = [
+    today.getFullYear(),
+    String(today.getMonth() + 1).padStart(2, '0'),
+    String(today.getDate()).padStart(2, '0'),
+  ].join('-');
+  return rows
+    .map((row) => toInspectLine(row, fields, keys, identity.orgId, rejected))
+    .filter((l) => !l.date || l.date <= day);
 }
-
-const PAGE_SIZE = 2000;
-const MAX_ROWS = 20_000;
 
 async function queryChunk(
   filterString: string,
   fieldKeys: string,
+  signal?: AbortSignal,
 ): Promise<unknown[]> {
-  const rows: unknown[] = [];
-  let startRow = 0;
-  while (rows.length < MAX_ROWS) {
-    const page = await kingdeeApi.queryBill<unknown>({
-      formId: FORM_ID,
-      fieldKeys,
-      filterString,
-      topCount: 0,
-      startRow,
-      limit: PAGE_SIZE,
-    });
-    rows.push(...page.rows);
-    if (!page.truncated || page.rows.length === 0) {
-      break;
-    }
-    startRow = page.nextStartRow ?? startRow + page.rows.length;
-  }
-  return rows;
+  return completeQuery(
+    (p) => kingdeeApi.queryBill(p),
+    FORM_ID,
+    filterString,
+    fieldKeys,
+    signal,
+  );
 }

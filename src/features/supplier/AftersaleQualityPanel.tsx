@@ -1,3 +1,6 @@
+import { completeWithFreelm } from './freelm';
+import { useDecision } from '@/components/shared/useDecision';
+import { usePendingWork } from '@/lib/usePendingWork';
 import {
   useCallback,
   useEffect,
@@ -19,11 +22,10 @@ import {
 import {
   complaintBars,
   factoryPaySlices,
-  loadAftersaleMonths,
-  parseAftersaleQualityWorkbook,
+  editableMonths,
+  removeMonth,
   saveAftersaleMonths,
   supplierSummaries,
-  aftersalePreview,
   type AftersaleMonth,
   type NamedValue,
 } from '@/features/supplier/aftersaleQuality';
@@ -32,6 +34,9 @@ import {
   enrichMonthsWithKeywords,
   type KeywordStatus,
 } from '@/features/supplier/aftersaleKeywords';
+import { MonthImportReview, type MonthImportPlan } from './MonthImportReview';
+import { KeywordPreview } from './KeywordPreview';
+import { MonthSheet } from './MonthSheet';
 import { WordCloud } from '@/features/supplier/WordCloud';
 import {
   ComplaintBars,
@@ -44,12 +49,18 @@ import {
 } from '@/features/supplier/aggregate';
 import { DashboardGrid } from '@/features/supplier/DashboardGrid';
 import { db } from '@/lib/db';
+import { importExcel } from '@/lib/importExcel';
+import {
+  privateNamespace,
+  identityKey,
+  useKingdeeStore,
+} from '@/store/useKingdeeStore';
+import { useAiConsent } from './useAiConsent';
 import { createRecord, whenHydrated } from '@/lib/persistedRecord';
 import type { PersistedRecord } from '@/lib/persistedRecord';
 
 const NAMESPACE = 'supplier-aftersale';
 const LAYOUT_KEY = 'supplier-aftersale-layout';
-const defaultRecord = createRecord(NAMESPACE);
 
 type WidgetId = 'table' | 'pie' | 'bars' | 'words';
 
@@ -68,14 +79,6 @@ const DEFAULT_LAYOUT: LayoutItem[] = [
 ];
 
 const stickyHead = 'data-head sticky top-0 px-2 py-1.5 text-left font-medium';
-
-const WIDE_HEADERS = ['问题描述', '问题凭证', '其他情况', '备注'];
-
-function wideColumn(header: string): string {
-  return WIDE_HEADERS.some((name) => header.includes(name))
-    ? 'min-w-64 max-w-md whitespace-normal break-all'
-    : 'whitespace-nowrap';
-}
 
 interface WidgetData {
   rows: ReturnType<typeof supplierSummaries>;
@@ -101,7 +104,7 @@ function keywordHint(status: KeywordStatus): string {
   if (status.status === 'ready') {
     return '关键词由 AI 从问题描述提取，次数按当前过滤条件统计。';
   }
-  return '关键词来自「问题小类」；上传 Excel 后会自动用 AI 解析问题描述，也可点右侧重新解析。';
+  return '默认使用问题小类。可在上方预览脱敏描述并手动解析。';
 }
 
 function renderWidget(id: WidgetId, data: WidgetData): ReactNode {
@@ -233,7 +236,7 @@ function uploadNotice(
 }
 
 export function AftersaleQualityPanel({
-  record = defaultRecord,
+  record: provided,
   supplier = '',
   supplierOp = 'eq',
   monthFrom = '',
@@ -251,15 +254,26 @@ export function AftersaleQualityPanel({
   onCatalog?: (catalog: { suppliers: string[]; months: string[] }) => void;
   filterSlot?: ReactNode;
 }) {
+  const scope = useKingdeeStore(identityKey);
+  const operator = useKingdeeStore((s) => s.userName || s.username);
+  const ns = privateNamespace(NAMESPACE);
+  const record = useMemo(() => provided ?? createRecord(ns), [provided, ns]);
+  const consent = useAiConsent();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [months, setMonths] = useState<AftersaleMonth[]>(() =>
-    loadAftersaleMonths(record),
-  );
+  const fileJob = useRef<AbortController | null>(null);
+  const [upload, setUpload] = useState<MonthImportPlan>();
+  const [reading, setReading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const decision = useDecision();
+  usePendingWork('售后月表导入', !!upload || saving || reading);
+  const [months, setMonths] = useState<AftersaleMonth[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [openMonth, setOpenMonth] = useState<string | null>(null);
   const keywordJob = useRef(0);
+  const keywordRequest = useRef<AbortController | null>(null);
   const [keywordStatus, setKeywordStatus] = useState<KeywordStatus>({
     status: 'idle',
     done: 0,
@@ -268,18 +282,25 @@ export function AftersaleQualityPanel({
 
   const runKeywordExtraction = useCallback(
     async (source: AftersaleMonth[], force: boolean) => {
+      if (!consent.active || !consent.isEnabled()) return;
+      setPreview(false);
       const job = keywordJob.current + 1;
       keywordJob.current = job;
+      keywordRequest.current?.abort();
+      const request = new AbortController();
+      keywordRequest.current = request;
       setKeywordStatus({ status: 'running', done: 0, total: 0 });
       try {
         const result = await enrichMonthsWithKeywords(record, source, {
           force,
+          complete: (input) => completeWithFreelm(input, request.signal),
           onProgress: (done, total) => {
             if (keywordJob.current === job) {
               setKeywordStatus({ status: 'running', done, total });
             }
           },
-          shouldCancel: () => keywordJob.current !== job,
+          shouldCancel: () =>
+            keywordJob.current !== job || !consent.isEnabled(),
         });
         if (keywordJob.current !== job) {
           return;
@@ -303,36 +324,43 @@ export function AftersaleQualityPanel({
         });
       }
     },
-    [record],
+    [record, consent],
   );
 
   useEffect(
     () => () => {
       keywordJob.current += 1;
+      keywordRequest.current?.abort();
+      fileJob.current?.abort();
     },
     [],
   );
 
   useEffect(() => {
-    if (!db.isAvailable()) {
-      setMonths((current) => {
-        const loaded = loadAftersaleMonths(record);
-        return JSON.stringify(current) === JSON.stringify(loaded)
-          ? current
-          : loaded;
-      });
-      return;
-    }
     let cancelled = false;
-    void whenHydrated(NAMESPACE).then(() => {
-      if (!cancelled) {
-        setMonths(loadAftersaleMonths(record));
+    const load = () => {
+      if (cancelled) return;
+      try {
+        const loaded = editableMonths(record).months;
+        setMonths((current) =>
+          !current.length && !loaded.length ? current : loaded,
+        );
+      } catch (e) {
+        setMonths([]);
+        setError(errorMessage(e));
       }
-    });
+    };
+    if (!db.isAvailable() || provided) load();
+    else
+      void whenHydrated(ns)
+        .then(load)
+        .catch(() => {
+          if (!cancelled) setError('读取售后月表失败');
+        });
     return () => {
       cancelled = true;
     };
-  }, [record]);
+  }, [record, ns, provided]);
 
   const catalogSuppliers = useMemo(
     () =>
@@ -364,9 +392,18 @@ export function AftersaleQualityPanel({
   const slices = useMemo(() => factoryPaySlices(rows), [rows]);
   const bars = useMemo(() => complaintBars(rows), [rows]);
   const words = useMemo(() => aggregateKeywords(events), [events]);
-  const onRefreshKeywords = useCallback(() => {
-    void runKeywordExtraction(months, true);
-  }, [months, runKeywordExtraction]);
+  const onRefreshKeywords = () => setPreview(true);
+  const cancelKeywords = () => {
+    keywordJob.current++;
+    keywordRequest.current?.abort();
+    setKeywordStatus({ status: 'idle', done: 0, total: 0 });
+  };
+  useEffect(() => {
+    if (!consent.active) {
+      cancelKeywords();
+      setPreview(false);
+    }
+  }, [consent.active]);
 
   useEffect(() => {
     if (keywordStatus.status !== 'idle') {
@@ -380,30 +417,93 @@ export function AftersaleQualityPanel({
     }
   }, [keywordStatus.status, months]);
 
-  const handleFile = async (file: File | undefined) => {
-    if (!file) {
-      return;
-    }
-    if (!file.name.toLowerCase().endsWith('.xlsx')) {
-      setError('请上传 .xlsx 文件。');
-      return;
-    }
+  const applyUpload = async (selected: AftersaleMonth[]) => {
+    if (saving || !upload || !selected.length) return;
+    setSaving(true);
+    cancelKeywords();
     try {
-      const parsed = parseAftersaleQualityWorkbook(await file.arrayBuffer());
-      const next = await saveAftersaleMonths(record, parsed.months);
+      const next = await saveAftersaleMonths(
+        record,
+        selected,
+        upload.expected,
+        operator,
+      );
       setMonths(next);
-      onMonth?.(parsed.months[parsed.months.length - 1]?.month ?? '');
+      setUpload(undefined);
+      setLibraryOpen(false);
+      onMonth?.(selected.at(-1)?.month ?? '');
       setError(null);
-      setNotice(uploadNotice(parsed.months.length, parsed.skipped));
-      void runKeywordExtraction(next, false);
-    } catch (caught) {
-      setError(errorMessage(caught));
-      setNotice(null);
+      setNotice(uploadNotice(selected.length, upload.parsed.skipped));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const handleFile = async (file?: File) => {
+    if (!file || saving) return;
+    fileJob.current?.abort();
+    const controller = new AbortController();
+    fileJob.current = controller;
+    setReading(true);
+    setUpload(undefined);
+    setError(null);
+    setNotice(null);
+    try {
+      const parsed = await importExcel('quality', file, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!provided) await whenHydrated(ns);
+      if (controller.signal.aborted) return;
+      const expected = editableMonths(record).months;
+      setMonths(expected);
+      setUpload({ file: file.name, parsed, expected });
+      setLibraryOpen(true);
+    } catch (e) {
+      if (!controller.signal.aborted) setError(errorMessage(e));
+    } finally {
+      if (!controller.signal.aborted) setReading(false);
+    }
+  };
+  const changeVersion = async (item: AftersaleMonth, restore: boolean) => {
+    if (
+      !(await decision.confirm(
+        item.month +
+          (restore
+            ? ' 将根据上一版生成新版本，继续？'
+            : ' 将清理该月当前版及上一版，无法撤销。确定清理？'),
+      ))
+    )
+      return;
+    setSaving(true);
+    cancelKeywords();
+    try {
+      const next =
+        restore && item.previous
+          ? await saveAftersaleMonths(record, [item.previous], months, operator)
+          : await removeMonth(record, item);
+      setMonths(next);
+      setError(null);
+      setOpenMonth(null);
+      setNotice(restore ? '已恢复为新版本' : '已清理该月记录');
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSaving(false);
     }
   };
 
+  if (!scope && !provided)
+    return (
+      <section id="supplier-aftersale" className="mt-8">
+        <h2 className="text-lg font-medium">售后质量指标</h2>
+        <p className="text-sm text-muted-foreground">
+          请连接金蝶后查看当前账套的月表。
+        </p>
+      </section>
+    );
   return (
     <section id="supplier-aftersale" className="mt-8 scroll-mt-24">
+      {decision.dialog}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-medium">售后质量指标</h2>
         <div className="flex flex-wrap items-center gap-3">
@@ -411,7 +511,8 @@ export function AftersaleQualityPanel({
           <input
             ref={fileInput}
             type="file"
-            accept=".xlsx"
+            accept=".xlsx,.xls"
+            disabled={saving}
             aria-label="上传售后问题登记表"
             className="sr-only"
             onChange={(event) => {
@@ -426,111 +527,205 @@ export function AftersaleQualityPanel({
           </Button>
         </div>
       </div>
-      <Dialog open={libraryOpen} onOpenChange={setLibraryOpen}>
+      <div className="mb-4 space-y-2 rounded-lg border p-3 text-sm">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={consent.active}
+            disabled={!consent.available || !consent.destination}
+            onChange={(e) => {
+              cancelKeywords();
+              void consent.set(e.target.checked);
+            }}
+          />{' '}
+          对当前账套、组织与账号启用 AI 辅助
+        </label>
+        <p className="text-xs text-muted-foreground">
+          只按请求发送脱敏的问题描述或风险类别与候选标题。
+          {consent.destination
+            ? '模型服务 ' + consent.destination + '，上游转发由服务配置决定。'
+            : '请在桌面端核实服务地址。'}
+          {consent.error}
+        </p>
+        {consent.active && !!months.length && (
+          <Button
+            size="sm"
+            disabled={keywordStatus.status === 'running'}
+            variant="outline"
+            onClick={onRefreshKeywords}
+          >
+            预览并解析问题描述
+          </Button>
+        )}
+        {keywordStatus.status === 'running' && (
+          <Button size="sm" variant="outline" onClick={cancelKeywords}>
+            取消解析
+          </Button>
+        )}
+      </div>
+      <Dialog open={preview} onOpenChange={setPreview}>
+        <DialogContent className="max-h-[88dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>确认 AI 输入</DialogTitle>
+            <DialogDescription>
+              所有已上传月份 · 仅发送下列描述到 {consent.destination}
+              ，请核对是否仍含个人信息。
+            </DialogDescription>
+          </DialogHeader>
+          {consent.active ? (
+            <KeywordPreview
+              months={months}
+              onStart={(force) => void runKeywordExtraction(months, force)}
+            />
+          ) : (
+            <p>AI 已停用，请在售后面板开启。</p>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={libraryOpen}
+        onOpenChange={(value) => {
+          if (saving) return;
+          setLibraryOpen(value);
+          if (!value) {
+            setUpload(undefined);
+            fileJob.current?.abort();
+            setReading(false);
+          }
+        }}
+      >
         <DialogContent
-          className="flex max-h-[88vh] flex-col overflow-hidden"
+          className="flex max-h-[88dvh] flex-col overflow-y-auto"
           style={{ width: '92vw', maxWidth: '92vw' }}
         >
           <DialogHeader>
-            <DialogTitle>已上传的售后 Excel</DialogTitle>
+            <DialogTitle>
+              {upload ? '确认售后月表' : '已上传的售后 Excel'}
+            </DialogTitle>
             <DialogDescription>
-              先查看已有年月和解析后的表格，再选择文件上传。同一年月会覆盖原表。
+              只保留统计所需字段，按登记年月保存当前及上一版本。
+              {upload
+                ? '请勾选要保存的月份，未选月份保持原样。'
+                : '上传后可逐月核对差异。'}
             </DialogDescription>
           </DialogHeader>
-          <div className="max-h-[55vh] space-y-2 overflow-auto">
-            {months.length === 0 ? (
-              <p className="text-sm text-zinc-500 dark:text-zinc-400">
-                还没有上传过 Excel。
-              </p>
-            ) : (
-              months.map((item) => {
-                const preview = aftersalePreview(item);
-                const expanded = openMonth === item.month;
-                return (
-                  <div
-                    key={item.month}
-                    className="rounded-lg border border-zinc-200 dark:border-zinc-800"
-                  >
-                    <button
-                      type="button"
-                      className="flex w-full items-center justify-between px-3 py-2 text-left text-sm"
-                      aria-expanded={expanded}
-                      onClick={() =>
-                        setOpenMonth((current) =>
-                          current === item.month ? null : item.month,
-                        )
-                      }
-                    >
-                      <span>
-                        {item.month}
-                        <span className="ml-2 text-zinc-500">
-                          {item.events.length} 行
-                        </span>
-                      </span>
-                      <span className="text-xs text-zinc-400">
-                        {expanded ? '收起' : '查看原始数据'}
-                      </span>
-                    </button>
-                    {expanded ? (
-                      <div className="max-h-[60vh] overflow-auto border-t border-zinc-200 dark:border-zinc-800">
-                        <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
-                          <thead>
-                            <tr>
-                              {preview.headers.map((header, index) => (
-                                <th
-                                  key={`${header}-${index}`}
-                                  className={`data-head sticky px-3 py-2 text-left font-medium ${
-                                    index === 0 ? 'left-0 z-20' : 'z-10'
-                                  } ${wideColumn(header)}`}
-                                >
-                                  {header || '—'}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {preview.rows.map((row, rowIndex) => (
-                              <tr key={`${item.month}-${rowIndex}`}>
-                                {preview.headers.map((header, column) => (
-                                  <td
-                                    key={`${item.month}-${rowIndex}-${column}`}
-                                    className={`bg-card px-3 py-1.5 align-top dark:bg-zinc-950 ${
-                                      column === 0
-                                        ? 'sticky left-0 z-10 whitespace-nowrap'
-                                        : ''
-                                    } ${wideColumn(header)}`}
-                                  >
-                                    {row[column] || '—'}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })
-            )}
-          </div>
-          <div className="flex justify-end">
-            <Button type="button" onClick={() => fileInput.current?.click()}>
-              <Upload className="h-4 w-4" />
-              选择文件上传
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+          {reading && (
+            <Button
+              onClick={() => {
+                fileJob.current?.abort();
+                setReading(false);
+              }}
+              disabled={saving}
+            >
+              取消读取
             </Button>
-          </div>
+          )}
+          {upload ? (
+            <MonthImportReview
+              plan={upload}
+              saving={saving}
+              onSave={(selected) => void applyUpload(selected)}
+              onCancel={() => {
+                setUpload(undefined);
+                setError(null);
+              }}
+            />
+          ) : (
+            <>
+              <div className="max-h-[55vh] space-y-2 overflow-auto">
+                {months.length === 0 && error ? null : months.length === 0 ? (
+                  <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                    还没有上传过 Excel。
+                  </p>
+                ) : (
+                  months.map((item) => {
+                    const expanded = openMonth === item.month;
+                    return (
+                      <div
+                        key={item.month}
+                        className="rounded-lg border border-zinc-200 dark:border-zinc-800"
+                      >
+                        <button
+                          type="button"
+                          className="flex w-full items-center justify-between px-3 py-2 text-left text-sm"
+                          aria-expanded={expanded}
+                          onClick={() =>
+                            setOpenMonth((current) =>
+                              current === item.month ? null : item.month,
+                            )
+                          }
+                        >
+                          <span>
+                            {item.month}
+                            <span className="ml-2 text-zinc-500">
+                              {item.events.length} 行 · V{item.version ?? 1}{' '}
+                              {item.operator}{' '}
+                              {item.updatedAt &&
+                                new Date(item.updatedAt).toLocaleString()}
+                            </span>
+                          </span>
+                          <span className="text-xs text-zinc-400">
+                            {expanded ? '收起' : '查看已保留字段'}
+                          </span>
+                        </button>
+                        {expanded && (
+                          <div className="flex gap-2 p-2">
+                            {item.previous && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={!!upload || saving || reading}
+                                onClick={() => void changeVersion(item, true)}
+                              >
+                                恢复上一版（{item.previous.events.length} 行）
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={!!upload || saving || reading}
+                              onClick={() => void changeVersion(item, false)}
+                            >
+                              清理此月
+                            </Button>
+                          </div>
+                        )}
+                        {expanded ? <MonthSheet item={item} /> : null}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <Upload className="h-4 w-4" />
+                  选择文件上传
+                </Button>
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
-      {error ? (
-        <p className="mb-3 text-sm text-red-600 dark:text-red-400">{error}</p>
+      {error && !libraryOpen ? (
+        <p role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">
+          {error}
+        </p>
       ) : null}
       {notice ? (
         <p className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
           {notice}
         </p>
       ) : null}
-      {months.length === 0 ? (
+      {months.length === 0 && error ? null : months.length === 0 ? (
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           上传每月的售后问题登记表后，这里按登记月份汇总客诉。
         </p>

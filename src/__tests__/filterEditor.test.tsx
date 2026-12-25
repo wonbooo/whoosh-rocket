@@ -1,5 +1,6 @@
+import { useKingdeeStore } from '@/store/useKingdeeStore';
 import { useState } from 'react';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FilterRows } from '@/features/analysis/AnalysisPage';
 import type { FieldCatalog } from '@/features/analysis/catalog';
@@ -79,7 +80,12 @@ describe('filter value control', () => {
     );
   });
 
+  afterEach(() => {
+    cleanup();
+    useKingdeeStore.getState().clearSession();
+  });
   it('shows a search input for a lookup field', async () => {
+    useKingdeeStore.getState().setSession('demo');
     const user = userEvent.setup();
     render(
       <Harness
@@ -105,7 +111,17 @@ describe('filter value control', () => {
     expect(
       await screen.findByRole('button', { name: '甲供应商（VEN001）' }),
     ).toBeInTheDocument();
-    expect(searchLookup).toHaveBeenCalledWith('BD_Supplier', '甲');
+    expect(searchLookup).toHaveBeenCalledWith(
+      'BD_Supplier',
+      '甲',
+      undefined,
+      expect.any(AbortSignal),
+    );
+    const signal = vi.mocked(searchLookup).mock.calls.at(-1)?.[3];
+    expect(signal?.aborted).toBe(false);
+    await user.clear(search);
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByText('甲供应商（VEN001）')).not.toBeInTheDocument();
   });
 
   it('offers 不包含 next to 包含 for text and lookup fields', async () => {

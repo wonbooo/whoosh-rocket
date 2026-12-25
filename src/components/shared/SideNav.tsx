@@ -1,11 +1,29 @@
-import { BarChart3, Rocket } from 'lucide-react';
+import {
+  LifeBuoy,
+  BarChart3,
+  CalendarDays,
+  Rocket,
+  ListChecks,
+  ClipboardList,
+  ChartNoAxesCombined,
+} from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { setColorMode, useColorMode, type ColorMode } from '@/theme/mode';
 
 const items = [
-  { to: '/', label: '快速下单小帮手', icon: Rocket, end: true },
-  { to: '/analysis', label: '数据分析', icon: BarChart3, end: false },
+  { to: '/', label: '工作台', icon: Rocket, end: true },
+  { to: '/orders', label: '下单', icon: ClipboardList, end: false },
+  { to: '/batches', label: '批次记录', icon: ListChecks, end: false },
+  {
+    to: '/analysis/supplier',
+    label: '供应商评价',
+    icon: ChartNoAxesCombined,
+    end: true,
+  },
+  { to: '/analysis/board', label: '数据分析', icon: BarChart3, end: true },
+  { to: '/aftersale', label: '售后月表', icon: CalendarDays, end: true },
+  { to: '/diagnostics', label: '本机诊断', icon: LifeBuoy, end: true },
 ] as const;
 
 function Links({ mobile = false }: { mobile?: boolean }) {
@@ -77,14 +95,14 @@ export function SideNav() {
     <>
       <nav
         aria-label="主导航"
-        className="buzz-chrome pointer-events-auto sticky top-24 hidden h-[calc(100vh-6rem)] w-56 shrink-0 flex-col gap-1 px-3 py-4 md:flex"
+        className="buzz-chrome pointer-events-auto sticky top-16 hidden h-[calc(100vh-4rem)] w-48 shrink-0 flex-col gap-1 px-3 py-4 lg:flex"
       >
         <Links />
         <ThemeSwitch className="mt-auto" />
       </nav>
       <nav
         aria-label="移动端主导航"
-        className="buzz-chrome pointer-events-auto flex gap-2 overflow-x-auto px-4 py-3 md:hidden"
+        className="buzz-chrome pointer-events-auto flex gap-2 overflow-x-auto px-4 py-3 lg:hidden"
       >
         <Links mobile />
         <ThemeSwitch className="ml-auto shrink-0" />

@@ -1,3 +1,4 @@
+import { identityKey, useKingdeeStore } from '@/store/useKingdeeStore';
 import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from '@/apis/kingdee/transport';
 
@@ -17,18 +18,38 @@ export function freelmErrorMessage(error: unknown): string {
   return 'FreeLLMAPI 没有响应。';
 }
 
-export async function completeWithFreelm(input: {
-  system: string;
-  user: string;
-}): Promise<string> {
+export async function completeWithFreelm(
+  input: {
+    system: string;
+    user: string;
+    purpose?: 'analysis-fields';
+  },
+  signal?: AbortSignal,
+): Promise<string> {
   if (!isTauriRuntime()) {
     throw new Error('当前不是桌面端，无法启动应用附带的 FreeLLMAPI。');
   }
-  return invoke<string>('freelm_complete', {
-    baseUrl: '',
-    apiKey: '',
-    model: '',
-    system: input.system,
-    user: input.user,
-  });
+  const scope = identityKey(useKingdeeStore.getState());
+  if (!scope) throw new Error('请先确认金蝶身份');
+  signal?.throwIfAborted();
+  const rid = crypto.randomUUID();
+  const cancel = () => {
+    void invoke('freelm_cancel', { rid }).catch(() => undefined);
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const text = await invoke<string>('freelm_complete', {
+      system: input.system,
+      user: input.user,
+      ...(input.purpose ? { purpose: input.purpose } : {}),
+      scope,
+      rid,
+    });
+    signal?.throwIfAborted();
+    if (identityKey(useKingdeeStore.getState()) !== scope)
+      throw new Error('账号已变化，已忽略模型返回。');
+    return text;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
 }

@@ -84,8 +84,12 @@ export type TodoStore = {
   items: Todo[];
   pending: number;
   error: string;
-  add: (text: string, dueAt: number | null) => void;
-  update: (id: string, patch: { text?: string; dueAt?: number | null }) => void;
+  add: (text: string, dueAt: number | null) => Promise<boolean>;
+  update: (
+    id: string,
+    patch: { text?: string; dueAt?: number | null },
+    original?: Todo,
+  ) => Promise<boolean>;
   toggle: (id: string) => void;
   remove: (id: string) => void;
   clearDone: () => void;

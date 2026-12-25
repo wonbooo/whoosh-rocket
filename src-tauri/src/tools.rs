@@ -167,7 +167,10 @@ pub async fn execute(app: &tauri::AppHandle, name: &str, args: &Value) -> ToolOu
             }))
         }
         "list_todos" => {
-            let todos = crate::todos::load(app);
+            let todos = match crate::todos::load(app) {
+                Ok(list) => list,
+                Err(message) => return error(message),
+            };
             let list: Vec<Value> = todos
                 .iter()
                 .take(50)
@@ -241,6 +244,9 @@ pub async fn execute(app: &tauri::AppHandle, name: &str, args: &Value) -> ToolOu
             }
         }
         "get_market_quote" => {
+            if !crate::desktop::market_enabled(app) {
+                return error("行情未启用或已暂停");
+            }
             let Some(symbol) = args.get("symbol").and_then(Value::as_str).map(str::trim) else {
                 return error("symbol 必填");
             };
@@ -270,7 +276,7 @@ async fn market_quote(symbol: &str) -> Result<Value, String> {
         || lower.starts_with("hk")
         || lower.starts_with("us")
         || symbol.chars().all(|c| c.is_ascii_digit())
-        || symbol.chars().any(|c| !c.is_ascii());
+        || !symbol.is_ascii();
     if stock_like {
         stock_quote(&client, symbol).await
     } else {

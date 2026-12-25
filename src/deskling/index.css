@@ -4,6 +4,17 @@
 
 :root {
   color-scheme: dark;
+  --background: 0 0% 100%;
+  --foreground: 222 30% 15%;
+  --primary: 222 75% 46%;
+  --primary-foreground: 0 0% 100%;
+  --border: 219 17% 81%;
+  --input: 219 17% 81%;
+  --muted-foreground: 220 13% 37%;
+  --accent: 220 64% 94%;
+  --accent-foreground: 222 30% 15%;
+  --ring: 222 75% 46%;
+  --radius: 0.625rem;
   /* 设置页的界面字号倍率；1 = 原始大小。 */
   --font-scale: 1;
   --font-sans:

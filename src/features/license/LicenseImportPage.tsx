@@ -21,6 +21,7 @@ export function LicenseImportPage({
 }) {
   const [machineId, setMachineId] = useState('');
   const [paste, setPaste] = useState('');
+  const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
@@ -46,30 +47,45 @@ export function LicenseImportPage({
       }
     };
     void loadMachineId(0);
-    void fetchLicenseStatus()
-      .then((status) => {
-        if (!cancelled && status.machineId) {
-          setMachineId(status.machineId);
-        }
-      })
-      .catch(() => {
-        // 机器码单独读取；授权状态失败时也不要把机器码清掉。
-      });
     return () => {
       cancelled = true;
     };
   }, []);
 
+  const retry = async () => {
+    setBusy(true);
+    try {
+      setProblem('');
+      const next = await fetchLicenseStatus();
+      if (next.machineId) setMachineId(next.machineId);
+      if (next.valid) onImported?.(next);
+      else toast({ title: next.reason || '仍未授权', variant: 'destructive' });
+    } catch (error) {
+      toast({
+        title: '检查失败',
+        description: error instanceof Error ? error.message : String(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
   const handleCopy = async () => {
     if (!machineId) {
       return;
     }
-    await navigator.clipboard.writeText(machineId);
-    toast({ title: '已复制机器码' });
+    try {
+      await navigator.clipboard.writeText(machineId);
+      setProblem('');
+      toast({ title: '已复制机器码' });
+    } catch {
+      setProblem('无法使用剪贴板，请选中上方机器码手动复制。');
+    }
   };
 
   const handleImport = async (content: string) => {
     setBusy(true);
+    setProblem('');
     try {
       const next = await importLicense(content);
       setMachineId(next.machineId || machineId);
@@ -103,8 +119,19 @@ export function LicenseImportPage({
     if (!file) {
       return;
     }
-    const text = await file.text();
-    await handleImport(text);
+    setBusy(true);
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        setProblem('所选授权文件为空，请重新选择。');
+        return;
+      }
+      await handleImport(text);
+    } catch {
+      setProblem('无法读取所选文件。请确认文件可用，或直接粘贴授权文本。');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -118,7 +145,7 @@ export function LicenseImportPage({
           <div>
             <div className="text-sm font-medium">本机机器码</div>
             <div className="mt-1 flex gap-2">
-              <code className="flex-1 break-all rounded-md border bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800">
+              <code className="flex-1 select-text break-all rounded-md border bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800">
                 {machineId || '读取中...'}
               </code>
               <Button
@@ -134,7 +161,12 @@ export function LicenseImportPage({
             </div>
           </div>
           <div>
-            <div className="text-sm font-medium">导入 license</div>
+            {problem && (
+              <p role="alert" className="mb-3 text-sm text-destructive">
+                {problem}
+              </p>
+            )}
+            <div className="text-sm font-medium">导入授权</div>
             <textarea
               className="mt-1 h-28 w-full rounded-md border border-input bg-transparent p-2 font-mono text-xs dark:border-zinc-700"
               placeholder="粘贴授权文本，或选择 .lic 文件"
@@ -144,6 +176,8 @@ export function LicenseImportPage({
             <div className="mt-2 flex flex-wrap gap-2">
               <input
                 ref={fileRef}
+                aria-label="选择授权文件"
+                disabled={busy}
                 type="file"
                 accept=".lic,.json,text/plain"
                 className="hidden"
@@ -155,6 +189,7 @@ export function LicenseImportPage({
               <Button
                 type="button"
                 variant="outline"
+                disabled={busy}
                 onClick={() => fileRef.current?.click()}
               >
                 选择文件
@@ -168,8 +203,21 @@ export function LicenseImportPage({
               >
                 {busy ? '导入中...' : '导入'}
               </Button>
+              <Button
+                type="button"
+                disabled={busy}
+                variant="outline"
+                onClick={() => void retry()}
+              >
+                重新检查授权
+              </Button>
               {onClose ? (
-                <Button type="button" variant="ghost" onClick={onClose}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={onClose}
+                >
                   返回
                 </Button>
               ) : null}

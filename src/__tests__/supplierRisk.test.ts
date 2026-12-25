@@ -30,6 +30,24 @@ function portrait(
 }
 
 describe('buildRiskSignals', () => {
+  it('连续延误只计算完整月份，越过年末可续算，缺月会中断', () => {
+    const series = [
+      { month: '2025-12', rate: 0.8 },
+      { month: '2026-01', rate: 0.72 },
+      { month: '2026-02', rate: 0.1, settled: false },
+    ];
+    expect(trailingLowMonths(series)).toEqual(2);
+    expect(
+      trailingLowMonths([series[0], { month: '2026-02', rate: 0.3 }]),
+    ).toEqual(1);
+    const facts = buildRiskSignals([
+      portrait({ supplier: '甲', monthTimeliness: series }),
+    ])[0].facts;
+    expect(facts).toContain('连续2个月');
+    expect(facts).toContain('80.0%、72.0%');
+    expect(facts).not.toContain('10.0%');
+  });
+
   it('counts a trailing run below target and ignores a single low month', () => {
     expect(
       trailingLowMonths([
@@ -90,7 +108,7 @@ describe('buildRiskSignals', () => {
     expect(signals[0]?.facts).toContain('逾期 2 行');
     expect(signals[0]?.facts).toContain('未到数量 15');
     expect(signals[0]?.facts).toContain('5.0 万元');
-    expect(signals[1]?.facts).toContain('甲供来料合格率80.0%');
+    expect(signals[1]?.facts).toContain('甲供已检数量合格率80.0%');
     expect(signals[1]?.facts).toContain('10.0个百分点');
     expect(signals[1]?.facts).not.toContain('乙供');
     expect(signals[2]?.facts).toContain('上涨8.1%');
@@ -113,7 +131,7 @@ describe('buildRiskSignals', () => {
 });
 
 describe('FreeLM narrative merge', () => {
-  it('keeps rule facts when the model rewrites the wording', () => {
+  it('rejects untrusted facts and actions and accepts only whitelisted titles', () => {
     const signals = buildRiskSignals([
       portrait({
         supplier: '甲供',
@@ -137,12 +155,12 @@ describe('FreeLM narrative merge', () => {
       },
     ]);
     expect(merged).toHaveLength(1);
-    expect(merged[0]).toMatchObject({
-      source: 'ai',
-      title: '交期已过',
-      detail: '甲供仍有未到货，请先催货。',
-      action: '今天完成对账。',
-    });
+    expect(merged[0]).toMatchObject({ ...signals[0], source: 'rule' });
+    expect(
+      mergeRiskNarratives(signals, [
+        { id: 'overdue', title: '交期已过', detail: '{{facts}}', action: '' },
+      ])[0],
+    ).toMatchObject({ ...signals[0], title: '交期已过', source: 'ai' });
     expect(merged[0]?.facts).toBe(signals[0]?.facts);
   });
 

@@ -1,3 +1,8 @@
+import { loadEnv } from 'vite';
+import {
+  allowedDevOrigin,
+  configuredDestination,
+} from './scripts/kingdee-proxy';
 import path from 'node:path';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -8,7 +13,7 @@ import react from '@vitejs/plugin-react';
 const KINGDEE_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36';
 
-function kingdeeDevProxy(): Plugin {
+function kingdeeDevProxy(base: string): Plugin {
   return {
     name: 'kingdee-dev-proxy',
     configureServer(server) {
@@ -19,34 +24,19 @@ function kingdeeDevProxy(): Plugin {
             next();
             return;
           }
-          if (req.method === 'OPTIONS') {
-            res.statusCode = 204;
+          if (
+            req.method !== 'POST' ||
+            !allowedDevOrigin(req.headers.host, req.headers.origin)
+          ) {
+            res.statusCode = 403;
             res.end();
             return;
           }
-          if (req.method !== 'POST') {
-            next();
-            return;
-          }
-          void proxyKingdee(req, res);
+          void proxyKingdee(req, res, base);
         },
       );
     },
   };
-}
-
-function resolveKingdeeTarget(req: IncomingMessage): string | null {
-  const rawUrl = req.url ?? '/';
-  const pathWithQuery = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
-  const query = new URL(pathWithQuery, 'http://127.0.0.1').searchParams.get(
-    'target',
-  );
-  const header = req.headers['x-kingdee-url'];
-  const target = query || (typeof header === 'string' ? header : null);
-  if (!target || !/^https?:\/\//i.test(target)) {
-    return null;
-  }
-  return target;
 }
 
 function postToKingdee(
@@ -95,18 +85,37 @@ function postToKingdee(
   });
 }
 
-async function proxyKingdee(req: IncomingMessage, res: ServerResponse) {
+async function proxyKingdee(
+  req: IncomingMessage,
+  res: ServerResponse,
+  base: string,
+) {
   try {
-    const target = resolveKingdeeTarget(req);
+    const target = configuredDestination(
+      base,
+      new URL(req.url ?? '/', 'http://localhost').searchParams.get('target'),
+    );
     if (!target) {
       res.statusCode = 400;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ message: '缺少有效的金蝶地址' }));
+      res.end(
+        JSON.stringify({
+          message:
+            '请将 KD_PROXY_TARGET 配置为与连接设置相同的完整金蝶服务地址',
+        }),
+      );
       return;
     }
 
     const chunks: Buffer[] = [];
+    let bytes = 0;
     for await (const chunk of req) {
+      bytes += chunk.length;
+      if (bytes > 16 * 1024 * 1024) {
+        res.statusCode = 413;
+        res.end();
+        return;
+      }
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
 
@@ -154,12 +163,12 @@ async function proxyKingdee(req: IncomingMessage, res: ServerResponse) {
   }
 }
 
-export default defineConfig(({ command }) => {
-  const host = process.env.TAURI_DEV_HOST;
+export default defineConfig(({ command, mode }) => {
+  const base = loadEnv(mode, process.cwd(), 'KD_PROXY_').KD_PROXY_TARGET ?? '';
   const productionBuild = command === 'build';
 
   return {
-    plugins: [react(), kingdeeDevProxy()],
+    plugins: [react(), kingdeeDevProxy(base)],
     clearScreen: false,
     envPrefix: ['VITE_', 'TAURI_ENV_'],
     esbuild: productionBuild
@@ -184,16 +193,9 @@ export default defineConfig(({ command }) => {
     server: {
       port: 5173,
       strictPort: true,
-      host: host || false,
-      allowedHosts: true as const,
-      cors: true,
-      hmr: host
-        ? {
-            protocol: 'ws',
-            host,
-            port: 5174,
-          }
-        : undefined,
+      host: 'localhost',
+      allowedHosts: ['localhost'],
+      cors: false,
       watch: {
         ignored: ['**/src-tauri/**'],
       },

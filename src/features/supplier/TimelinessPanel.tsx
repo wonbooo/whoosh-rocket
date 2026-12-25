@@ -1,3 +1,6 @@
+import { prepareArrivalData } from './portrait';
+import type { OrganizationScope } from '@/features/analysis/sourceRules';
+import { AllocationStatus } from './AllocationStatus';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { LayoutItem } from 'react-grid-layout';
 import { Button } from '@/components/ui/button';
@@ -28,6 +31,7 @@ import {
 } from '@/features/supplier/TimelinessCharts';
 import {
   evaluateTimeliness,
+  followUpTotals,
   formatDelay,
   formatQty,
   type ArrivalReceipt,
@@ -43,7 +47,7 @@ const stickyHead = 'data-head sticky top-0 px-2 py-1.5 text-left font-medium';
 type WidgetId = 'rates' | 'qty' | 'detail' | 'late' | 'months' | 'overdue';
 
 const WIDGETS: { id: WidgetId; title: string }[] = [
-  { id: 'rates', title: '近6个月供应商到货及时率' },
+  { id: 'rates', title: '近6个月供应商已到期履约率' },
   { id: 'qty', title: '到货数量' },
   { id: 'detail', title: '订单到货明细' },
   { id: 'late', title: '逾期与未交货' },
@@ -82,10 +86,17 @@ function errorMessage(error: unknown): string {
   return '读取采购订单失败。';
 }
 
-function supplierNames(lines: PurchaseLine[]): string[] {
-  return [...new Set(lines.map((line) => line.supplier).filter(Boolean))].sort(
-    (left, right) => left.localeCompare(right, 'zh'),
-  );
+function supplierNames(
+  lines: PurchaseLine[],
+  sources: PreparedSources | null,
+  months: string[],
+): string[] {
+  const names = new Set(lines.map((line) => line.supplier).filter(Boolean));
+  const period = new Set(months);
+  if (sources)
+    for (const [name, rows] of sources.prepared.ledger.bySupplier)
+      if (rows.some((r) => period.has(r.date.slice(0, 7)))) names.add(name);
+  return [...names].sort((left, right) => left.localeCompare(right, 'zh'));
 }
 
 export type { ArrivalSource };
@@ -99,8 +110,12 @@ function receiptsFor(
   return source === 'instock' ? sources.instock : sources.receive;
 }
 
+type PreparedSources = ArrivalSources & {
+  prepared: ReturnType<typeof prepareArrivalData>;
+};
+
 export interface ArrivalPanelState {
-  sources: ArrivalSources | null;
+  sources: PreparedSources | null;
   loading: boolean;
   error: string | null;
   graceDays: number;
@@ -109,28 +124,34 @@ export interface ArrivalPanelState {
 
 export function TimelinessPanel({
   sessionId = null,
+  organization,
   supplier = '',
   supplierOp = 'eq',
   monthFrom = '',
   monthTo = '',
   months,
-  today = new Date(),
+  today: providedToday,
+  reload = 0,
   onCatalog,
   onArrivalState,
   filterSlot,
 }: {
   sessionId?: string | null;
+  organization?: OrganizationScope;
   supplier?: string;
   supplierOp?: SupplierMatch;
   monthFrom?: string;
   monthTo?: string;
   months: string[];
   today?: Date;
+  reload?: number;
   onCatalog?: (suppliers: string[]) => void;
   onArrivalState?: (state: ArrivalPanelState) => void;
   filterSlot?: ReactNode;
 }) {
-  const [sources, setSources] = useState<ArrivalSources | null>(null);
+  const today = useMemo(() => providedToday ?? new Date(), [providedToday]);
+  const [unit, setUnit] = useState('');
+  const [sources, setSources] = useState<PreparedSources | null>(null);
   const [loading, setLoading] = useState(Boolean(sessionId));
   const [error, setError] = useState<string | null>(null);
   const [graceText, setGraceText] = useState('2');
@@ -143,30 +164,67 @@ export function TimelinessPanel({
     () => months.filter((item) => monthInRange(item, monthFrom, monthTo)),
     [monthFrom, monthTo, months],
   );
-  const names = useMemo(() => supplierNames(sources?.lines ?? []), [sources]);
+  const names = useMemo(
+    () => supplierNames(sources?.lines ?? [], sources, months),
+    [sources, months],
+  );
+  const units = useMemo(
+    () =>
+      Array.from(
+        new Set((sources?.lines ?? []).map((l) => l.unit || '单位未提供')),
+      ),
+    [sources],
+  );
+  const chosen = units.includes(unit) ? unit : units[0];
+  const allocation = sources?.prepared[source];
   const filteredLines = useMemo(
     () =>
-      (sources?.lines ?? []).filter((line) =>
-        matchesLineFilters(line, filters),
+      (sources?.lines ?? []).filter(
+        (line) =>
+          (line.unit || '单位未提供') === chosen &&
+          matchesLineFilters(line, filters),
       ),
-    [filters, sources],
+    [filters, sources, chosen],
   );
 
   useEffect(() => {
-    if (!sessionId) {
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
+    setSources(null);
     setError(null);
-    loadArrivalSources(today)
+    setLoading(Boolean(sessionId));
+    const init = arrivalExtras.current;
+    init.onArrivalState?.({
+      sources: null,
+      loading: Boolean(sessionId),
+      error: null,
+      graceDays: parseGrace(init.graceText),
+      source: init.source,
+    });
+    if (!sessionId) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    loadArrivalSources(today, controller.signal, organization)
       .then((loaded) => {
         if (!cancelled) {
-          setSources(loaded);
+          const prepared = prepareArrivalData({
+            lines: loaded.lines,
+            referenceLines: loaded.referenceLines,
+            returns: loaded.returns,
+            instock: loaded.instock,
+            receipts: loaded.receive,
+            today: todayText,
+          });
+          const ready = {
+            ...loaded,
+            prepared,
+            lines: prepared.purchase,
+            receive: prepared.receipts,
+            instock: prepared.stockRows,
+          };
+          setSources(ready);
           setLoading(false);
           const extras = arrivalExtras.current;
           extras.onArrivalState?.({
-            sources: loaded,
+            sources: ready,
             loading: false,
             error: null,
             graceDays: parseGrace(extras.graceText),
@@ -192,8 +250,9 @@ export function TimelinessPanel({
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [sessionId, today]);
+  }, [sessionId, today, todayText, reload, organization]);
 
   useEffect(() => {
     if (!sources) {
@@ -207,6 +266,8 @@ export function TimelinessPanel({
       return null;
     }
     return evaluateTimeliness({
+      source,
+      allocation,
       lines: filteredLines.filter((line) =>
         matchSupplier(line.supplier, supplier, supplierOp),
       ),
@@ -217,6 +278,7 @@ export function TimelinessPanel({
     });
   }, [
     filteredLines,
+    allocation,
     graceText,
     months,
     source,
@@ -235,6 +297,8 @@ export function TimelinessPanel({
         monthInRange(line.deliveryDate.slice(0, 7), monthFrom, monthTo),
     );
     return evaluateTimeliness({
+      source,
+      allocation,
       lines,
       receipts: receiptsFor(sources, source),
       graceDays: parseGrace(graceText),
@@ -243,6 +307,7 @@ export function TimelinessPanel({
     });
   }, [
     filteredLines,
+    allocation,
     graceText,
     monthFrom,
     monthTo,
@@ -254,6 +319,33 @@ export function TimelinessPanel({
     todayText,
   ]);
 
+  const overallFollowUp = useMemo(() => {
+    if (!sources || !allocation) return null;
+    const lines = sources.lines.filter(
+      (l) =>
+        matchesLineFilters(l, filters) &&
+        matchSupplier(l.supplier, supplier, supplierOp) &&
+        monthInRange(l.deliveryDate.slice(0, 7), monthFrom, monthTo),
+    );
+    return followUpTotals(
+      lines,
+      allocation,
+      source,
+      todayText,
+      parseGrace(graceText),
+    );
+  }, [
+    sources,
+    allocation,
+    filters,
+    supplier,
+    supplierOp,
+    monthFrom,
+    monthTo,
+    source,
+    todayText,
+    graceText,
+  ]);
   const selectClass =
     'h-9 rounded-md border border-zinc-200 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900';
 
@@ -311,6 +403,49 @@ export function TimelinessPanel({
           </label>
         </div>
       </div>
+      {sessionId &&
+        sources?.notices?.map((text) => (
+          <p
+            key={text}
+            className="mb-2 text-sm text-amber-700 dark:text-amber-300"
+          >
+            {text}
+          </p>
+        ))}
+      {sessionId && overallFollowUp && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm">
+          <strong>当前逾期未到 · 全部单位</strong> {overallFollowUp.bills}{' '}
+          张订单 · {overallFollowUp.lines} 行
+          {[...overallFollowUp.byUnit].map(([name, qty]) => (
+            <button
+              type="button"
+              key={name}
+              className="rounded border px-2 py-1 text-xs"
+              aria-pressed={chosen === name}
+              onClick={() => setUnit(name)}
+            >
+              {formatQty(qty)} {name}
+            </button>
+          ))}
+        </div>
+      )}
+      {sessionId && units.length > 1 ? (
+        <label className="mb-3 flex items-center gap-2 text-sm">
+          单位不统一，分单位查看
+          <select
+            className={selectClass}
+            value={chosen}
+            onChange={(e) => setUnit(e.target.value)}
+          >
+            {units.map((u) => (
+              <option key={u}>{u}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {sessionId && allocation ? (
+        <AllocationStatus result={allocation} months={rangeMonths} />
+      ) : null}
       {sessionId ? (
         <FilterConditions filters={filters} onChange={setFilters} />
       ) : null}
@@ -327,7 +462,7 @@ export function TimelinessPanel({
       {error ? (
         <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
       ) : null}
-      {result && sources ? (
+      {sessionId && result && sources ? (
         sources.lines.length === 0 ? (
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
             近 6 个月没有已审核的采购订单。
@@ -337,8 +472,8 @@ export function TimelinessPanel({
             <p className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
               按交货日期归月、按
               {source === 'instock' ? '采购入库单' : '收料通知单'}
-              的日期和数量计算：及时率 = 准时已交货数量 /
-              订单数量；到货日期在要求交货日（含宽限天数）及之前算准时已交货，之后算逾期已交货；剩余未到数量在宽限截止日之后算逾期未交货。「逾期未到」不显示关闭状态为「已关闭」的订单行。
+              的实际日期核算。已到期履约率只看超过交期及宽限期的订单，用同批准时有效实收量除以订单量。本期进度包含未到期订单。历史履约保留正常关单，当前催办仅列有效且有剩余量的订单。
+              当前图表单位为 {chosen}。
             </p>
             <DashboardGrid
               storageKey={LAYOUT_KEY}
@@ -612,9 +747,10 @@ function QtyTable({ result }: { result: TimelinessEvaluation }) {
               <th className={`${stickyHead} text-right`}>应交数量</th>
               <th className={`${stickyHead} text-right`}>准时已交货</th>
               <th className={`${stickyHead} text-right`}>逾期已交货</th>
-              <th className={`${stickyHead} text-right`}>准时未交货</th>
+              <th className={`${stickyHead} text-right`}>尚在宽限期或未到期</th>
               <th className={`${stickyHead} text-right`}>逾期未交货</th>
-              <th className={`${stickyHead} text-right`}>到货及时率</th>
+              <th className={`${stickyHead} text-right`}>已到期履约率</th>
+              <th className={`${stickyHead} text-right`}>本期准时进度</th>
               <th className={`${stickyHead} text-right`}>平均逾期天数</th>
             </tr>
           </thead>
@@ -641,7 +777,10 @@ function QtyTable({ result }: { result: TimelinessEvaluation }) {
                   {formatQty(row.overdueQty)}
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
-                  {formatRate(row.rate)}
+                  {row.rate == null ? '未到期' : formatRate(row.rate)}
+                </td>
+                <td className="px-2 py-1.5 text-right tabular-nums">
+                  {formatRate(row.progress)}
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
                   {formatDelay(row.averageDelayDays)}
@@ -661,10 +800,19 @@ function QtyTable({ result }: { result: TimelinessEvaluation }) {
 }
 
 function DetailTable({ result }: { result: TimelinessEvaluation }) {
-  const due = result.suppliers.reduce((sum, row) => sum + row.dueQty, 0);
-  const onTime = result.suppliers.reduce((sum, row) => sum + row.onTimeQty, 0);
+  const due = result.suppliers.reduce((sum, row) => sum + row.matureQty, 0);
+  const onTime = result.suppliers.reduce(
+    (sum, row) => sum + row.matureOnTimeQty,
+    0,
+  );
   const overall = due === 0 ? null : onTime / due;
-  const overallText = formatRate(overall);
+  const ordered = result.suppliers.reduce((sum, row) => sum + row.dueQty, 0);
+  const completed = result.suppliers.reduce(
+    (sum, row) => sum + row.onTimeQty,
+    0,
+  );
+  const overallText =
+    overall == null && result.suppliers.length ? '未到期' : formatRate(overall);
   const [page, setPage] = usePage(result.details.length, overallText);
   const visible = result.details.slice(
     page * PAGE_SIZE,
@@ -673,7 +821,13 @@ function DetailTable({ result }: { result: TimelinessEvaluation }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <p className="text-right text-lg font-medium">
-        综合到货及时率{' '}
+        <span className="mr-4 text-sm text-muted-foreground">
+          本期准时进度{' '}
+          <span data-testid="overall-progress">
+            {formatRate(ordered ? completed / ordered : null)}
+          </span>
+        </span>
+        已到期履约率{' '}
         <span
           data-testid="overall-timeliness-rate"
           data-tone={overall == null ? 'empty' : overall === 1 ? 'good' : 'bad'}
@@ -688,6 +842,8 @@ function DetailTable({ result }: { result: TimelinessEvaluation }) {
             <tr className="text-left text-xs text-zinc-500 dark:text-zinc-400">
               <th className={stickyHead}>供应商</th>
               <th className={stickyHead}>采购订单号</th>
+              <th className={stickyHead}>分录内码</th>
+              <th className={stickyHead}>到货单 / 关联依据</th>
               <th className={stickyHead}>物料</th>
               <th className={`${stickyHead} text-right`}>订单数量</th>
               <th className={stickyHead}>要求交货日</th>
@@ -706,6 +862,10 @@ function DetailTable({ result }: { result: TimelinessEvaluation }) {
               >
                 <td className="px-2 py-1.5">{row.supplier}</td>
                 <td className="px-2 py-1.5">{row.billNo}</td>
+                <td className="px-2 py-1.5">{row.entryId || '—'}</td>
+                <td className="px-2 py-1.5">
+                  {row.receiptNo || '—'} / {row.match || '待到货'}
+                </td>
                 <td className="px-2 py-1.5">
                   {row.materialName || row.materialNumber}
                 </td>
@@ -713,7 +873,12 @@ function DetailTable({ result }: { result: TimelinessEvaluation }) {
                   {formatQty(row.orderQty)}
                 </td>
                 <td className="px-2 py-1.5">{row.deliveryDate}</td>
-                <td className="px-2 py-1.5">{row.actualDate || '—'}</td>
+                <td className="px-2 py-1.5">
+                  {row.actualDate ||
+                    (row.pendingQty > 0
+                      ? '未到期 · 待交 ' + formatQty(row.pendingQty)
+                      : '—')}
+                </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
                   {formatQty(row.onTimeQty)}
                 </td>
@@ -762,25 +927,32 @@ function OverdueTable({ result }: { result: TimelinessEvaluation }) {
               <th className={stickyHead}>采购订单号</th>
               <th className={stickyHead}>物料</th>
               <th className={stickyHead}>要求交货日</th>
-              <th className={`${stickyHead} text-right`}>逾期未交货</th>
+              <th className={`${stickyHead} text-right`}>当前欠量</th>
+              <th className={stickyHead}>依据</th>
               <th className={`${stickyHead} text-right`}>逾期天数</th>
             </tr>
           </thead>
           <tbody>
             {visible.map((row) => (
               <tr
-                key={`${row.billNo}-${row.materialNumber}`}
+                key={`${row.billNo}-${row.materialNumber}-${row.entryId}`}
                 className="border-b border-zinc-100 dark:border-zinc-800"
               >
                 <td className="px-2 py-1.5">{row.supplier}</td>
-                <td className="px-2 py-1.5">{row.billNo}</td>
+                <td className="px-2 py-1.5">
+                  {row.billNo}
+                  <div className="text-xs text-muted-foreground">
+                    分录 {row.entryId || '—'}
+                  </div>
+                </td>
                 <td className="px-2 py-1.5">
                   {row.materialName || row.materialNumber}
                 </td>
                 <td className="px-2 py-1.5">{row.deliveryDate}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
-                  {formatQty(row.overdueQty)}
+                  {formatQty(row.overdueQty)} {row.unit}
                 </td>
+                <td className="px-2 py-1.5 text-xs">{row.basis}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
                   {formatDelay(row.delayDays)}
                 </td>

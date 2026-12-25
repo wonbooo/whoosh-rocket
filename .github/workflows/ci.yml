@@ -1,0 +1,66 @@
+name: project-checks
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run test --run --maxWorkers 4 --minWorkers 1 --testTimeout 15000
+      - run: bun run test:release
+      - run: bun run check:desktop
+      - run: bun run check:home
+      - name: Round-trip offline acceptance examples
+        run: bun run scripts/acceptance-samples.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -B -m unittest discover -s scripts -p 'test_*.py'
+      - run: bun run build
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+      - name: Ensure builds do not mutate the dependency locks
+        run: git diff --exit-code -- bun.lock voice/bun.lock src-tauri/Cargo.lock
+  msrv:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/prepare-deskling-runtime.mjs
+      - run: bun install --cwd voice --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - name: Check the declared Rust minimum
+        run: |
+          $msrv = (Select-String -Path src-tauri/Cargo.toml -Pattern '^rust-version = "([^"]+)"').Matches.Groups[1].Value
+          if ($msrv -ne '1.95') { throw "Update MSRV job to match Cargo.toml" }
+          cargo check --manifest-path src-tauri/Cargo.toml --locked --all-targets

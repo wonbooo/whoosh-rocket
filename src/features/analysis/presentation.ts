@@ -85,6 +85,7 @@ export interface FieldLabels {
 }
 
 export function measureNotNumericMessage(chartType: ChartType): string {
+  if (chartType === 'boxplot') return '箱线图需要选择一个数值字段作为样本。';
   const labels = fieldLabels(chartType);
   return `${labels.measure}不是数值。要按两个文本字段交叉统计，请把第二个字段填到「${labels.series}」，${labels.measure}留空并把统计方式改为计数；要求和、请把${labels.measure}换成数量或金额字段`;
 }
@@ -186,6 +187,8 @@ export function presentDataset(
     };
   }
   const needs = fieldNeeds('chart', dataset.chartType);
+  const aggregation =
+    dataset.chartType === 'boxplot' ? 'sum' : dataset.aggregation;
   const series =
     needs.series && dataset.series?.field.trim() ? dataset.series : null;
   return {
@@ -194,10 +197,10 @@ export function presentDataset(
     series,
     seriesCases: needs.seriesCases ? dataset.seriesCases : [],
     measure:
-      needs.measure && dataset.aggregation === 'sum'
+      needs.measure && aggregation === 'sum'
         ? dataset.measure
         : { field: '', display: 'value' },
-    aggregation: needs.aggregation ? dataset.aggregation : 'count',
+    aggregation: needs.aggregation ? aggregation : 'count',
     columns: [],
   };
 }

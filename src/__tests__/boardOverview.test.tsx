@@ -1,5 +1,9 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import {
+  BOARD_TEMPLATES,
+  instantiateTemplate,
+} from '@/features/analysis/templates';
 import { AnalysisPage } from '@/features/analysis/AnalysisPage';
 import { useAnalysisStore } from '@/features/analysis/store';
 import {
@@ -37,7 +41,14 @@ describe('board overview', () => {
     expect(
       screen.queryByRole('heading', { name: '数据集' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '看板' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: '自定义数据分析' }),
+    ).toBeVisible();
+    expect(screen.getByRole('region', { name: '我的看板' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '新建看板' })).toBeEnabled();
+    await user.click(screen.getByText('找不到以前的看板？'));
+    expect(screen.getByText(/新建看板前查看「本机诊断/)).toBeVisible();
+    expect(useAnalysisStore.getState().dashboards).toEqual([]);
 
     await user.click(screen.getByRole('combobox', { name: '从模板创建' }));
 
@@ -48,11 +59,11 @@ describe('board overview', () => {
       screen.getByRole('option', { name: '采购入库看板' }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '删除 采购入库看板' }));
+    await user.click(screen.getByRole('button', { name: '隐藏 采购入库看板' }));
 
     expect(
       screen.getByText(
-        '确定删除模板「采购入库看板」？模板里的数据集也会删除。',
+        '确定隐藏「采购入库看板」？可以随时恢复，已有看板不受影响。',
       ),
     ).toBeInTheDocument();
     expect(useAnalysisStore.getState().hiddenTemplateIds).toEqual([]);
@@ -65,7 +76,30 @@ describe('board overview', () => {
     expect(useAnalysisStore.getState().hiddenTemplateIds).toEqual([
       'purchase-inbound',
     ]);
+    expect(
+      screen.queryByRole('button', { name: '用采购入库看板创建看板' }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '恢复内置模板' }));
+    expect(
+      screen.getByRole('button', { name: '用采购入库看板创建看板' }),
+    ).toBeVisible();
     expect(useAnalysisStore.getState().dashboards).toEqual([]);
+  });
+
+  it('新建自定义看板时跳过已占用的默认名，不影响原有看板', async () => {
+    const existing = { id: 'prior', name: '看板 2', filters: [], widgets: [] };
+    useAnalysisStore.setState({ dashboards: [existing] });
+    const user = userEvent.setup();
+    render(<AnalysisPage />);
+    await user.click(screen.getByRole('button', { name: '新建看板' }));
+    expect(screen.getByRole('textbox', { name: '看板名称' })).toHaveValue(
+      '看板 3',
+    );
+    expect(useAnalysisStore.getState().dashboards).toEqual([
+      existing,
+      expect.objectContaining({ name: '看板 3', widgets: [] }),
+    ]);
+    expect(useAnalysisStore.getState().datasets).toEqual([]);
   });
 
   it('asks before deleting a dashboard', async () => {
@@ -236,4 +270,96 @@ describe('board overview', () => {
       useAnalysisStore.getState().dashboards.map((item) => item.name),
     ).toContain('本月入库');
   });
+
+  it('旧版采购看板可另建新版，保留原始布局、名称和已修改的数据集', async () => {
+    const old = instantiateTemplate(
+      BOARD_TEMPLATES.find((t) => t.id === 'purchase-inbound')!,
+      '我的历史看板',
+    );
+    const d = old.datasets[0];
+    d.origin = { templateId: 'purchase-inbound' };
+    d.aggregation = 'count';
+    d.name = '自定义交期数';
+    d.filters.push({ field: 'FBillNo', operator: 'contains', value: 'ZZ' });
+    old.dashboard.widgets[0].layout.h = 9;
+    old.dashboard.widgets[0].title = '自定义交期数';
+    const before = structuredClone(old);
+    const nameUsed = {
+      ...old.dashboard,
+      id: 'other',
+      name: '我的历史看板 · 新版',
+      widgets: [],
+    };
+    useAnalysisStore.setState({
+      dashboards: [old.dashboard, nameUsed],
+      datasets: old.datasets,
+    });
+    const user = userEvent.setup();
+    render(<AnalysisPage />);
+    await user.click(screen.getByText('我的历史看板'));
+    await user.click(screen.getByRole('button', { name: '从新版创建副本' }));
+    expect(screen.queryByText(/旧版采购模板/)).not.toBeInTheDocument();
+    const { dashboards, datasets } = useAnalysisStore.getState();
+    expect(dashboards).toHaveLength(3);
+    expect(dashboards.find((b) => b.id === old.dashboard.id)).toEqual(
+      before.dashboard,
+    );
+    expect(datasets.filter((d) => d.dashboardId === old.dashboard.id)).toEqual(
+      before.datasets,
+    );
+    const created = dashboards.find((b) => b.name === '我的历史看板 · 新版 2')!;
+    expect(created.widgets).toHaveLength(14);
+    const copies = datasets.filter((d) => d.dashboardId === created.id);
+    expect(copies).toHaveLength(14);
+    expect(
+      copies.every(
+        (d) =>
+          d.origin?.version === 2 && !old.datasets.some((o) => o.id === d.id),
+      ),
+    ).toBe(true);
+    expect(copies.filter((d) => d.aggregation === 'billCount')).toHaveLength(4);
+    expect(screen.getByLabelText('逾期宽限')).toHaveValue('0');
+    expect(screen.getByLabelText('逾期交期')).toHaveValue('all');
+  });
+
+  it('卡片可直接创建交期催办，运行时调整不改变已保存配置', async () => {
+    const user = userEvent.setup();
+    render(<AnalysisPage />);
+    await user.click(
+      screen.getByRole('button', { name: '用采购交期催办创建看板' }),
+    );
+    await user.click(screen.getByRole('button', { name: '确定' }));
+    const before = structuredClone(useAnalysisStore.getState().datasets);
+    expect(before).toHaveLength(5);
+    expect(screen.getByLabelText('逾期交期')).toHaveValue('last6Months');
+    expect(screen.getByLabelText('逾期宽限')).toHaveValue('2');
+    expect(screen.getByLabelText('组织范围')).toHaveValue('all');
+    await user.selectOptions(screen.getByLabelText('逾期依据'), 'receive');
+    await user.selectOptions(screen.getByLabelText('逾期宽限'), '0');
+    await user.selectOptions(screen.getByLabelText('逾期交期'), 'all');
+    expect(screen.getByLabelText('逾期依据')).toHaveValue('receive');
+    expect(useAnalysisStore.getState().datasets).toEqual(before);
+  });
+
+  it('新建供应商模板后可展开和收起内置评价', async () => {
+    const user = userEvent.setup();
+    render(<AnalysisPage />);
+    await user.click(
+      screen.getByRole('button', { name: '用供应商履约与质量创建看板' }),
+    );
+    await user.click(screen.getByRole('button', { name: '确定' }));
+    expect(useAnalysisStore.getState().dashboards[0].review).toBe('supplier');
+    await user.click(screen.getByRole('button', { name: /展开评价/ }));
+    expect(
+      await screen.findByRole(
+        'heading',
+        { name: '供应商履约与评价' },
+        { timeout: 6500 },
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /收起评价/ }));
+    expect(
+      screen.queryByRole('heading', { name: '供应商履约与评价' }),
+    ).not.toBeInTheDocument();
+  }, 12000);
 });

@@ -1,6 +1,6 @@
 //! 首次启动引导：宠物素材包与便携运行时（Node / Bun / ffmpeg）都由应用内下载。
 //!
-//! 安装包不再内置 Lulu 的 webm 素材，也不再在安装阶段下载运行时。应用启动时
+//! 办公模式不准备可选组件。用户打开组件管理器后按所选功能
 //! 检查缺失项，在 `setup` 窗口里按顺序下载、校验、解压：
 //! - 宠物素材包：GitHub Releases 的 `manifest.json` + zip，校验 sha256 后解压到
 //!   应用数据目录的 `pets/lulu`；
@@ -25,186 +25,43 @@ use crate::hevc;
 use crate::runtime;
 
 pub const PET_PACK: &str = "lulu";
-const NODE_VERSION: &str = "22.13.0";
-const BUN_VERSION: &str = "1.4.2";
-
-/// npm `dsh-freellmapi` tarball 的 sha256（版本见 freellmapi::VENDOR_VERSION）。
-const FREELMAPI_SHA256: &str = "bf31675b30cb2afb3559f5b65bf92a20651fa7bd0586c268716dca987bb49554";
-
-/// 下载的运行时产物格式。
-/// Windows 只用到 `Zip`，`TarGz` / `Gzip` 是 macOS / Linux 的下载格式。
-#[allow(dead_code)]
-#[derive(Clone, Copy)]
-enum ArchiveKind {
-    Zip,
-    /// Node 官方 macOS / Linux 包是 .tar.gz。
-    TarGz,
-    /// ffmpeg-static 的单独二进制是 .gz（不是 tar）。
-    Gzip,
-}
-
-struct AssetSource {
-    url: &'static str,
-    kind: ArchiveKind,
-    /// 压缩包里要取出的文件名。
-    entry: &'static str,
-}
-
-struct RuntimeSources {
-    node: AssetSource,
-    bun: AssetSource,
-    ffmpeg: AssetSource,
-    ffprobe: AssetSource,
-}
-
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-fn runtime_sources() -> RuntimeSources {
-    RuntimeSources {
-        node: AssetSource {
-            url: "https://nodejs.org/dist/v22.13.0/node-v22.13.0-win-x64.zip",
-            kind: ArchiveKind::Zip,
-            entry: "node.exe",
-        },
-        bun: AssetSource {
-            url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-windows-x64.zip",
-            kind: ArchiveKind::Zip,
-            entry: "bun.exe",
-        },
-        ffmpeg: AssetSource {
-            url: "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
-            kind: ArchiveKind::Zip,
-            entry: "ffmpeg.exe",
-        },
-        // gyan 的 zip 里同时有 ffprobe；和 ffmpeg 共用同一个下载文件。
-        ffprobe: AssetSource {
-            url: "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
-            kind: ArchiveKind::Zip,
-            entry: "ffprobe.exe",
-        },
-    }
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn runtime_sources() -> RuntimeSources {
-    RuntimeSources {
-        node: AssetSource {
-            url: "https://nodejs.org/dist/v22.13.0/node-v22.13.0-darwin-arm64.tar.gz",
-            kind: ArchiveKind::TarGz,
-            entry: "node",
-        },
-        bun: AssetSource {
-            url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-darwin-aarch64.zip",
-            kind: ArchiveKind::Zip,
-            entry: "bun",
-        },
-        ffmpeg: AssetSource {
-            url: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64.gz",
-            kind: ArchiveKind::Gzip,
-            entry: "ffmpeg",
-        },
-        ffprobe: AssetSource {
-            url: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin-arm64.gz",
-            kind: ArchiveKind::Gzip,
-            entry: "ffprobe",
-        },
-    }
-}
-
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-fn runtime_sources() -> RuntimeSources {
-    RuntimeSources {
-        node: AssetSource {
-            url: "https://nodejs.org/dist/v22.13.0/node-v22.13.0-darwin-x64.tar.gz",
-            kind: ArchiveKind::TarGz,
-            entry: "node",
-        },
-        bun: AssetSource {
-            url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-darwin-x64.zip",
-            kind: ArchiveKind::Zip,
-            entry: "bun",
-        },
-        ffmpeg: AssetSource {
-            url: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64.gz",
-            kind: ArchiveKind::Gzip,
-            entry: "ffmpeg",
-        },
-        ffprobe: AssetSource {
-            url: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin-x64.gz",
-            kind: ArchiveKind::Gzip,
-            entry: "ffprobe",
-        },
-    }
-}
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-fn runtime_sources() -> RuntimeSources {
-    RuntimeSources {
-        node: AssetSource {
-            url: "https://nodejs.org/dist/v22.13.0/node-v22.13.0-linux-x64.tar.gz",
-            kind: ArchiveKind::TarGz,
-            entry: "node",
-        },
-        bun: AssetSource {
-            url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip",
-            kind: ArchiveKind::Zip,
-            entry: "bun",
-        },
-        ffmpeg: AssetSource {
-            url: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64.gz",
-            kind: ArchiveKind::Gzip,
-            entry: "ffmpeg",
-        },
-        ffprobe: AssetSource {
-            url: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-linux-x64.gz",
-            kind: ArchiveKind::Gzip,
-            entry: "ffprobe",
-        },
-    }
-}
-
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-fn runtime_sources() -> RuntimeSources {
-    RuntimeSources {
-        node: AssetSource {
-            url: "https://nodejs.org/dist/v22.13.0/node-v22.13.0-linux-arm64.tar.gz",
-            kind: ArchiveKind::TarGz,
-            entry: "node",
-        },
-        bun: AssetSource {
-            url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-aarch64.zip",
-            kind: ArchiveKind::Zip,
-            entry: "bun",
-        },
-        ffmpeg: AssetSource {
-            url: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-arm64.gz",
-            kind: ArchiveKind::Gzip,
-            entry: "ffmpeg",
-        },
-        ffprobe: AssetSource {
-            url: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-linux-arm64.gz",
-            kind: ArchiveKind::Gzip,
-            entry: "ffprobe",
-        },
-    }
-}
-
-#[cfg(not(any(
-    all(target_os = "windows", target_arch = "x86_64"),
-    all(
-        target_os = "macos",
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ),
-)))]
-compile_error!("Deskling 目前只支持 Windows x64、macOS x64/arm64、Linux x64/arm64");
-
-/// `DESKLING_ASSET_MANIFEST` 可以覆盖（本地路径或 file://，方便开发测试）。
-/// 固定宠物素材的 release tag，避免和仓库里其他 release 的 `latest` 冲突。
+mod archive;
+mod installation;
+pub mod offline;
+mod sources;
+use archive::*;
+#[cfg(test)]
+use installation::copy_dir;
+use installation::install;
+use offline::import_offline_archive;
+#[cfg(test)]
+use offline::{find_offline_pet, find_offline_vendor, offline_root};
+use sources::{
+    node_digest, runtime_sources, ArchiveKind, AssetSource, BUN_VERSION, FREELMAPI_SHA256,
+    NODE_VERSION,
+};
+/// 允许通过 DESKLING_ASSET_MANIFEST 指定离线素材来源。
 const MANIFEST_URL: &str =
     "https://github.com/wonbooo/mcp-toys/releases/download/pets-v1.0.0/manifest.json";
+
+#[derive(Deserialize, Clone, Copy)]
+pub struct Components {
+    pets: bool,
+    ai: bool,
+    video: bool,
+}
+impl Components {
+    fn needs_ffmpeg(self) -> bool {
+        self.video || (self.pets && cfg!(target_os = "macos"))
+    }
+    fn validate(self) -> Result<(), String> {
+        if self.pets || self.ai || self.video {
+            Ok(())
+        } else {
+            Err("请至少选择一项可选功能".into())
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct BootstrapState {
@@ -305,6 +162,9 @@ pub fn pet_dir(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
+pub fn pet_available(app: &AppHandle) -> bool {
+    pet_ready(app) && pet_mov_ready(app)
+}
 pub fn pet_ready(app: &AppHandle) -> bool {
     pet_dir(app).is_some()
 }
@@ -347,7 +207,7 @@ fn pet_mov_ready(app: &AppHandle) -> bool {
 }
 
 fn node_ready(app: &AppHandle) -> bool {
-    runtime::node_binary(app).is_some() || runtime::system_node().is_some()
+    runtime::node_binary(app).is_some()
 }
 
 fn bun_ready(app: &AppHandle) -> bool {
@@ -369,7 +229,8 @@ fn detail(path: Option<PathBuf>) -> Option<String> {
 
 pub fn status(app: &AppHandle) -> BootstrapStatus {
     let pet = pet_ready(app);
-    let node = node_ready(app);
+    let node_path = runtime::node_binary(app);
+    let node = node_path.is_some();
     let freellmapi = crate::freellmapi::vendor_ready(app);
     let bun = bun_ready(app);
     let ffmpeg = ffmpeg_ready(app);
@@ -399,8 +260,8 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
             id: "node".into(),
             label: "Node 运行时".into(),
             ready: node,
-            detail: detail(runtime::node_binary(app).or_else(runtime::system_node)),
-            required: true,
+            detail: detail(node_path),
+            required: false,
         },
         BootstrapItem {
             id: "freellmapi".into(),
@@ -411,14 +272,14 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
             } else {
                 None
             },
-            required: true,
+            required: false,
         },
         BootstrapItem {
             id: "bun".into(),
             label: "Bun 运行时".into(),
             ready: bun,
             detail: detail(runtime::bun_binary(app).or_else(runtime::system_bun)),
-            required: true,
+            required: false,
         },
         BootstrapItem {
             id: "ffmpeg".into(),
@@ -429,7 +290,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
                     .or_else(runtime::system_ffmpeg)
                     .or_else(|| runtime::ffprobe_binary(app)),
             ),
-            required: true,
+            required: false,
         },
         BootstrapItem {
             id: "pipeline".into(),
@@ -443,8 +304,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
 
     if cfg!(target_os = "macos") {
         let mov_detail = if pet_mov {
-            pet_dir(app)
-                .map(|dir| dir.join(hevc::MOV_DIR).to_string_lossy().to_string())
+            pet_dir(app).map(|dir| dir.join(hevc::MOV_DIR).to_string_lossy().to_string())
         } else {
             Some("首次需要把 WebM 转成 HEVC，约几分钟".to_string())
         };
@@ -467,7 +327,7 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
 
     BootstrapStatus {
         // 素材管线随安装包提供、不参与下载；缺失时不让首启流程卡死。
-        ready: pet && pet_mov && node && freellmapi && bun && ffmpeg,
+        ready: pet && pet_mov,
         pet_ready: pet && pet_mov,
         running,
         items,
@@ -475,12 +335,19 @@ pub fn status(app: &AppHandle) -> BootstrapStatus {
 }
 
 #[tauri::command]
-pub fn bootstrap_status(app: AppHandle) -> BootstrapStatus {
-    status(&app)
+pub async fn bootstrap_status(app: AppHandle) -> Result<BootstrapStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || status(&app))
+        .await
+        .map_err(|_| "无法检查组件状态".into())
 }
 
 #[tauri::command]
-pub fn bootstrap_start(app: AppHandle, state: State<'_, BootstrapState>) -> Result<(), String> {
+pub fn bootstrap_start(
+    app: AppHandle,
+    state: State<'_, BootstrapState>,
+    selection: Components,
+) -> Result<(), String> {
+    selection.validate()?;
     if state.running.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
@@ -488,7 +355,8 @@ pub fn bootstrap_start(app: AppHandle, state: State<'_, BootstrapState>) -> Resu
     let running = state.running.clone();
     let cancel = state.cancel.clone();
     tauri::async_runtime::spawn(async move {
-        let done = run(&app, cancel).await;
+        let mut done = run(&app, cancel, selection).await;
+        done.status.running = false;
         running.store(false, Ordering::SeqCst);
         let _ = app.emit("bootstrap-done", done);
     });
@@ -501,17 +369,16 @@ pub fn bootstrap_cancel(state: State<'_, BootstrapState>) {
 }
 
 #[tauri::command]
-pub fn bootstrap_enter(app: AppHandle) -> Result<(), String> {
+pub async fn bootstrap_enter(app: AppHandle) -> Result<(), String> {
     if !pet_ready(&app) || !pet_mov_ready(&app) {
         return Err("宠物素材还没准备好".into());
     }
-    show_pet(&app);
-    Ok(())
+    crate::desktop::enter(&app)
 }
 
 #[tauri::command]
-pub fn bootstrap_open(app: AppHandle) -> Result<(), String> {
-    open_setup(&app).map_err(|error| error.to_string())
+pub async fn bootstrap_open(app: AppHandle) -> Result<(), String> {
+    open_setup(&app)
 }
 
 /// 从离线 zip 导入首次启动资源，网络不好时不必再下载。
@@ -520,52 +387,40 @@ pub async fn bootstrap_import(
     app: AppHandle,
     state: State<'_, BootstrapState>,
     path: String,
+    digest: String,
+    selection: Components,
 ) -> Result<BootstrapStatus, String> {
+    selection.validate()?;
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("正在准备资源，请稍后再导入".into());
     }
+    state.cancel.store(false, Ordering::SeqCst);
     let result = tauri::async_runtime::spawn_blocking({
         let app = app.clone();
-        move || import_offline_archive(&app, Path::new(&path))
+        let cancel = state.cancel.clone();
+        move || import_offline_archive(&app, Path::new(&path), selection, &digest, &cancel)
     })
     .await
-    .map_err(|error| format!("导入任务失败：{error}"))?;
+    .map_err(|error| format!("导入任务失败：{error}"));
     state.running.store(false, Ordering::SeqCst);
-    result?;
-    if node_ready(&app) {
-        crate::freellmapi::start(app.clone());
-    }
-    Ok(status(&app))
+    result??;
+    let next = bootstrap_status(app.clone()).await?;
+    let _ = app.emit(
+        "bootstrap-done",
+        serde_json::json!({"status":next,"cancelled":false,"errors":[]}),
+    );
+    Ok(next)
 }
 
-pub fn open_setup(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window("setup") {
-        window.show()?;
-        window.set_focus()?;
-        // 窗口常驻不销毁；重新打开时让前端重新拉一次状态并继续未完成的下载。
-        let _ = app.emit_to("setup", "bootstrap-opened", ());
-    }
+pub fn open_setup(app: &AppHandle) -> Result<(), String> {
+    let window = crate::desktop::ensure_setup(app)?;
+    window.show().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())?;
+    let _ = app.emit_to("setup", "bootstrap-opened", ());
     Ok(())
 }
 
-/// 显示宠物窗口；首次显示前重新加载，让它读取刚下载好的素材。
-pub fn show_pet(app: &AppHandle) {
-    for label in ["pet", "pet-2", "pet-3"] {
-        if let Some(window) = app.get_webview_window(label) {
-            if !window.is_visible().unwrap_or(false) {
-                let _ = window.eval("window.location.reload()");
-            }
-            if label == "pet" {
-                let _ = window.show();
-            }
-        }
-    }
-    if let Some(window) = app.get_webview_window("setup") {
-        let _ = window.hide();
-    }
-}
-
-async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
+async fn run(app: &AppHandle, cancel: Arc<AtomicBool>, selection: Components) -> BootstrapDone {
     let client = match reqwest::Client::builder()
         .user_agent(format!("Deskling/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(30))
@@ -586,39 +441,35 @@ async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
 
     let mut errors = Vec::new();
 
-    if !pet_ready(app) {
+    if selection.pets && !pet_ready(app) {
         if let Err(error) = install_pet(app, &client, &cancel).await {
             errors.push(format!("宠物素材包：{error}"));
         }
     }
-    if !cancel.load(Ordering::SeqCst) && !node_ready(app) {
+    if selection.ai && !cancel.load(Ordering::SeqCst) && !node_ready(app) {
         if let Err(error) = install_node(app, &client, &cancel).await {
             errors.push(format!("Node：{error}"));
         }
     }
-    if !cancel.load(Ordering::SeqCst) && !crate::freellmapi::vendor_ready(app) {
+    if selection.ai && !cancel.load(Ordering::SeqCst) && !crate::freellmapi::vendor_ready(app) {
         if let Err(error) = install_freellmapi(app, &client, &cancel).await {
             errors.push(format!("FreeLLMAPI：{error}"));
         }
     }
-    // Node 就绪后立即拉起内置 FreeLLMAPI sidecar，不必等 ffmpeg 下载完。
-    // 路由器 payload 缺失时 start 会把错误记进状态，聊天里会提示。
-    if node_ready(app) {
-        crate::freellmapi::start(app.clone());
-    }
-    if !cancel.load(Ordering::SeqCst) && !bun_ready(app) {
+    if selection.video && !cancel.load(Ordering::SeqCst) && !bun_ready(app) {
         if let Err(error) = install_bun(app, &client, &cancel).await {
             errors.push(format!("Bun：{error}"));
         }
     }
-    if !cancel.load(Ordering::SeqCst) && !ffmpeg_ready(app) {
+    if selection.needs_ffmpeg() && !cancel.load(Ordering::SeqCst) && !ffmpeg_ready(app) {
         if let Err(error) = install_ffmpeg(app, &client, &cancel).await {
             errors.push(format!("ffmpeg：{error}"));
         }
     }
 
     // WKWebView 不支持 WebM alpha；ffmpeg 就绪后把宠物动画转成 HEVC mov。
-    if cfg!(target_os = "macos")
+    if selection.pets
+        && cfg!(target_os = "macos")
         && !cancel.load(Ordering::SeqCst)
         && pet_ready(app)
         && !pet_mov_ready(app)
@@ -654,12 +505,28 @@ async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
             match result {
                 Ok(Ok(())) => emit_progress(app, "pets-mov", label, "done", 0, None, None),
                 Ok(Err(error)) => {
-                    emit_progress(app, "pets-mov", label, "error", 0, None, Some(error.clone()));
+                    emit_progress(
+                        app,
+                        "pets-mov",
+                        label,
+                        "error",
+                        0,
+                        None,
+                        Some(error.clone()),
+                    );
                     errors.push(format!("macOS 透明动画：{error}"));
                 }
                 Err(error) => {
                     let message = format!("转换任务失败：{error}");
-                    emit_progress(app, "pets-mov", label, "error", 0, None, Some(message.clone()));
+                    emit_progress(
+                        app,
+                        "pets-mov",
+                        label,
+                        "error",
+                        0,
+                        None,
+                        Some(message.clone()),
+                    );
                     errors.push(message);
                 }
             }
@@ -668,9 +535,6 @@ async fn run(app: &AppHandle, cancel: Arc<AtomicBool>) -> BootstrapDone {
 
     let cancelled = cancel.load(Ordering::SeqCst);
     let current = status(app);
-    if current.ready && !cancelled {
-        show_pet(app);
-    }
 
     BootstrapDone {
         ok: errors.is_empty(),
@@ -739,7 +603,7 @@ fn fallback_asset_url(manifest_url: &str, entry_url: &str) -> Option<String> {
     if !matches!(entry.scheme(), "http" | "https") {
         return None;
     }
-    let name = entry.path_segments()?.last()?.to_string();
+    let name = entry.path_segments()?.next_back()?.to_string();
     if name.is_empty() {
         return None;
     }
@@ -842,7 +706,11 @@ async fn download_http(
         return Err(format!("下载失败：HTTP {}", response.status()));
     }
 
+    const LIMIT: u64 = 1024 * 1024 * 1024;
     let total = response.content_length();
+    if total.is_some_and(|len| len > LIMIT) {
+        return Err("组件下载超过 1 GB".into());
+    }
     let mut file = File::create(dest).map_err(|error| format!("创建文件失败：{error}"))?;
     let mut stream = response.bytes_stream();
     let mut received = 0u64;
@@ -854,6 +722,9 @@ async fn download_http(
             return Err("已取消".into());
         }
         let chunk = chunk.map_err(|error| format!("下载中断：{error}"))?;
+        if received + chunk.len() as u64 > LIMIT {
+            return Err("组件下载超过 1 GB".into());
+        }
         file.write_all(&chunk)
             .map_err(|error| format!("写入文件失败：{error}"))?;
         received += chunk.len() as u64;
@@ -865,212 +736,6 @@ async fn download_http(
     file.flush()
         .map_err(|error| format!("写入文件失败：{error}"))?;
     emit_progress(app, item, label, "download", received, total, None);
-    Ok(())
-}
-
-fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|error| format!("打开文件失败：{error}"))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| format!("读取文件失败：{error}"))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
-
-/// 素材 zip 可能是 Windows 工具打的，条目名用 `\` 当分隔符；Unix 上必须
-/// 先归一化成 `/`，否则 `anim\a.webm` 会变成一个文件名而不是 `anim/` 目录。
-fn safe_zip_entry(name: &str) -> Option<PathBuf> {
-    let normalized = name.replace('\\', "/");
-    let path = Path::new(&normalized);
-    if path.is_absolute() {
-        return None;
-    }
-    let mut safe = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::Normal(part) => safe.push(part),
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir
-            | std::path::Component::RootDir
-            | std::path::Component::Prefix(_) => return None,
-        }
-    }
-    if safe.as_os_str().is_empty() {
-        None
-    } else {
-        Some(safe)
-    }
-}
-
-fn extract_all(zip_path: &Path, dest: &Path) -> Result<(), String> {
-    let file = File::open(zip_path).map_err(|error| format!("打开压缩包失败：{error}"))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|error| format!("读取压缩包失败：{error}"))?;
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| format!("读取压缩包条目失败：{error}"))?;
-        let Some(relative) = safe_zip_entry(entry.name()) else {
-            continue;
-        };
-        let out = dest.join(relative);
-        if entry.is_dir() {
-            fs::create_dir_all(&out).map_err(|error| format!("创建目录失败：{error}"))?;
-            continue;
-        }
-        if let Some(parent) = out.parent() {
-            fs::create_dir_all(parent).map_err(|error| format!("创建目录失败：{error}"))?;
-        }
-        let mut target = File::create(&out).map_err(|error| format!("写入文件失败：{error}"))?;
-        std::io::copy(&mut entry, &mut target).map_err(|error| format!("解压文件失败：{error}"))?;
-    }
-    Ok(())
-}
-
-/// 从 zip 里按文件名取出需要的文件（压缩包内部目录层级不固定）。
-/// 第三项表示找不到时是否算失败。
-fn extract_named(zip_path: &Path, wanted: &[(&str, PathBuf, bool)]) -> Result<(), String> {
-    let file = File::open(zip_path).map_err(|error| format!("打开压缩包失败：{error}"))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|error| format!("读取压缩包失败：{error}"))?;
-    let mut found = vec![false; wanted.len()];
-
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| format!("读取压缩包条目失败：{error}"))?;
-        if entry.is_dir() {
-            continue;
-        }
-        let name = entry
-            .name()
-            .rsplit(|ch| ch == '/' || ch == '\\')
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        for (slot, (wanted_name, target, _required)) in wanted.iter().enumerate() {
-            if found[slot] || !name.eq_ignore_ascii_case(wanted_name) {
-                continue;
-            }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|error| format!("创建目录失败：{error}"))?;
-            }
-            let mut out = File::create(target).map_err(|error| format!("写入文件失败：{error}"))?;
-            std::io::copy(&mut entry, &mut out)
-                .map_err(|error| format!("解压文件失败：{error}"))?;
-            found[slot] = true;
-            break;
-        }
-    }
-
-    for (slot, (wanted_name, _, required)) in wanted.iter().enumerate() {
-        if *required && !found[slot] {
-            return Err(format!("压缩包里没有 {wanted_name}"));
-        }
-    }
-    Ok(())
-}
-
-/// 从 .tar.gz 里按文件名取出一个文件（Node 官方 macOS/Linux 包）。
-fn extract_tar_gz_named(archive_path: &Path, name: &str, target: &Path) -> Result<(), String> {
-    let file = File::open(archive_path).map_err(|error| format!("打开压缩包失败：{error}"))?;
-    let decoder = flate2::read::GzDecoder::new(file);
-    let mut archive = tar::Archive::new(decoder);
-    let entries = archive
-        .entries()
-        .map_err(|error| format!("读取压缩包失败：{error}"))?;
-    for entry in entries {
-        let mut entry = entry.map_err(|error| format!("读取压缩包条目失败：{error}"))?;
-        if !entry.header().entry_type().is_file() {
-            continue;
-        }
-        let path = entry
-            .path()
-            .map_err(|error| format!("读取压缩包路径失败：{error}"))?;
-        let file_name = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-        if !file_name.eq_ignore_ascii_case(name) {
-            continue;
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|error| format!("创建目录失败：{error}"))?;
-        }
-        let mut out = File::create(target).map_err(|error| format!("写入文件失败：{error}"))?;
-        std::io::copy(&mut entry, &mut out).map_err(|error| format!("解压文件失败：{error}"))?;
-        return Ok(());
-    }
-    Err(format!("压缩包里没有 {name}"))
-}
-
-/// ffmpeg-static 的二进制是单文件 gzip（不是 tar）。
-fn gunzip_to(archive_path: &Path, target: &Path) -> Result<(), String> {
-    let file = File::open(archive_path).map_err(|error| format!("打开压缩包失败：{error}"))?;
-    let mut decoder = flate2::read::GzDecoder::new(file);
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("创建目录失败：{error}"))?;
-    }
-    let mut out = File::create(target).map_err(|error| format!("写入文件失败：{error}"))?;
-    std::io::copy(&mut decoder, &mut out).map_err(|error| format!("解压文件失败：{error}"))?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn make_executable(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = fs::metadata(path)
-        .map_err(|error| format!("读取文件权限失败：{error}"))?
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions).map_err(|error| format!("设置执行权限失败：{error}"))
-}
-
-#[cfg(not(unix))]
-fn make_executable(_path: &Path) -> Result<(), String> {
-    Ok(())
-}
-
-/// 按来源格式解出单个二进制并补执行权限。
-fn extract_source(archive_path: &Path, source: &AssetSource, target: &Path) -> Result<(), String> {
-    match source.kind {
-        ArchiveKind::Zip => {
-            extract_named(archive_path, &[(source.entry, target.to_path_buf(), true)])?
-        }
-        ArchiveKind::TarGz => extract_tar_gz_named(archive_path, source.entry, target)?,
-        ArchiveKind::Gzip => gunzip_to(archive_path, target)?,
-    }
-    make_executable(target)
-}
-
-fn verify_binary(path: &Path, args: &[&str]) -> Result<(), String> {
-    if !path.is_file() {
-        return Err(format!("没有找到 {}", path.display()));
-    }
-    let mut command = std::process::Command::new(path);
-    command.args(args);
-    crate::runtime::no_window(&mut command);
-    let output = command
-        .output()
-        .map_err(|error| format!("运行 {} 失败：{error}", path.display()))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{} 无法运行（退出码 {:?}）",
-            path.display(),
-            output.status.code()
-        ));
-    }
     Ok(())
 }
 
@@ -1095,6 +760,12 @@ async fn install_node(
             cancel,
         )
         .await?;
+        if sha256_file(&archive_path)? != node_digest(source.url)? {
+            return Err("Node 压缩包校验失败，未安装".into());
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return Err("已取消".into());
+        }
         emit_progress(
             app,
             "node",
@@ -1107,8 +778,12 @@ async fn install_node(
         let root = runtime::data_root(app).ok_or("无法定位应用数据目录")?;
         let dest = root.join("node");
         fs::create_dir_all(&dest).map_err(|error| format!("创建 Node 目录失败：{error}"))?;
-        extract_source(&archive_path, &source, &dest.join(runtime_exe("node")))?;
-        verify_binary(&dest.join(runtime_exe("node")), &["--version"])?;
+        let next = temp.join(runtime_exe("node"));
+        extract_source(&archive_path, &source, &next)?;
+        if !runtime::node_works(&next) {
+            return Err(runtime::MISSING_NODE.into());
+        }
+        install(vec![(next, dest.join(runtime_exe("node")))], cancel)?;
         Ok::<(), String>(())
     }
     .await;
@@ -1118,6 +793,13 @@ async fn install_node(
         Err(error) => emit_progress(app, "node", &label, "error", 0, None, Some(error.clone())),
     }
     result
+}
+
+fn verify_archive(path: &Path, source: &AssetSource) -> Result<(), String> {
+    if sha256_file(path)? != sources::tool_digest(source.url)? {
+        return Err(format!("{} 下载文件校验失败，未安装", source.entry));
+    }
+    Ok(())
 }
 
 async fn install_bun(
@@ -1141,6 +823,7 @@ async fn install_bun(
             cancel,
         )
         .await?;
+        verify_archive(&archive_path, &source)?;
         emit_progress(
             app,
             "bun",
@@ -1153,8 +836,10 @@ async fn install_bun(
         let root = runtime::data_root(app).ok_or("无法定位应用数据目录")?;
         let dest = root.join("bun");
         fs::create_dir_all(&dest).map_err(|error| format!("创建 Bun 目录失败：{error}"))?;
-        extract_source(&archive_path, &source, &dest.join(runtime_exe("bun")))?;
-        verify_binary(&dest.join(runtime_exe("bun")), &["--version"])?;
+        let next = temp.join(runtime_exe("bun"));
+        extract_source(&archive_path, &source, &next)?;
+        verify_binary(&next, &["--version"])?;
+        install(vec![(next, dest.join(runtime_exe("bun")))], cancel)?;
         Ok::<(), String>(())
     }
     .await;
@@ -1188,6 +873,7 @@ async fn install_ffmpeg(
             cancel,
         )
         .await?;
+        verify_archive(&ffmpeg_archive, &sources.ffmpeg)?;
         emit_progress(
             app,
             "ffmpeg",
@@ -1203,7 +889,7 @@ async fn install_ffmpeg(
         extract_source(
             &ffmpeg_archive,
             &sources.ffmpeg,
-            &dest.join(runtime_exe("ffmpeg")),
+            &temp.join(runtime_exe("ffmpeg")),
         )?;
         let probe_archive = if sources.ffprobe.url == sources.ffmpeg.url {
             &ffmpeg_archive
@@ -1218,15 +904,21 @@ async fn install_ffmpeg(
                 cancel,
             )
             .await?;
+            verify_archive(&ffprobe_archive, &sources.ffprobe)?;
             &ffprobe_archive
         };
         extract_source(
             probe_archive,
             &sources.ffprobe,
-            &dest.join(runtime_exe("ffprobe")),
+            &temp.join(runtime_exe("ffprobe")),
         )?;
-        verify_binary(&dest.join(runtime_exe("ffmpeg")), &["-version"])?;
-        verify_binary(&dest.join(runtime_exe("ffprobe")), &["-version"])?;
+        let mut pending = vec![];
+        for name in ["ffmpeg", "ffprobe"] {
+            let file = temp.join(runtime_exe(name));
+            verify_binary(&file, &["-version"])?;
+            pending.push((file, dest.join(runtime_exe(name))));
+        }
+        install(pending, cancel)?;
         Ok::<(), String>(())
     }
     .await;
@@ -1349,18 +1041,17 @@ async fn install_pet(
             fs::remove_dir_all(&staging).map_err(|error| format!("清理旧临时目录失败：{error}"))?;
         }
         fs::create_dir_all(&staging).map_err(|error| format!("创建临时目录失败：{error}"))?;
-        extract_all(&zip_path, &staging)?;
+        unpack(&zip_path, &staging, cancel)?;
 
         let pack_root = find_pack_root(&staging)?;
         validate_pack(&pack_root)?;
 
         let target = pets.join(PET_PACK);
-        if !target.exists() {
-            fs::rename(&pack_root, &target).map_err(|error| format!("移动素材包失败：{error}"))?;
-        }
         if !entry.version.trim().is_empty() {
-            let _ = fs::write(target.join(".deskling-version"), entry.version.trim());
+            fs::write(pack_root.join(".deskling-version"), entry.version.trim())
+                .map_err(|_| "写入素材版本失败")?;
         }
+        install(vec![(pack_root, target)], cancel)?;
         let _ = fs::remove_dir_all(&staging);
         Ok::<(), String>(())
     }
@@ -1473,12 +1164,7 @@ async fn install_freellmapi(
             .map_err(|error| format!("写入 FreeLLMAPI 版本失败：{error}"))?;
 
         let vendor = crate::freellmapi::vendor_dir(app).ok_or("无法定位 FreeLLMAPI 目录")?;
-        if vendor.exists() {
-            fs::remove_dir_all(&vendor)
-                .map_err(|error| format!("清理旧 FreeLLMAPI 失败：{error}"))?;
-        }
-        fs::rename(&staged_vendor, &vendor)
-            .map_err(|error| format!("安装 FreeLLMAPI 失败：{error}"))?;
+        install(vec![(staged_vendor,vendor)],cancel)?;
         cleanup_old_vendors(&base, version);
         Ok::<(), String>(())
     }
@@ -1530,8 +1216,7 @@ fn extract_freellmapi_tarball(archive_path: &Path, dest: &Path) -> Result<(), St
             fs::create_dir_all(parent).map_err(|error| format!("创建目录失败：{error}"))?;
         }
         let mut file = File::create(&out).map_err(|error| format!("写入文件失败：{error}"))?;
-        std::io::copy(&mut entry, &mut file)
-            .map_err(|error| format!("解压文件失败：{error}"))?;
+        std::io::copy(&mut entry, &mut file).map_err(|error| format!("解压文件失败：{error}"))?;
         found = true;
     }
     if !found || !dest.join("package/vendor/server-dist/index.js").is_file() {
@@ -1574,162 +1259,6 @@ fn find_pack_root(root: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|error| format!("创建目录失败：{error}"))?;
-    for entry in fs::read_dir(src).map_err(|error| format!("读取目录失败：{error}"))? {
-        let entry = entry.map_err(|error| format!("读取目录失败：{error}"))?;
-        let from = entry.path();
-        let to = dest.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir(&from, &to)?;
-        } else {
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent).map_err(|error| format!("创建目录失败：{error}"))?;
-            }
-            fs::copy(&from, &to).map_err(|error| format!("复制文件失败：{error}"))?;
-        }
-    }
-    Ok(())
-}
-
-fn replace_dir(src: &Path, dest: &Path) -> Result<(), String> {
-    if dest.exists() {
-        fs::remove_dir_all(dest).map_err(|error| format!("清理旧目录失败：{error}"))?;
-    }
-    copy_dir(src, dest)
-}
-
-fn offline_root(extracted: &Path) -> PathBuf {
-    if extracted.join("pets").is_dir()
-        || extracted.join("runtime").is_dir()
-        || extracted.join("freellmapi").is_dir()
-        || extracted.join("pet.jsonc").is_file()
-    {
-        return extracted.to_path_buf();
-    }
-    let mut dirs = Vec::new();
-    if let Ok(entries) = fs::read_dir(extracted) {
-        for entry in entries.flatten() {
-            if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
-                dirs.push(entry.path());
-            }
-        }
-    }
-    if dirs.len() == 1 {
-        return dirs.remove(0);
-    }
-    extracted.to_path_buf()
-}
-
-fn find_offline_pet(root: &Path) -> Option<PathBuf> {
-    let candidates = [
-        root.join("pets").join(PET_PACK),
-        root.join(PET_PACK),
-        root.to_path_buf(),
-    ];
-    candidates
-        .into_iter()
-        .find(|path| path.join("pet.jsonc").is_file())
-        .or_else(|| find_pack_root(root).ok())
-}
-
-fn find_offline_vendor(root: &Path) -> Option<PathBuf> {
-    let versioned = format!("vendor-{}", crate::freellmapi::VENDOR_VERSION);
-    let candidates = [
-        root.join("freellmapi").join(&versioned),
-        root.join("freellmapi"),
-        root.join(&versioned),
-        root.join("vendor"),
-    ];
-    candidates.into_iter().find(|path| {
-        path.join("server-dist").join("index.js").is_file() && path.join("package.json").is_file()
-    })
-}
-
-fn import_runtime_binary(root: &Path, dest_root: &Path, folder: &str, name: &str) -> Result<bool, String> {
-    let exe = runtime_exe(name);
-    let candidates = [
-        root.join("runtime").join(folder).join(&exe),
-        root.join(folder).join(&exe),
-        root.join(&exe),
-    ];
-    let Some(source) = candidates.into_iter().find(|path| path.is_file()) else {
-        return Ok(false);
-    };
-    let dest_dir = dest_root.join(folder);
-    fs::create_dir_all(&dest_dir).map_err(|error| format!("创建运行时目录失败：{error}"))?;
-    let dest = dest_dir.join(&exe);
-    fs::copy(&source, &dest).map_err(|error| format!("复制 {exe} 失败：{error}"))?;
-    Ok(true)
-}
-
-fn import_offline_archive(app: &AppHandle, archive: &Path) -> Result<(), String> {
-    if !archive.is_file() {
-        return Err("找不到要导入的资源包".into());
-    }
-    let temp = std::env::temp_dir().join(format!("deskling-import-{}", rand::random::<u64>()));
-    fs::create_dir_all(&temp).map_err(|error| format!("创建临时目录失败：{error}"))?;
-    let result = (|| {
-        extract_all(archive, &temp)?;
-        let root = offline_root(&temp);
-        let mut imported = 0usize;
-
-        if let Some(pack) = find_offline_pet(&root) {
-            validate_pack(&pack)?;
-            let pets = pets_dir(app)?;
-            fs::create_dir_all(&pets).map_err(|error| format!("创建宠物目录失败：{error}"))?;
-            replace_dir(&pack, &pets.join(PET_PACK))?;
-            imported += 1;
-        }
-
-        if let Some(runtime_root) = runtime::data_root(app) {
-            if import_runtime_binary(&root, &runtime_root, "node", "node")? {
-                let node = runtime_root.join("node").join(runtime_exe("node"));
-                verify_binary(&node, &["--version"])?;
-                imported += 1;
-            }
-            if import_runtime_binary(&root, &runtime_root, "bun", "bun")? {
-                let bun = runtime_root.join("bun").join(runtime_exe("bun"));
-                verify_binary(&bun, &["--version"])?;
-                imported += 1;
-            }
-            let ffmpeg_copied = import_runtime_binary(&root, &runtime_root, "ffmpeg", "ffmpeg")?;
-            let ffprobe_copied = import_runtime_binary(&root, &runtime_root, "ffmpeg", "ffprobe")?;
-            if ffmpeg_copied || ffprobe_copied {
-                if ffmpeg_copied {
-                    verify_binary(
-                        &runtime_root.join("ffmpeg").join(runtime_exe("ffmpeg")),
-                        &["-version"],
-                    )?;
-                }
-                if ffprobe_copied {
-                    verify_binary(
-                        &runtime_root.join("ffmpeg").join(runtime_exe("ffprobe")),
-                        &["-version"],
-                    )?;
-                }
-                imported += 1;
-            }
-        }
-
-        if let Some(vendor_src) = find_offline_vendor(&root) {
-            let vendor = crate::freellmapi::vendor_dir(app).ok_or("无法定位 FreeLLMAPI 目录")?;
-            replace_dir(&vendor_src, &vendor)?;
-            imported += 1;
-        }
-
-        if imported == 0 {
-            return Err(
-                "资源包里没有可导入的内容。请选择包含宠物素材、Node、Bun、ffmpeg 或 FreeLLMAPI 的 zip。"
-                    .into(),
-            );
-        }
-        Ok(())
-    })();
-    let _ = fs::remove_dir_all(&temp);
-    result
-}
-
 fn validate_pack(root: &Path) -> Result<(), String> {
     if !root.join("pet.jsonc").is_file() {
         return Err("素材包缺少 pet.jsonc".into());
@@ -1753,281 +1282,4 @@ fn validate_pack(root: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("deskling-test-{name}-{}", rand::random::<u64>()));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn write_zip(path: &Path, files: &[(&str, &[u8])]) {
-        let file = File::create(path).unwrap();
-        let mut writer = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default();
-        for (name, bytes) in files {
-            writer.start_file(*name, options).unwrap();
-            writer.write_all(bytes).unwrap();
-        }
-        writer.finish().unwrap();
-    }
-
-    #[test]
-    fn extracts_pack_with_chinese_names() {
-        let root = scratch("extract");
-        let zip_path = root.join("pack.zip");
-        write_zip(
-            &zip_path,
-            &[("pet.jsonc", b"{}"), ("anim/写代码.webm", b"x")],
-        );
-        let dest = root.join("out");
-        extract_all(&zip_path, &dest).unwrap();
-        assert!(dest.join("pet.jsonc").is_file());
-        assert!(dest.join("anim/写代码.webm").is_file());
-        assert_eq!(find_pack_root(&dest).unwrap(), dest);
-        validate_pack(&dest).unwrap();
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn normalizes_backslash_zip_entries() {
-        let entry = safe_zip_entry("anim\\写代码.webm").unwrap();
-        assert_eq!(entry, PathBuf::from("anim").join("写代码.webm"));
-        assert!(safe_zip_entry("../evil").is_none());
-        assert!(safe_zip_entry("/abs").is_none());
-
-        let root = scratch("backslash");
-        let zip_path = root.join("pack.zip");
-        write_zip(&zip_path, &[("pet.jsonc", b"{}"), ("anim\\a.webm", b"x")]);
-        let dest = root.join("out");
-        extract_all(&zip_path, &dest).unwrap();
-        assert!(dest.join("anim").join("a.webm").is_file());
-        validate_pack(&dest).unwrap();
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn finds_pack_root_in_single_subdirectory() {
-        let root = scratch("subdir");
-        fs::create_dir_all(root.join("lulu/anim")).unwrap();
-        fs::write(root.join("lulu/pet.jsonc"), "{}").unwrap();
-        fs::write(root.join("lulu/anim/a.webm"), "x").unwrap();
-        let found = find_pack_root(&root).unwrap();
-        assert_eq!(found, root.join("lulu"));
-        validate_pack(&found).unwrap();
-        assert!(find_pack_root(&root.join("lulu/anim")).is_err());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn extracts_named_files_from_nested_zip() {
-        let root = scratch("named");
-        let zip_path = root.join("node.zip");
-        write_zip(
-            &zip_path,
-            &[
-                ("node-v22.13.0-win-x64/node.exe", b"exe"),
-                ("node-v22.13.0-win-x64/LICENSE", b"license"),
-            ],
-        );
-        let dest = root.join("out");
-        extract_named(
-            &zip_path,
-            &[
-                ("node.exe", dest.join("node.exe"), true),
-                ("LICENSE", dest.join("LICENSE.txt"), false),
-                ("missing.txt", dest.join("missing.txt"), false),
-            ],
-        )
-        .unwrap();
-        assert_eq!(fs::read(dest.join("node.exe")).unwrap(), b"exe");
-        assert_eq!(fs::read(dest.join("LICENSE.txt")).unwrap(), b"license");
-        assert!(!dest.join("missing.txt").exists());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn runtime_sources_match_platform() {
-        let sources = runtime_sources();
-        for url in [
-            sources.node.url,
-            sources.bun.url,
-            sources.ffmpeg.url,
-            sources.ffprobe.url,
-        ] {
-            assert!(url.starts_with("https://"), "{url}");
-        }
-        assert_eq!(sources.node.entry, runtime_exe("node"));
-        assert_eq!(sources.bun.entry, runtime_exe("bun"));
-        assert_eq!(sources.ffmpeg.entry, runtime_exe("ffmpeg"));
-        assert_eq!(sources.ffprobe.entry, runtime_exe("ffprobe"));
-    }
-
-    #[test]
-    fn extracts_node_from_tar_gz() {
-        let root = scratch("tar");
-        let archive_path = root.join("node.tar.gz");
-        let file = File::create(&archive_path).unwrap();
-        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
-        let mut builder = tar::Builder::new(encoder);
-        for (name, bytes) in [
-            ("node-v22.13.0-linux-x64/bin/node", &b"node-binary"[..]),
-            ("node-v22.13.0-linux-x64/LICENSE", &b"license"[..]),
-        ] {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(bytes.len() as u64);
-            header.set_mode(0o755);
-            header.set_cksum();
-            builder.append_data(&mut header, name, bytes).unwrap();
-        }
-        let encoder = builder.into_inner().unwrap();
-        encoder.finish().unwrap();
-
-        let dest = root.join("out").join("node");
-        extract_tar_gz_named(&archive_path, "node", &dest).unwrap();
-        assert_eq!(fs::read(dest).unwrap(), b"node-binary");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn extracts_single_binary_from_gzip() {
-        let root = scratch("gz");
-        let archive_path = root.join("ffmpeg.gz");
-        let mut encoder = flate2::write::GzEncoder::new(
-            File::create(&archive_path).unwrap(),
-            flate2::Compression::default(),
-        );
-        encoder.write_all(b"ffmpeg-binary").unwrap();
-        encoder.finish().unwrap();
-
-        let dest = root.join("out").join("ffmpeg");
-        gunzip_to(&archive_path, &dest).unwrap();
-        assert_eq!(fs::read(dest).unwrap(), b"ffmpeg-binary");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn extracts_freellmapi_vendor() {
-        let root = scratch("freellmapi");
-        let archive_path = root.join("fla.tgz");
-        let encoder = flate2::write::GzEncoder::new(
-            File::create(&archive_path).unwrap(),
-            flate2::Compression::default(),
-        );
-        let mut builder = tar::Builder::new(encoder);
-        for (name, bytes) in [
-            ("package/vendor/server-dist/index.js", &b"server"[..]),
-            ("package/vendor/node_modules/a/index.js", &b"dep"[..]),
-            ("package/vendor/LICENSE", &b"mit"[..]),
-            ("package/vendor/client-dist/index.html", &b"ui"[..]),
-            ("package/LICENSE", &b"wrapper"[..]),
-            ("package/lib/index.js", &b"ignored"[..]),
-        ] {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(bytes.len() as u64);
-            header.set_mode(0o644);
-            header.set_cksum();
-            builder.append_data(&mut header, name, bytes).unwrap();
-        }
-        let encoder = builder.into_inner().unwrap();
-        encoder.finish().unwrap();
-
-        let dest = root.join("out");
-        fs::create_dir_all(&dest).unwrap();
-        extract_freellmapi_tarball(&archive_path, &dest).unwrap();
-        assert!(dest.join("package/vendor/server-dist/index.js").is_file());
-        assert!(dest.join("package/vendor/node_modules/a/index.js").is_file());
-        assert!(dest.join("package/vendor/LICENSE").is_file());
-        assert!(dest.join("package/LICENSE").is_file());
-        assert!(dest.join("package/vendor/client-dist/index.html").is_file());
-        assert!(!dest.join("package/lib").exists());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn sha256_hex_is_stable() {
-        let root = scratch("sha");
-        let file = root.join("a.bin");
-        fs::write(&file, b"abc").unwrap();
-        assert_eq!(
-            sha256_file(&file).unwrap(),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn resolves_relative_asset_urls_against_manifest() {
-        assert_eq!(
-            resolve_asset_url(
-                "https://github.com/o/r/releases/download/pets-v1.0.0/manifest.json",
-                "lulu-1.0.0.zip"
-            ),
-            "https://github.com/o/r/releases/download/pets-v1.0.0/lulu-1.0.0.zip"
-        );
-        let absolute = "https://example.com/a.zip";
-        assert_eq!(
-            resolve_asset_url("https://github.com/o/r/manifest.json", absolute),
-            absolute
-        );
-    }
-
-    #[test]
-    fn falls_back_to_manifest_directory_for_broken_urls() {
-        assert_eq!(
-            fallback_asset_url(
-                "https://github.com/o/r/releases/download/pets-v1.0.0/manifest.json",
-                "https://github.com/missing/r/releases/download/pets-v1.0.0/lulu-1.0.0.zip"
-            )
-            .as_deref(),
-            Some("https://github.com/o/r/releases/download/pets-v1.0.0/lulu-1.0.0.zip")
-        );
-        assert_eq!(
-            fallback_asset_url(
-                "https://github.com/o/r/releases/download/pets-v1.0.0/manifest.json",
-                "https://github.com/o/r/releases/download/pets-v1.0.0/lulu-1.0.0.zip"
-            ),
-            None
-        );
-        assert_eq!(
-            fallback_asset_url("C:\\assets\\manifest.json", "https://example.com/a.zip"),
-            None
-        );
-    }
-
-    #[test]
-    fn finds_offline_pack_layout() {
-        let root = scratch("offline-layout");
-        fs::create_dir_all(root.join("pets/lulu/anim")).unwrap();
-        fs::write(root.join("pets/lulu/pet.jsonc"), "{}").unwrap();
-        fs::write(root.join("pets/lulu/anim/a.webm"), "x").unwrap();
-        fs::create_dir_all(root.join("runtime/node")).unwrap();
-        fs::write(root.join("runtime/node/node.exe"), "n").unwrap();
-        fs::create_dir_all(root.join("freellmapi/vendor-1.2.12/server-dist")).unwrap();
-        fs::write(
-            root.join("freellmapi/vendor-1.2.12/server-dist/index.js"),
-            "ok",
-        )
-        .unwrap();
-        fs::write(root.join("freellmapi/vendor-1.2.12/package.json"), "{}").unwrap();
-
-        assert_eq!(offline_root(&root), root);
-        assert_eq!(
-            find_offline_pet(&root).unwrap(),
-            root.join("pets").join("lulu")
-        );
-        assert_eq!(
-            find_offline_vendor(&root).unwrap(),
-            root.join("freellmapi").join("vendor-1.2.12")
-        );
-
-        let wrapped = scratch("offline-wrap");
-        copy_dir(&root, &wrapped.join("bundle")).unwrap();
-        assert_eq!(offline_root(&wrapped), wrapped.join("bundle"));
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_dir_all(&wrapped);
-    }
-}
+mod tests;

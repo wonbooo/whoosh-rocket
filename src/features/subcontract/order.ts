@@ -1,16 +1,19 @@
 import { kingdeeApi } from '@/apis/kingdee/api';
 import { getKingdeeConfig } from '@/apis/kingdee/client';
+import { businessDay } from '@/lib/businessDate';
+import { groupOnly } from '@/features/orders/types';
 import {
+  saveGroups,
   flattenCreatedBills,
-  operateAftersaleBills,
-  readSaveOutcome,
+  operateBills,
   toKingdeeDate,
+  type CreatedBill,
+  type SaveFn,
   type BillOperators,
   type PlaceOrderResult,
-} from '@/features/aftersale/requisition';
+} from '@/apis/kingdee/receipts';
 import { groupSubcontractBySupplier } from '@/features/subcontract/parseExcel';
 import type { SubcontractRow } from '@/features/subcontract/types';
-import type { CreatedBill } from '@/features/aftersale/types';
 import { KINGDEE_FORM_IDS } from '@/types/kingdee';
 
 export { flattenCreatedBills };
@@ -18,12 +21,11 @@ export { flattenCreatedBills };
 export function buildSubcontractOrderModel(
   rows: SubcontractRow[],
   orgId?: number | null,
+  today = businessDay(),
 ): Record<string, unknown> {
   const supplier = rows[0]?.supplier ?? '';
   const purchaser = rows[0]?.purchaser ?? '';
-  const today = toKingdeeDate(
-    new Date().toISOString().slice(0, 10).replaceAll('-', '/'),
-  );
+  groupOnly(rows);
   const org = orgId ? { Id: orgId } : undefined;
   const model: Record<string, unknown> = {
     FBillTypeID: { FNumber: 'WWDD01_SYS' },
@@ -58,8 +60,6 @@ export function buildSubcontractOrderModel(
   return model;
 }
 
-type SaveFn = (model: Record<string, unknown>) => Promise<unknown>;
-
 export async function placeSubcontractOrders(
   rows: SubcontractRow[],
   orgId?: number | null,
@@ -68,32 +68,13 @@ export async function placeSubcontractOrders(
       formId: KINGDEE_FORM_IDS.SUB_SUBREQORDER,
       model,
     }),
+  date = businessDay(),
 ): Promise<PlaceOrderResult> {
-  const succeeded: PlaceOrderResult['succeeded'] = [];
-  const failed: PlaceOrderResult['failed'] = [];
-
-  for (const group of groupSubcontractBySupplier(rows)) {
-    try {
-      const data = await save(buildSubcontractOrderModel(group.rows, orgId));
-      const outcome = readSaveOutcome(data);
-      if (outcome.success) {
-        succeeded.push({
-          supplier: group.supplier,
-          billNos: outcome.numbers,
-          billIds: outcome.ids,
-        });
-      } else {
-        failed.push({ supplier: group.supplier, message: outcome.message });
-      }
-    } catch (error) {
-      failed.push({
-        supplier: group.supplier,
-        message: error instanceof Error ? error.message : '下单失败',
-      });
-    }
-  }
-
-  return { succeeded, failed };
+  return saveGroups(
+    groupSubcontractBySupplier(rows),
+    (group) => buildSubcontractOrderModel(group, orgId, date),
+    save,
+  );
 }
 
 const defaultOperators: BillOperators = {
@@ -125,5 +106,5 @@ export function operateSubcontractBills(
   bills: CreatedBill[],
   operators: BillOperators = defaultOperators,
 ) {
-  return operateAftersaleBills(action, bills, operators);
+  return operateBills(action, bills, operators);
 }

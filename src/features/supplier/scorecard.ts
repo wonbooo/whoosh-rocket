@@ -2,9 +2,7 @@ import type { SupplierPortrait } from '@/features/supplier/portrait';
 import {
   AGILITY_FAST_DAYS,
   AGILITY_SLOW_DAYS,
-  DEFAULT_SCORE_WEIGHTS,
-  RATING_A,
-  RATING_B,
+  scorePolicy,
   type ScoreWeights,
 } from '@/features/supplier/supplierTargets';
 
@@ -21,8 +19,13 @@ export interface ScoreRow {
   quality: number | null;
   deliveryDays: number | null;
   score: number | null;
+  trialScore: number | null;
   rating: Rating | null;
   scaleBasis: ScaleBasis;
+  coverage: number;
+  withheld: string[];
+  changeReason: string;
+  portrait: SupplierPortrait;
 }
 
 export function normalizeWeights(weights: ScoreWeights): ScoreWeights {
@@ -33,11 +36,11 @@ export function normalizeWeights(weights: ScoreWeights): ScoreWeights {
     weights.agility,
   ];
   if (values.some((value) => !Number.isFinite(value) || value < 0)) {
-    return { ...DEFAULT_SCORE_WEIGHTS };
+    return { timeliness: 0, quality: 0, scale: 0, agility: 0 };
   }
   const sum = values.reduce((total, value) => total + value, 0);
-  if (!(sum > 0)) {
-    return { ...DEFAULT_SCORE_WEIGHTS };
+  if (!(sum > 0) || !Number.isFinite(sum)) {
+    return { timeliness: 0, quality: 0, scale: 0, agility: 0 };
   }
   return {
     timeliness: weights.timeliness / sum,
@@ -78,14 +81,17 @@ export function scaleScore(
   return Math.min(100, Math.max(0, (amount / maxAmount) * 100));
 }
 
-export function ratingOf(score: number | null): Rating | null {
+export function ratingOf(
+  score: number | null,
+  policy = scorePolicy(''),
+): Rating | null {
   if (score == null || !Number.isFinite(score)) {
     return null;
   }
-  if (score >= RATING_A) {
+  if (score >= policy.a) {
     return 'A';
   }
-  if (score >= RATING_B) {
+  if (score >= policy.b) {
     return 'B';
   }
   return 'C';
@@ -109,6 +115,10 @@ export function formatWan(yuan: number | null): string {
     return '—';
   }
   const wan = yuan / 10000;
+  if (wan !== 0 && Math.abs(wan) < 1) {
+    if (Math.abs(wan) < 0.000001) return wan < 0 ? '>-0.000001' : '<0.000001';
+    return wan.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  }
   if (Math.abs(wan) >= 100) {
     return wan.toFixed(0);
   }
@@ -119,6 +129,8 @@ export function formatRatioChange(ratio: number | null): string | null {
   if (ratio == null || !Number.isFinite(ratio)) {
     return null;
   }
+  if (ratio !== 0 && Math.abs(ratio) < 0.0005)
+    return ratio < 0 ? '下降不足 0.05%' : '上升不足 0.05%';
   const text = (ratio * 100).toFixed(1);
   if (ratio > 0) {
     return `+${text}%`;
@@ -133,11 +145,18 @@ export function formatDays(days: number | null): string {
   return days.toFixed(1);
 }
 
-export function formatScore(score: number | null): string {
+export function formatScore(
+  score: number | null,
+  policy = scorePolicy(''),
+): string {
   if (score == null || !Number.isFinite(score)) {
     return '—';
   }
-  return score.toFixed(1);
+  for (let precision = 1; precision <= 4; precision++) {
+    const text = score.toFixed(precision);
+    if (ratingOf(Number(text), policy) === ratingOf(score, policy)) return text;
+  }
+  return score < policy.b ? '<' + policy.b : '<' + policy.a;
 }
 
 function scaleAmount(portrait: SupplierPortrait): {
@@ -156,7 +175,14 @@ function scaleAmount(portrait: SupplierPortrait): {
 function amountChange(portrait: SupplierPortrait): number | null {
   const current = portrait.instockAmount;
   const previous = portrait.previousInstockAmount;
-  if (current == null || previous == null || !(previous > 0)) {
+  if (
+    portrait.mixedCurrencies ||
+    portrait.missingAmounts ||
+    portrait.missingPreviousAmounts ||
+    current == null ||
+    previous == null ||
+    !(previous > 0)
+  ) {
     return null;
   }
   return (current - previous) / previous;
@@ -164,12 +190,31 @@ function amountChange(portrait: SupplierPortrait): number | null {
 
 export function scoreSuppliers(
   portraits: SupplierPortrait[],
-  weights: ScoreWeights = DEFAULT_SCORE_WEIGHTS,
+  weights?: ScoreWeights,
+  policy = scorePolicy(''),
+  mode: 'reference' | 'trial' = 'reference',
 ): ScoreRow[] {
-  const normalized = normalizeWeights(weights);
-  const amounts = portraits.map((portrait) => scaleAmount(portrait).amount);
-  const known = amounts.filter((amount): amount is number => amount != null);
-  const maxAmount = known.length > 0 ? Math.max(...known) : null;
+  const normalized = normalizeWeights(weights ?? policy.weights);
+  // 采购额与实际入库额分别确定比较组。后者缺失时只做参考试算。
+  const maximum = new Map<string, number>();
+  const group = (p: SupplierPortrait, basis: ScaleBasis) =>
+    JSON.stringify([basis, p.currency]);
+  const currencies = new Set(
+    portraits
+      .filter((p) => !p.mixedCurrencies && p.instockAmount != null)
+      .map((p) => p.currency),
+  );
+  for (const portrait of portraits) {
+    const { basis, amount } = scaleAmount(portrait);
+    if (
+      amount != null &&
+      Number.isFinite(amount) &&
+      !portrait.mixedCurrencies
+    ) {
+      const key = group(portrait, basis);
+      maximum.set(key, Math.max(maximum.get(key) ?? 0, amount));
+    }
+  }
   const rows = portraits.map((portrait) => {
     const scale = scaleAmount(portrait);
     const parts = [
@@ -182,7 +227,12 @@ export function scoreSuppliers(
         weight: normalized.quality,
       },
       {
-        value: scaleScore(scale.amount, maxAmount),
+        value: portrait.mixedCurrencies
+          ? null
+          : scaleScore(
+              scale.amount,
+              maximum.get(group(portrait, scale.basis)) ?? 0,
+            ),
         weight: normalized.scale,
       },
       {
@@ -192,7 +242,11 @@ export function scoreSuppliers(
     ];
     const usable = parts.filter(
       (part): part is { value: number; weight: number } =>
-        part.value != null && part.weight > 0,
+        part.value != null &&
+        Number.isFinite(part.value) &&
+        part.value >= 0 &&
+        part.value <= 100 &&
+        part.weight > 0,
     );
     const weightSum = usable.reduce((sum, part) => sum + part.weight, 0);
     const score =
@@ -200,7 +254,57 @@ export function scoreSuppliers(
         ? usable.reduce((sum, part) => sum + part.value * part.weight, 0) /
           weightSum
         : null;
+    const withheld: string[] = [];
+    if (!weightSum) withheld.push('无有效权重或可用指标');
+    else if (
+      weightSum < 1 - 1e-8 ||
+      portrait.timeliness == null ||
+      portrait.quality == null ||
+      scale.basis !== 'instock'
+    )
+      withheld.push('指标不完整');
+    if (
+      (portrait.matureSamples ?? portrait.orderSamples ?? 0) <
+        policy.minOrders ||
+      (portrait.inspectionSamples ?? 0) < policy.minInspections
+    )
+      withheld.push('样本不足');
+    if (portrait.mixedUnits) withheld.push('计量单位不同');
+    if (portrait.mixedCurrencies || currencies.size > 1)
+      withheld.push('币别不一致');
+    if (portrait.balanceDifferences) withheld.push('收退数量待核对');
+    if (portrait.missingAmounts) withheld.push('入库金额不完整');
+    if (portrait.missingSource) withheld.push('来源数据待核实');
+    if (portrait.unmatched) withheld.push('归属待核实');
+    if (portrait.traces?.some((t) => t.match === '交期顺序分摊'))
+      withheld.push('交期分摊待确认');
+    if (
+      mode === 'trial' ||
+      (Object.keys(policy.weights) as (keyof ScoreWeights)[]).some(
+        (key) => Math.abs(policy.weights[key] - normalized[key]) > 1e-8,
+      )
+    )
+      withheld.push('个人试算');
+    const changeReason = portrait.mixedCurrencies
+      ? '币别不一致'
+      : portrait.missingAmounts
+        ? '金额不完整'
+        : portrait.missingPreviousAmounts
+          ? '同期金额不完整'
+          : portrait.previousInstockAmount == null
+            ? '同期无记录'
+            : portrait.previousInstockAmount === 0
+              ? '同期为零'
+              : portrait.previousInstockAmount < 0
+                ? '同期为负'
+                : portrait.instockAmount == null
+                  ? '本期无记录'
+                  : '';
     return {
+      changeReason,
+      portrait,
+      coverage: weightSum,
+      withheld,
       supplier: portrait.supplier,
       category: portrait.category,
       instockAmount: portrait.instockAmount,
@@ -209,8 +313,9 @@ export function scoreSuppliers(
       timeliness: portrait.timeliness,
       quality: portrait.quality,
       deliveryDays: portrait.deliveryDays,
-      score,
-      rating: ratingOf(score),
+      score: withheld.length ? null : score,
+      trialScore: withheld.length ? score : null,
+      rating: withheld.length ? null : ratingOf(score, policy),
       scaleBasis: scale.basis,
     };
   });

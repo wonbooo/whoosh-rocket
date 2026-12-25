@@ -1,4 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
+import {
+  cleanup,
+  waitFor,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { formatRate } from '@/features/supplier/aggregate';
@@ -44,12 +50,43 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   HTMLCanvasElement.prototype.getContext = originalGetContext;
   localStorage.removeItem('supplier-timeliness-layout');
   vi.unstubAllGlobals();
 });
 
 describe('TimelinessPanel', () => {
+  it('可筛选只有本期入库的供应商，同期和销售来源不会冒充本期供应商', async () => {
+    const onCatalog = vi.fn();
+    const row = {
+      supplier: '仅本期入库',
+      billNo: 'OLD',
+      materialNumber: 'M-2',
+      entryId: 'E2',
+      date: '2026-10-12',
+      qty: 8,
+      amount: 6,
+    };
+    vi.mocked(loadArrivalSources).mockResolvedValue({
+      lines: [],
+      receive: [],
+      instock: [
+        row,
+        { ...row, supplier: '仅去年入库', date: '2025-10-12' },
+        { ...row, supplier: '销售出库', sourceType: 'SAL_OUTSTOCK' },
+      ],
+    });
+    render(
+      <TimelinessPanel
+        sessionId="session-1"
+        months={months}
+        today={new Date(2026, 9, 18)}
+        onCatalog={onCatalog}
+      />,
+    );
+    await waitFor(() => expect(onCatalog).toHaveBeenCalledWith(['仅本期入库']));
+  });
   it('rates lines by arrival dates and keeps closed lines', async () => {
     const user = userEvent.setup();
     const onCatalog = vi.fn();
@@ -109,15 +146,19 @@ describe('TimelinessPanel', () => {
     );
 
     const onTime = formatRate(14 / 16);
-    expect(await screen.findByText(onTime)).toBeInTheDocument();
+    expect(await screen.findByTestId('overall-progress')).toHaveTextContent(
+      onTime,
+    );
+    expect(screen.getByTestId('overall-timeliness-rate')).toHaveTextContent(
+      formatRate(1),
+    );
     expect(loadArrivalSources).toHaveBeenCalledTimes(1);
     expect(
-      screen.getByText(
-        '按交货日期归月、按采购入库单的日期和数量计算：及时率 = 准时已交货数量 / 订单数量；到货日期在要求交货日（含宽限天数）及之前算准时已交货，之后算逾期已交货；剩余未到数量在宽限截止日之后算逾期未交货。「逾期未到」不显示关闭状态为「已关闭」的订单行。',
-      ),
+      screen.getByText(/已到期履约率只看超过交期及宽限期的订单/),
     ).toBeInTheDocument();
     expect(screen.getAllByText('未到件').length).toBeGreaterThan(0);
     expect(screen.getAllByText('关闭件').length).toBeGreaterThan(0);
+    await waitFor(() => expect(onCatalog).toHaveBeenCalled());
     expect(onCatalog.mock.calls.at(-1)?.[0]).toEqual(
       ['甲供', '乙供', '丙供'].sort((left, right) =>
         left.localeCompare(right, 'zh'),
@@ -125,7 +166,7 @@ describe('TimelinessPanel', () => {
     );
     expect(
       screen.getByRole('img', {
-        name: /逾期与未交货：乙供 逾期已交货 0、逾期未交货 0、准时未交货 2/,
+        name: /逾期与未交货：乙供 逾期已交货 0、逾期未交货 0、未到期未交货 2/,
       }),
     ).toBeInTheDocument();
 
@@ -133,7 +174,7 @@ describe('TimelinessPanel', () => {
       .getByRole('heading', { name: '订单到货明细' })
       .closest('section') as HTMLElement;
     expect(
-      within(detail).queryByRole('columnheader', { name: '准时未交货' }),
+      within(detail).queryByRole('columnheader', { name: '未到期未交货' }),
     ).not.toBeInTheDocument();
     expect(
       within(detail).getByRole('columnheader', { name: '逾期未交货' }),
@@ -148,7 +189,7 @@ describe('TimelinessPanel', () => {
     );
     expect(
       screen.getByRole('img', {
-        name: /逾期与未交货：乙供 逾期已交货 0、逾期未交货 2、准时未交货 0/,
+        name: /逾期与未交货：乙供 逾期已交货 0、逾期未交货 2、未到期未交货 0/,
       }),
     ).toBeInTheDocument();
   });
@@ -238,7 +279,10 @@ describe('TimelinessPanel', () => {
 
     expect(
       await screen.findByTestId('overall-timeliness-rate'),
-    ).toHaveTextContent(formatRate(10 / 12));
+    ).toHaveTextContent(formatRate(1));
+    expect(screen.getByTestId('overall-progress')).toHaveTextContent(
+      formatRate(10 / 12),
+    );
     expect(screen.getAllByText('未到件').length).toBeGreaterThan(0);
 
     await user.click(screen.getByRole('button', { name: '添加条件' }));
@@ -256,7 +300,10 @@ describe('TimelinessPanel', () => {
     await user.click(screen.getByRole('button', { name: '移除' }));
     expect(
       await screen.findByTestId('overall-timeliness-rate'),
-    ).toHaveTextContent(formatRate(10 / 12));
+    ).toHaveTextContent(formatRate(1));
+    expect(screen.getByTestId('overall-progress')).toHaveTextContent(
+      formatRate(10 / 12),
+    );
     expect(screen.getAllByText('未到件').length).toBeGreaterThan(0);
   });
 
@@ -305,7 +352,7 @@ describe('TimelinessPanel', () => {
     );
     expect(
       screen.getByRole('img', {
-        name: /逾期与未交货：甲供 逾期已交货 10、逾期未交货 0、准时未交货 0/,
+        name: /逾期与未交货：甲供 逾期已交货 10、逾期未交货 0、未到期未交货 0/,
       }),
     ).toBeInTheDocument();
   });

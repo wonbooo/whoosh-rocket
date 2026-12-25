@@ -1,4 +1,5 @@
 import type { G2Spec, Theme } from '@antv/g2';
+import { histogramBins } from './distributions';
 import type { AggregatedRow } from '@/features/analysis/model';
 import type { ChartType, Dataset } from '@/features/analysis/types';
 import { LIGHT_SERIES } from '@/theme/palette';
@@ -6,7 +7,7 @@ import { LIGHT_SERIES } from '@/theme/palette';
 const FALLBACK_COLORS = [...LIGHT_SERIES];
 
 const numberFormat = new Intl.NumberFormat('zh-CN', {
-  maximumFractionDigits: 2,
+  maximumFractionDigits: 6,
 });
 
 export const CHART_TYPES: { value: ChartType; label: string }[] = [
@@ -57,12 +58,13 @@ interface ChartShape {
   type: string;
   coordinate?: Record<string, unknown>;
   transform: { type: string; y?: string }[];
-  colorBy: 'none' | 'series' | 'dimension';
+  colorBy: 'none' | 'series' | 'dimension' | 'value';
   slider: boolean;
   labels: boolean;
 }
 
-const SHAPES: Record<Exclude<ChartType, 'kpi'>, ChartShape> = {
+type PlotType = Exclude<ChartType, 'kpi' | 'liquid' | 'gauge'>;
+const SHAPES: Record<PlotType, ChartShape> = {
   bar: {
     type: 'interval',
     transform: [{ type: 'dodgeX' }],
@@ -156,20 +158,21 @@ const SHAPES: Record<Exclude<ChartType, 'kpi'>, ChartShape> = {
   cell: {
     type: 'cell',
     transform: [],
-    colorBy: 'series',
+    colorBy: 'value',
     slider: false,
     labels: false,
   },
   heatmap: {
-    type: 'heatmap',
+    // 两个离散分类的交叉表，不是连续坐标的密度估计。
+    type: 'cell',
     transform: [],
-    colorBy: 'series',
+    colorBy: 'value',
     slider: false,
     labels: false,
   },
   histogram: {
-    type: 'rect',
-    transform: [{ type: 'binX', y: 'count' }],
+    type: 'interval',
+    transform: [],
     colorBy: 'none',
     slider: false,
     labels: false,
@@ -179,20 +182,6 @@ const SHAPES: Record<Exclude<ChartType, 'kpi'>, ChartShape> = {
     transform: [],
     colorBy: 'series',
     slider: true,
-    labels: false,
-  },
-  gauge: {
-    type: 'gauge',
-    transform: [],
-    colorBy: 'none',
-    slider: false,
-    labels: false,
-  },
-  liquid: {
-    type: 'liquid',
-    transform: [],
-    colorBy: 'none',
-    slider: false,
     labels: false,
   },
 };
@@ -218,8 +207,8 @@ export function chartFill(seed: string, colors: string[]): string {
 }
 
 export function chartSpec(
-  chartType: ChartType,
-  data: ChartDatum[],
+  chartType: PlotType,
+  rawData: ChartDatum[],
   split: boolean,
   legend: string,
   compact = false,
@@ -227,14 +216,17 @@ export function chartSpec(
   theme?: Theme,
   colorSeed = '',
 ): G2Spec {
-  const shape = SHAPES[chartType === 'kpi' ? 'bar' : chartType];
-  const singleColor = shape.colorBy === 'series' && !split;
+  const shape = SHAPES[chartType];
+  const histogram = chartType === 'histogram';
+  const matrix = shape.colorBy === 'value';
+  const data = histogram ? histogramBins(rawData) : rawData;
+  const singleColor = histogram || (shape.colorBy === 'series' && !split);
   const colorBy = singleColor ? 'none' : shape.colorBy;
   const grouped =
     shape.transform.some((item) => item.type === 'dodgeX') && split;
   const encode: Record<string, string | undefined> = {
     x: 'dimension',
-    y: 'value',
+    y: matrix ? 'series' : 'value',
     color: colorBy === 'none' ? undefined : colorBy,
   };
   const colors = palette?.colors ?? FALLBACK_COLORS;
@@ -245,6 +237,10 @@ export function chartSpec(
   if (chartType === 'line' || chartType === 'radar') {
     markStyle.lineWidth = 2;
   }
+  if (matrix) {
+    markStyle.inset = chartType === 'cell' ? 3 : 0.5;
+    markStyle.radius = chartType === 'cell' ? 5 : 0;
+  }
   if (singleColor) {
     markStyle.fill = fill;
     markStyle.stroke = fill;
@@ -253,6 +249,14 @@ export function chartSpec(
       markStyle.lineWidth = 2;
     }
   }
+  const days =
+    data.length > 0 &&
+    data.every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.dimension));
+  const sameYear =
+    days &&
+    data.every(
+      (row) => row.dimension.slice(0, 4) === data[0].dimension.slice(0, 4),
+    );
   return {
     type: shape.type,
     theme,
@@ -262,23 +266,41 @@ export function chartSpec(
       ? shape.transform
       : shape.transform.filter((item) => item.type !== 'dodgeX'),
     coordinate: (shape.coordinate ?? { type: 'cartesian' }) as never,
-    scale: { y: { nice: true }, color: { range: colors } },
+    scale: matrix
+      ? {
+          x: { type: 'band' },
+          y: { type: 'band' },
+          color: {
+            type: 'linear',
+            range: [palette?.panelAlt ?? '#e4f1ef', fill],
+          },
+        }
+      : {
+          ...(histogram ? { x: { type: 'band', paddingInner: 0.02 } } : {}),
+          y: { nice: true },
+          color: { range: colors },
+        },
     axis:
-      shape.slider || chartType === 'cell' || chartType === 'heatmap'
+      shape.slider || matrix || histogram
         ? {
             x: {
               title: false,
               labelFill: labelColor,
+              labelOpacity: 1,
               labelFontSize: compact ? 10 : 12,
               labelAutoRotate: false,
               labelAutoHide: true,
-              labelAutoEllipsis: true,
+              labelAutoEllipsis: !days,
+              ...(sameYear && compact
+                ? { labelFormatter: (value: string) => String(value).slice(5) }
+                : {}),
               size: compact ? 24 : 48,
               grid: false,
             },
             y: {
               title: false,
               labelFill: labelColor,
+              labelOpacity: 1,
               labelFontSize: compact ? 10 : 12,
               gridStroke: gridColor,
               gridStrokeOpacity: 1,
@@ -286,10 +308,16 @@ export function chartSpec(
           }
         : false,
     legend:
-      colorBy === 'none' || compact
+      colorBy === 'none' ||
+      compact ||
+      (matrix && chartType === 'cell' && data.length <= 36)
         ? false
         : {
-            color: { position: 'bottom', layout: { justifyContent: 'center' } },
+            color: {
+              position: 'bottom',
+              title: false,
+              layout: { justifyContent: 'center' },
+            },
           },
     slider:
       shape.slider && !compact
@@ -301,23 +329,62 @@ export function chartSpec(
           }
         : false,
     style: Object.keys(markStyle).length > 0 ? markStyle : undefined,
-    labels: shape.labels
-      ? [{ position: 'outside', text: (datum: ChartDatum) => datum.dimension }]
-      : undefined,
-    tooltip: {
-      title: 'dimension',
-      items: [
-        {
-          field: 'value',
-          name: split ? undefined : legend,
-          valueFormatter: (value) => numberFormat.format(Number(value)),
-        },
-      ],
-    },
+    labels:
+      chartType === 'cell' && data.length <= 36 && !compact
+        ? [
+            {
+              position: 'inside',
+              text: (datum: ChartDatum) => numberFormat.format(datum.value),
+              style: {
+                fill: palette?.text ?? '#172625',
+                stroke: palette?.panel ?? '#fff',
+                lineWidth: 3,
+                fillOpacity: 1,
+                fontWeight: 600,
+              },
+            },
+          ]
+        : shape.labels
+          ? [
+              {
+                position: 'outside',
+                text: (datum: ChartDatum) => datum.dimension,
+              },
+            ]
+          : undefined,
+    tooltip:
+      chartType === 'boxplot'
+        ? {
+            box: {
+              items: ['下须', '下四分位数', '中位数', '上四分位数', '上须'].map(
+                (name, i) => ({ channel: 'y' + (i || ''), name }),
+              ),
+            },
+            point: { items: [{ channel: 'y', name: '离群值' }] },
+          }
+        : {
+            title: 'dimension',
+            items: [
+              ...(matrix ? [{ field: 'series', name: '行' }] : []),
+              {
+                field: 'value',
+                name: split && !matrix ? undefined : legend,
+                valueFormatter: (value) => numberFormat.format(Number(value)),
+              },
+            ],
+          },
     interaction: shape.slider ? { sliderWheel: { minRange: 0.02 } } : undefined,
   } as G2Spec;
 }
 
 export function legendLabel(dataset: Dataset): string {
-  return dataset.series ? dataset.series.field : dataset.measure.field;
+  if (
+    dataset.series &&
+    dataset.chartType !== 'cell' &&
+    dataset.chartType !== 'heatmap'
+  )
+    return dataset.series.field;
+  if (dataset.aggregation === 'billCount') return '单据张数';
+  if (dataset.aggregation === 'count') return '行数';
+  return dataset.measure.field;
 }

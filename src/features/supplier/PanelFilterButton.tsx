@@ -15,11 +15,13 @@ const SUPPLIER_OPS: { value: SupplierMatch; label: string }[] = [
 
 export function PanelFilterButton({
   filter,
+  linked = false,
   suppliers,
   active,
   onChange,
 }: {
   filter: PanelFilter;
+  linked?: boolean;
   suppliers: { value: string; label: string }[];
   active: boolean;
   onChange: (filter: PanelFilter) => void;
@@ -36,8 +38,21 @@ export function PanelFilterButton({
         setOpen(false);
       }
     };
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        !container.current?.querySelector(
+          '[role=listbox], [role=dialog] [role=dialog], [aria-expanded=true]:not([aria-label=过滤条件])',
+        )
+      )
+        setOpen(false);
+    };
+    document.addEventListener('keydown', escape);
     document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      document.removeEventListener('mousedown', close);
+    };
   }, [open]);
 
   return (
@@ -46,7 +61,7 @@ export function PanelFilterButton({
         type="button"
         aria-label="过滤条件"
         aria-expanded={open}
-        title="过滤条件，仅对当前面板生效"
+        title={linked ? '联动筛选供应商与期间' : '过滤条件，仅对当前面板生效'}
         className={`inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-zinc-100 ${
           active ? 'text-sky-600' : 'text-zinc-400 hover:text-zinc-700'
         }`}
@@ -59,7 +74,7 @@ export function PanelFilterButton({
         <div
           role="dialog"
           aria-label="面板过滤条件"
-          className="absolute right-0 z-30 mt-1 w-80 rounded-xl border border-zinc-200 bg-white p-4 shadow-lg"
+          className="absolute right-0 z-30 mt-1 w-80 rounded-xl border border-zinc-200 bg-card p-4 shadow-lg"
           onMouseDown={(event) => event.stopPropagation()}
         >
           <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3">

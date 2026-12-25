@@ -27,7 +27,16 @@ pub struct StockSearchItem {
 }
 
 #[tauri::command]
-pub async fn stock_search(query: String) -> Result<Vec<StockSearchItem>, String> {
+pub async fn stock_search(
+    app: tauri::AppHandle,
+    query: String,
+) -> Result<Vec<StockSearchItem>, String> {
+    if !crate::desktop::market_enabled(&app) {
+        return Err("行情未启用或已暂停".into());
+    }
+    search(query).await
+}
+async fn search(query: String) -> Result<Vec<StockSearchItem>, String> {
     let text = query.trim().to_string();
     if text.is_empty() {
         return Ok(Vec::new());
@@ -372,19 +381,16 @@ mod tests {
     #[ignore = "需要网络"]
     fn live_search_smoke() {
         let items =
-            tauri::async_runtime::block_on(stock_search("平安银行".into())).expect("search failed");
+            tauri::async_runtime::block_on(search("平安银行".into())).expect("search failed");
         assert!(items.iter().any(|item| item.symbol == "sz000001"));
-        let bj = tauri::async_runtime::block_on(stock_search("920870".into()))
-            .expect("bj search failed");
+        let bj = tauri::async_runtime::block_on(search("920870".into())).expect("bj search failed");
         assert!(bj.iter().any(|item| item.symbol == "bj920870"));
-        let hk =
-            tauri::async_runtime::block_on(stock_search("00700".into())).expect("hk search failed");
+        let hk = tauri::async_runtime::block_on(search("00700".into())).expect("hk search failed");
         assert!(hk.iter().any(|item| item.symbol == "hk00700"));
-        let us =
-            tauri::async_runtime::block_on(stock_search("AAPL".into())).expect("us search failed");
+        let us = tauri::async_runtime::block_on(search("AAPL".into())).expect("us search failed");
         assert!(us.iter().any(|item| item.symbol == "usAAPL"));
-        let etf = tauri::async_runtime::block_on(stock_search("510300".into()))
-            .expect("etf search failed");
+        let etf =
+            tauri::async_runtime::block_on(search("510300".into())).expect("etf search failed");
         assert!(etf.iter().any(|item| item.symbol == "sh510300"));
     }
 }

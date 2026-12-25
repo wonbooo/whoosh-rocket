@@ -28,6 +28,31 @@ describe('LicenseGate', () => {
     mocks.importLicense.mockReset();
   });
 
+  it('文件损坏或为空时可继续选择文件，不尝试校验无效内容', async () => {
+    render(<LicenseImportPage title="需要授权" />);
+    const input = screen.getByLabelText('选择授权文件');
+    fireEvent.change(input, {
+      target: {
+        files: [
+          {
+            text: async () => {
+              throw Error('failed');
+            },
+          },
+        ],
+      },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '无法读取所选文件',
+    );
+    fireEvent.change(input, {
+      target: { files: [{ text: async () => '  ' }] },
+    });
+    await screen.findByText(/所选授权文件为空/);
+    expect(mocks.importLicense).not.toHaveBeenCalled();
+    expect(input).toBeEnabled();
+  });
+
   it('blocks the app until a license is imported', async () => {
     render(
       <LicenseGate>

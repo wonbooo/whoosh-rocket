@@ -1,3 +1,4 @@
+import { useDesktopMode } from './useDesktopMode';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -85,8 +86,10 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
   const { api: menuApi, state: menuState } = useMenuApi();
   const todos = useTodos(bridge.isDesktop);
   const environment = useEnvironment(bridge.isDesktop);
-  const marketCenter = useMarketCenter();
+  const mode = useDesktopMode(bridge.isDesktop);
+  const marketCenter = useMarketCenter(mode.market, isPrimary);
   const alerts = useAlerts();
+  const { rules, updateTriggered } = alerts;
   const { query: envQuery } = environment;
   const { stats: systemStats, error: systemError } = useSystemStats(
     systemOpen,
@@ -165,10 +168,10 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
 
   // 到价提醒：后台行情更新时检查规则；只在实时行情下判断，休市不误报。
   useEffect(() => {
-    if (alerts.rules.length === 0) return;
+    if (!isPrimary || !mode.market || rules.length === 0) return;
     const triggered = new Set<string>();
     const reset = new Set<string>();
-    for (const rule of alerts.rules) {
+    for (const rule of rules) {
       if (!rule.enabled) continue;
       if (rule.source === 'global') {
         const quote = marketCenter.globalQuotes[rule.symbol];
@@ -206,11 +209,13 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
       }
     }
     if (triggered.size > 0 || reset.size > 0) {
-      alerts.updateTriggered(triggered, reset);
+      updateTriggered(triggered, reset);
     }
   }, [
-    alerts.rules,
-    alerts.updateTriggered,
+    rules,
+    isPrimary,
+    mode.market,
+    updateTriggered,
     marketCenter.globalQuotes,
     marketCenter.stockQuotes,
     bubbleApi,
@@ -297,7 +302,10 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
     marketLine,
     onLog: log,
     speak: speakMutter,
-    generate: isPrimary && settings.chat.aiMutter ? generateMutter : undefined,
+    generate:
+      isPrimary && mode.petAi && settings.chat.aiMutter
+        ? generateMutter
+        : undefined,
     aiChance: settings.chat.aiMutterChance,
   });
   const mutterNow = useCallback(() => {
@@ -352,18 +360,10 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
   useEffect(() => {
     if (!isPrimary || !bridge.isDesktop || !settingsReady) return;
     const count = settings.extras.length;
-    const sync = (): void => {
-      void invoke('sync_pet_windows', { count }).catch(() => {});
-    };
-    sync();
-    // WebView2 在启动早期可能还没完成原生窗口创建，show 一下会被吞掉；稍后再补两次。
-    const first = window.setTimeout(sync, 900);
-    const second = window.setTimeout(sync, 2600);
-    return () => {
-      window.clearTimeout(first);
-      window.clearTimeout(second);
-    };
-  }, [isPrimary, bridge.isDesktop, settingsReady, settings.extras.length]);
+    void invoke('sync_pet_windows', { count }).catch((error: unknown) =>
+      log('window-sync-error', { message: String(error) }),
+    );
+  }, [isPrimary, bridge.isDesktop, settingsReady, settings.extras.length, log]);
 
   useEffect(() => {
     document.documentElement.style.setProperty(
@@ -894,6 +894,7 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
 
       {config && (
         <MarketFloat
+          enabled={mode.market}
           open={marketOpen}
           alerts={alerts}
           globalWatchlist={marketCenter.globalWatchlist}

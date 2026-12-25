@@ -18,13 +18,11 @@ use tauri::{
     WebviewWindow,
 };
 
-
 use crate::ai::{self, AiEvent, AiSettings, ChatMessage, ChatResult};
-use crate::api;
 use crate::bootstrap;
+use crate::desktop;
 use crate::freellmapi::{self, FreellmapiState};
 use crate::pet_state::PetRegistry;
-use crate::runtime;
 use crate::system;
 use crate::voice;
 
@@ -45,6 +43,9 @@ pub struct RectCss {
 
 /// 每个宠物窗口独立的命中矩形 / DPR / AI 取消标志。
 struct WindowRuntime {
+    visible: AtomicBool,
+    stopped: AtomicBool,
+    worker: Mutex<Option<std::thread::Thread>>,
     rects: Mutex<Vec<RectCss>>,
     /// WebView 自己报的 devicePixelRatio。命中换算以它为准：OS scale 在 WebView2 zoom 下会分叉。
     view_dpr: Mutex<f64>,
@@ -56,6 +57,9 @@ struct WindowRuntime {
 impl Default for WindowRuntime {
     fn default() -> Self {
         Self {
+            visible: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            worker: Mutex::new(None),
             rects: Mutex::new(Vec::new()),
             view_dpr: Mutex::new(1.0),
             ignoring: AtomicBool::new(false),
@@ -75,16 +79,8 @@ pub(crate) struct AppState {
 
 impl AppState {
     fn runtime(&self, label: &str) -> Arc<WindowRuntime> {
-        if let Ok(guard) = self.windows.lock() {
-            if let Some(runtime) = guard.get(label) {
-                return Arc::clone(runtime);
-            }
-        }
-        let runtime = Arc::new(WindowRuntime::default());
-        if let Ok(mut guard) = self.windows.lock() {
-            guard.insert(label.to_string(), Arc::clone(&runtime));
-        }
-        runtime
+        let mut windows = self.windows.lock().unwrap_or_else(|err| err.into_inner());
+        Arc::clone(windows.entry(label.to_string()).or_default())
     }
 }
 
@@ -132,7 +128,11 @@ pub struct DesktopGeometry {
 }
 
 #[tauri::command]
-pub fn set_interactive_rects(window: WebviewWindow, state: State<'_, AppState>, rects: Vec<RectCss>) {
+pub fn set_interactive_rects(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    rects: Vec<RectCss>,
+) {
     let runtime = state.runtime(window.label());
     if let Ok(mut guard) = runtime.rects.lock() {
         *guard = rects;
@@ -262,7 +262,7 @@ pub fn get_desktop_geometry(
     })
 }
 
-fn hide_pet_windows(app: &AppHandle) {
+pub fn hide_all(app: &AppHandle) {
     for label in ["pet", "pet-2", "pet-3", "settings", "history", "setup"] {
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.hide();
@@ -273,7 +273,8 @@ fn hide_pet_windows(app: &AppHandle) {
 /// 桌宠不能单独退出宿主应用；完全退出由主窗口关闭触发。
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
-    hide_pet_windows(&app);
+    hide_all(&app);
+    desktop::broadcast(&app);
 }
 
 // ---------- AI chat ----------
@@ -289,18 +290,22 @@ pub fn ai_set_settings(app: AppHandle, settings: AiSettings) -> Result<(), Strin
 }
 
 #[tauri::command]
-pub fn ai_has_key(app: AppHandle, fla: State<'_, FreellmapiState>) -> bool {
+pub fn ai_has_key(app: AppHandle) -> bool {
     let settings = ai::load_settings(&app);
     if ai::is_freellmapi_base(&settings.base_url) {
         // 内置路由的 Key 由 sidecar 管理，凭据管理器里的旧 Key 不算数。
-        return fla.key().is_some();
+        return desktop::pet_ai(&app) && crate::freellmapi::vendor_ready(&app);
     }
-    ai::has_api_key()
+    ai::has_api_key(&settings.base_url)
 }
 
 #[tauri::command]
-pub fn ai_set_key(key: String) -> Result<(), String> {
-    ai::set_api_key(&key)
+pub fn ai_set_key(app: AppHandle, base_url: String, key: String) -> Result<(), String> {
+    let current = ai::load_settings(&app);
+    if ai::normalized_base(&current.base_url)? != ai::normalized_base(&base_url)? {
+        return Err("模型地址已变化，请核对后重新保存".into());
+    }
+    ai::set_api_key(&base_url, &key)
 }
 
 fn history_pack(pack: Option<String>) -> String {
@@ -376,29 +381,35 @@ pub fn ai_cancel(window: WebviewWindow, state: State<'_, AppState>) {
         .store(true, Ordering::Relaxed);
 }
 
+async fn assistant_key(app: &AppHandle) -> Result<Option<String>, String> {
+    if !desktop::pet_ai(app) {
+        return Err("请先在主窗口的本机诊断中启用桌宠 AI".into());
+    }
+    if ai::is_freellmapi_base(&ai::load_settings(app).base_url) {
+        let key = freellmapi::ensure_key(app).await?;
+        if !desktop::pet_ai(app) {
+            return Err("已停用桌宠 AI".into());
+        }
+        return Ok(Some(key));
+    }
+    Ok(None)
+}
+
 #[tauri::command]
-pub async fn ai_test(app: AppHandle, fla: State<'_, FreellmapiState>) -> Result<String, String> {
-    let key = fla.key();
-    drop(fla);
+pub async fn ai_test(app: AppHandle) -> Result<String, String> {
+    let key = assistant_key(&app).await?;
     ai::test(&app, key).await
 }
 
 #[tauri::command]
-pub async fn ai_mutter(
-    app: AppHandle,
-    fla: State<'_, FreellmapiState>,
-    system: String,
-    context: String,
-) -> Result<String, String> {
-    let key = fla.key();
-    drop(fla);
+pub async fn ai_mutter(app: AppHandle, system: String, context: String) -> Result<String, String> {
+    let key = assistant_key(&app).await?;
     ai::mutter(&app, system, context, key).await
 }
 
 #[tauri::command]
-pub async fn ai_models(app: AppHandle, fla: State<'_, FreellmapiState>) -> Result<Vec<String>, String> {
-    let key = fla.key();
-    drop(fla);
+pub async fn ai_models(app: AppHandle) -> Result<Vec<String>, String> {
+    let key = assistant_key(&app).await?;
     ai::list_models(&app, key).await
 }
 
@@ -412,31 +423,18 @@ pub async fn ai_chat(
     window: WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
-    fla: State<'_, FreellmapiState>,
     on_event: Channel<AiEvent>,
-    pack: String,
-    message: String,
-    system: String,
-    memory_rounds: usize,
-    images: Vec<String>,
-    history_images: bool,
-    max_history_images: usize,
-    tools_enabled: bool,
+    request: ai::ChatRequest,
 ) -> Result<ChatResult, String> {
-    let embedded_key = fla.key();
-    drop(fla);
+    let embedded_key = assistant_key(&app).await?;
     let _guard = state.chat_lock.lock().await;
+    if !desktop::pet_ai(&app) {
+        return Err("已停用桌宠 AI".into());
+    }
     ai::chat(
         &app,
-        &pack,
+        request,
         on_event,
-        message,
-        system,
-        memory_rounds,
-        images,
-        history_images,
-        max_history_images,
-        tools_enabled,
         embedded_key,
         state.runtime(window.label()).ai_cancel.clone(),
     )
@@ -446,6 +444,7 @@ pub async fn ai_chat(
 #[tauri::command]
 pub fn hide_window(window: WebviewWindow) {
     let _ = window.hide();
+    desktop::broadcast(window.app_handle());
 }
 
 /// 设置页保存 extras 后调用：按数量显示 pet-2 / pet-3，多出来的隐藏。
@@ -455,7 +454,7 @@ pub fn hide_window(window: WebviewWindow) {
 fn force_show(window: &WebviewWindow) {
     use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOW};
     if let Ok(hwnd) = window.hwnd() {
-        let raw = hwnd.0 as *mut core::ffi::c_void;
+        let raw = hwnd.0;
         if !raw.is_null() {
             unsafe {
                 let _ = ShowWindow(windows::Win32::Foundation::HWND(raw), SW_SHOW);
@@ -468,22 +467,34 @@ fn force_show(window: &WebviewWindow) {
 fn force_show(_window: &WebviewWindow) {}
 
 #[tauri::command]
-pub fn sync_pet_windows(app: AppHandle, state: State<'_, AppState>, count: usize) {
-    let count = count.clamp(0, 2);
+pub async fn sync_pet_windows(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    count: usize,
+) -> Result<(), String> {
+    if window.label() != "pet" || !desktop::enabled(&app) {
+        return Err("仅主桌宠窗口可变更窗口数量".into());
+    }
+    let count = count.min(2);
+    let visible = window.is_visible().unwrap_or(false);
     if let Ok(mut guard) = state.active_pets.lock() {
-        *guard = count + 1;
+        *guard = count + 1
     }
     for (index, label) in ["pet-2", "pet-3"].iter().enumerate() {
         let active = index < count;
         if !active {
             app.state::<PetRegistry>().remove(label);
         }
+        if active {
+            desktop::ensure_window(&app, label)?;
+        }
         if let Some(window) = app.get_webview_window(label) {
-            if active {
+            if active && visible {
                 let _ = window.show();
                 force_show(&window);
-            } else {
-                let _ = window.hide();
+            } else if !active {
+                let _ = window.destroy();
             }
         }
         // 即使窗口暂时没就绪，也通知前端停止/恢复运动上报与互撞。
@@ -494,43 +505,68 @@ pub fn sync_pet_windows(app: AppHandle, state: State<'_, AppState>, count: usize
             serde_json::json!({ "target": *label, "active": active }),
         );
     }
-}
-
-/// 设置页是 tauri.conf.json 里预创建的隐藏窗口；第一次打开时显示，之后复用。
-#[tauri::command]
-pub fn open_settings(app: AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window("settings")
-        .ok_or("设置窗口没有创建（检查 tauri.conf.json）")?;
-    window.show().map_err(|e| e.to_string())?;
-    window.set_focus().map_err(|e| e.to_string())?;
+    desktop::broadcast(&app);
     Ok(())
 }
 
-/// 完整聊天记录窗口，同样是预创建的隐藏窗口。
 #[tauri::command]
-pub fn open_history(
+pub async fn open_settings(app: AppHandle) -> Result<(), String> {
+    let window = desktop::ensure_window(&app, "settings")?;
+    window.show().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())
+}
+
+#[derive(Clone, Serialize)]
+pub struct HistorySelection {
+    pack: String,
+    name: Option<String>,
+    revision: u64,
+}
+
+#[derive(Default)]
+struct HistorySlot(Mutex<Option<HistorySelection>>);
+
+#[tauri::command]
+pub fn history_selection(app: AppHandle) -> Result<Option<HistorySelection>, String> {
+    Ok(app
+        .state::<HistorySlot>()
+        .0
+        .lock()
+        .map_err(|_| "无法读取聊天对象")?
+        .clone())
+}
+
+#[tauri::command]
+pub async fn open_history(
     app: AppHandle,
     pack: Option<String>,
     pet_name: Option<String>,
 ) -> Result<(), String> {
-    let window = app
-        .get_webview_window("history")
-        .ok_or("聊天记录窗口没有创建（检查 tauri.conf.json）")?;
-    let pack = pack.unwrap_or_else(|| "lulu".to_string());
-    let _ = app.emit_to(
-        "history",
-        "history-pack",
-        serde_json::json!({ "pack": pack, "name": pet_name }),
-    );
+    let slot = app.state::<HistorySlot>();
+    let selection = {
+        let mut current = slot.0.lock().map_err(|_| "无法选择聊天对象")?;
+        let next = HistorySelection {
+            pack: history_pack(pack),
+            name: pet_name,
+            revision: current
+                .as_ref()
+                .map_or(1, |old| old.revision.saturating_add(1)),
+        };
+        *current = Some(next.clone());
+        next
+    };
+    let window = desktop::ensure_window(&app, "history")?;
+    let _ = app.emit_to("history", "history-pack", selection);
     window.show().map_err(|e| e.to_string())?;
-    window.set_focus().map_err(|e| e.to_string())?;
-    Ok(())
+    window.set_focus().map_err(|e| e.to_string())
 }
 
 /// 前端调试探针：写 stdout 与 src-tauri/probe.log。只在开发期调用。
 #[tauri::command]
 pub fn debug_log(line: String) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
     println!("[deskling] {line}");
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("probe.log");
     if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -656,9 +692,55 @@ fn cursor_shape_ready(_window: &WebviewWindow, _since: &mut Option<Instant>) -> 
 
 /// 16ms 光标轮询：进入任一交互矩形 -> 接收鼠标；否则整窗穿透。
 /// 同时每 5s 重申置顶与跳过任务栏，防止 Windows 自己掉状态。
+pub fn wake_pointers(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    for label in desktop::PETS {
+        if let Some(window) = app.get_webview_window(label) {
+            let runtime = state.runtime(label);
+            runtime
+                .visible
+                .store(window.is_visible().unwrap_or(false), Ordering::Release);
+            if let Ok(thread) = runtime.worker.lock() {
+                if let Some(t) = thread.as_ref() {
+                    t.unpark()
+                }
+            };
+        }
+    }
+}
+fn stop_one(runtime: &WindowRuntime) {
+    runtime.stopped.store(true, Ordering::Release);
+    runtime.ai_cancel.store(true, Ordering::Release);
+    if let Ok(thread) = runtime.worker.lock() {
+        if let Some(t) = thread.as_ref() {
+            t.unpark()
+        }
+    }
+}
+pub fn stop_pointers(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if let Ok(mut all) = state.windows.lock() {
+        for (_, rt) in all.drain() {
+            stop_one(&rt)
+        }
+    }
+    if let Ok(mut guard) = state.active_pets.lock() {
+        *guard = 1;
+    }
+    let _ = app.remove_tray_by_id("deskling");
+}
 fn spawn_pointer_loop(window: WebviewWindow, app: AppHandle) {
-    let label = window.label().to_string();
+    let runtime = app.state::<AppState>().runtime(window.label());
+    let watcher = Arc::clone(&runtime);
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            stop_one(&watcher)
+        }
+    });
     std::thread::spawn(move || {
+        if let Ok(mut worker) = runtime.worker.lock() {
+            *worker = Some(std::thread::current())
+        }
         let mut last_inside: Option<bool> = None;
         let mut last_watchdog = Instant::now();
         let mut shape_since: Option<Instant> = None;
@@ -667,7 +749,14 @@ fn spawn_pointer_loop(window: WebviewWindow, app: AppHandle) {
             if !state.running.load(Ordering::Relaxed) {
                 break;
             }
-            let runtime = state.runtime(&label);
+            if runtime.stopped.load(Ordering::Acquire) {
+                break;
+            }
+            if !runtime.visible.load(Ordering::Acquire) {
+                last_inside = None;
+                std::thread::park();
+                continue;
+            }
             let dpr = runtime.view_dpr.lock().map(|g| *g).unwrap_or(1.0);
             let origin = window
                 .inner_position()
@@ -732,51 +821,53 @@ fn initial_anchor(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
-fn build_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "显示桌宠", true, None::<&str>)?;
-    let hide = MenuItem::with_id(app, "hide", "隐藏桌宠", true, None::<&str>)?;
-    let setup = MenuItem::with_id(app, "setup", "准备素材 / 运行环境", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "隐藏桌宠", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &hide, &setup, &quit])?;
-    let mut builder = TrayIconBuilder::with_id("main")
+pub fn show_pets(app: &AppHandle) {
+    let count = app
+        .state::<AppState>()
+        .active_pets
+        .lock()
+        .map(|v| *v)
+        .unwrap_or(1);
+    for label in desktop::PETS.into_iter().take(count) {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.show();
+            force_show(&win);
+        }
+    }
+    desktop::broadcast(app);
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "显示宠物窗口", true, None::<&str>)?;
+    let hide = MenuItem::with_id(app, "hide", "隐藏宠物窗口", true, None::<&str>)?;
+    let all = MenuItem::with_id(app, "all", "隐藏所有助手窗口", true, None::<&str>)?;
+    let setup = MenuItem::with_id(app, "setup", "管理可选组件", true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", "停用桌宠", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &hide, &all, &setup, &stop])?;
+    let mut builder = TrayIconBuilder::with_id("deskling")
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => {
-                if !bootstrap::pet_ready(app) {
-                    let _ = bootstrap::open_setup(app);
-                    return;
-                }
-                let count = app
-                    .state::<AppState>()
-                    .active_pets
-                    .lock()
-                    .map(|guard| *guard)
-                    .unwrap_or(1);
-                for (index, label) in ["pet", "pet-2", "pet-3"].iter().enumerate() {
-                    if index >= count {
-                        break;
-                    }
-                    if let Some(win) = app.get_webview_window(label) {
-                        let _ = win.show();
+        .on_menu_event(|app, event| {
+            match event.id().as_ref() {
+                "show" => show_pets(app),
+                "hide" => {
+                    for label in desktop::PETS {
+                        if let Some(win) = app.get_webview_window(label) {
+                            let _ = win.hide();
+                        }
                     }
                 }
-                if let Some(win) = app.get_webview_window("pet") {
-                    let _ = win.set_focus();
+                "all" => hide_all(app),
+                "setup" => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _ = bootstrap::open_setup(&app);
+                    });
                 }
+                "stop" => desktop::stop_from_tray(app),
+                _ => {}
             }
-            "hide" => {
-                for label in ["pet", "pet-2", "pet-3"] {
-                    if let Some(win) = app.get_webview_window(label) {
-                        let _ = win.hide();
-                    }
-                }
-            }
-            "setup" => {
-                let _ = bootstrap::open_setup(app);
-            }
-            "quit" => hide_pet_windows(app),
-            _ => {}
+            desktop::broadcast(app);
         });
     if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
@@ -788,6 +879,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 pub(crate) fn manage_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
         .manage(AppState::default())
+        .manage(HistorySlot::default())
         .manage(FreellmapiState::default())
         .manage(bootstrap::BootstrapState::default())
         .manage(system::SystemState::default())
@@ -795,82 +887,36 @@ pub(crate) fn manage_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builde
         .manage(PetRegistry::default())
 }
 
-/// 预创建桌宠窗口、托盘和穿透轮询，但先不显示；等主窗口启动完成后再亮出来。
-pub fn prepare(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
-    {
-        for label in ["pet", "pet-2", "pet-3"] {
-            if let Some(window) = app.get_webview_window(label) {
-                let _ = window.set_visible_on_all_workspaces(true);
-            }
+/// 动态创建的窗口关闭时只隐藏，停用时由宿主统一销毁。
+pub fn attach(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
+    let handle = win.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = handle.hide();
+            desktop::broadcast(handle.app_handle());
         }
-    }
-    let window = app
-        .get_webview_window("pet")
-        .ok_or("pet window not found in tauri config")?;
-    if let Err(error) = build_tray(app) {
-        eprintln!("[deskling] 托盘图标不可用：{error}");
-    }
-    api::start(app.handle().clone());
-    for label in ["settings", "history"] {
-        if let Some(win) = app.get_webview_window(label) {
-            let handle = win.clone();
-            win.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = handle.hide();
-                }
-            });
+    });
+    if desktop::PETS.contains(&win.label()) {
+        if win.label() == "pet" && build_tray(app).is_err() {
+            log::warn!("桌宠托盘不可用")
         }
-    }
-    if let Some(win) = app.get_webview_window("setup") {
-        let handle = win.clone();
-        win.on_window_event(move |event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let app = handle.app_handle();
-                if bootstrap::pet_ready(app) {
-                    bootstrap::show_pet(app);
-                }
-            }
-        });
-    }
-    for label in ["pet", "pet-2", "pet-3"] {
-        if let Some(extra) = app.get_webview_window(label) {
-            let handle = extra.clone();
-            extra.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = handle.hide();
-                }
-            });
-            let _ = extra.hide();
-            initial_anchor(&extra)?;
-            #[cfg(not(target_os = "linux"))]
-            let _ = extra.set_ignore_cursor_events(true);
-            spawn_pointer_loop(extra.clone(), app.handle().clone());
+        #[cfg(target_os = "macos")]
+        let _ = win.set_visible_on_all_workspaces(true);
+        initial_anchor(win)?;
+        #[cfg(not(target_os = "linux"))]
+        let _ = win.set_ignore_cursor_events(true);
+        if let Ok(mut all) = app.state::<AppState>().windows.lock() {
+            all.remove(win.label());
         }
+        spawn_pointer_loop(win.clone(), app.clone());
     }
-    initial_anchor(&window)?;
     Ok(())
 }
 
-/// 主窗口已经显示后再启动桌宠；素材未就绪时先打开引导窗口。
-pub fn start_after_host_ready(app: &AppHandle) {
-    let bootstrap_status = bootstrap::status(app);
-    if bootstrap_status.ready {
-        bootstrap::show_pet(app);
-    } else if let Err(error) = bootstrap::open_setup(app) {
-        eprintln!("[bootstrap] 无法打开首启窗口：{error}");
-        bootstrap::show_pet(app);
-    }
-    if runtime::node_binary(app).is_some() || runtime::system_node().is_some() {
-        freellmapi::start(app.clone());
-    }
-}
-
 pub fn shutdown(app: &AppHandle) {
-    hide_pet_windows(app);
+    desktop::stop_control(app);
+    stop_pointers(app);
     freellmapi::stop(&app.state::<FreellmapiState>());
     voice::shutdown(&app.state::<voice::VoiceState>());
     app.state::<AppState>()

@@ -41,6 +41,26 @@ const columns: Dataset['columns'] = [
 ];
 
 describe('detail column sums', () => {
+  it('逐列分单位合计，并在同页有缺值时标明已知数与缺值行数', () => {
+    render(
+      <ChartView
+        dataset={detailDataset(columns)}
+        chartType="kpi"
+        result={result([
+          { cells: ['PO1', '3', '4'], units: [null, '箱', '箱'] },
+          { cells: ['PO2', '6', '2'], units: [null, '个', '个'] },
+          { cells: ['PO3', '5', '1'], units: [null, '箱', ''] },
+          { cells: ['PO4', '', '2'], units: [null, '箱', '箱'] },
+        ])}
+      />,
+    );
+    expect(screen.getByText('合计').closest('tr')).toHaveTextContent(
+      '已知 8 箱 / 6 个（缺 1 行）',
+    );
+    expect(screen.getByText('合计').closest('tr')).toHaveTextContent(
+      '已知 6 箱 / 2 个（缺 1 行）',
+    );
+  });
   it('sums only the columns marked for a total', () => {
     render(
       <ChartView

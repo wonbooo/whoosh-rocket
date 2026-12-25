@@ -1,43 +1,57 @@
 name: release
-
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
   release:
+    needs: checks
     permissions:
       contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-
+          node-version: 24
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.1
-
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Install voice sidecar dependencies
-        run: bun install --frozen-lockfile
-        working-directory: voice
-
-      - uses: tauri-apps/tauri-action@v0
+      - run: bun install --frozen-lockfile
+      - name: Build and sign the x64 installer
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Contents of the minisign private key. Password is unset because this key has none.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        with:
-          tagName: v__VERSION__
-          releaseName: 咻咻小火箭 v__VERSION__
-          releaseBody: ''
-          releaseDraft: false
-          prerelease: false
+        run: |
+          bun run tauri:build
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          git diff --exit-code -- src-tauri/Cargo.lock bun.lock voice/bun.lock
+      - name: Prepare and verify the update artifacts
+        run: node scripts/release.mjs prepare staged
+      - name: Check clean install and silent upgrade on the hosted runner
+        timeout-minutes: 10
+        run: ./scripts/windows-smoke.ps1
+      - name: Upload to a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem -File -LiteralPath staged).FullName
+          gh release create "$env:GITHUB_REF_NAME" @files --draft --verify-tag --title "咻咻小火箭 $env:GITHUB_REF_NAME" --generate-notes
+      - name: Check downloaded assets and signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$env:GITHUB_REF_NAME" --dir downloaded
+          if ($LASTEXITCODE -ne 0) { throw "Cannot download draft" }
+          node scripts/release.mjs verify downloaded staged
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$env:GITHUB_REF_NAME" --draft=false --latest

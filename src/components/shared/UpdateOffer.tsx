@@ -1,3 +1,6 @@
+import { pendingWork } from '@/lib/usePendingWork';
+import { noteIssue, noteUpdate, useDiagnostics } from '@/store/useDiagnostics';
+import type { Update } from '@tauri-apps/plugin-updater';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpCircle } from 'lucide-react';
 import { isTauriRuntime } from '@/apis/kingdee/transport';
@@ -10,12 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-
-interface AvailableUpdate {
-  version: string;
-  notes: string;
-  install: (onStatus: (status: string) => void) => Promise<void>;
-}
 
 export function UpdateOffer({
   version,
@@ -50,7 +47,11 @@ export function UpdateOffer({
             {notes}
           </p>
         ) : null}
-        {error ? <p className="text-sm text-red-600">{error}</p> : null}
+        {error ? (
+          <p role="alert" className="text-sm text-red-600">
+            {error}
+          </p>
+        ) : null}
         <DialogFooter>
           <Button
             type="button"
@@ -70,88 +71,119 @@ export function UpdateOffer({
 }
 
 export function UpdateButton() {
-  const updateRef = useRef<AvailableUpdate | null>(null);
-  const [ready, setReady] = useState(false);
+  const [attempt, retry] = useState(0);
+  const [update, setUpdate] = useState<Update | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const installing = useRef(false);
   const [status, setStatus] = useState('正在下载…');
   const [error, setError] = useState('');
+  const state = useDiagnostics((s) => s.check.state);
+  const desktop = isTauriRuntime();
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
-      return;
-    }
-    let cancelled = false;
+    if (!desktop) return;
+    let active = true;
+    let resource: Update | null = null;
+    const close = (value: Update | null) => {
+      if (value) void value.close().catch(() => undefined);
+    };
+    noteUpdate('检查中');
     void (async () => {
       try {
         const { check } = await import('@tauri-apps/plugin-updater');
-        const { relaunch } = await import('@tauri-apps/plugin-process');
-        const found = await check();
-        if (!found || cancelled) {
-          await found?.close();
+        if (!active) return;
+        resource = await check({ timeout: 15000 });
+        if (!active) {
+          close(resource);
           return;
         }
-        updateRef.current = {
-          version: found.version,
-          notes: found.body?.trim() ?? '',
-          install: async (onStatus) => {
-            await found.downloadAndInstall((event) => {
-              onStatus(event.event === 'Finished' ? '正在安装…' : '正在下载…');
-            });
-            await relaunch();
-          },
-        };
-        setReady(true);
+        setUpdate(resource);
+        noteUpdate(resource ? '有可用更新' : '已是最新版');
       } catch {
-        updateRef.current = null;
+        if (active) {
+          noteUpdate('检查失败');
+          noteIssue('应用更新', '检查', '请检查网络和连接配置');
+        }
       }
     })();
     return () => {
-      cancelled = true;
+      active = false;
+      close(resource);
     };
-  }, []);
+  }, [attempt, desktop]);
 
-  const update = updateRef.current;
-  if (!ready || !update) {
-    return null;
-  }
-
-  const confirm = () => {
-    if (busy) {
+  if (!desktop) return null;
+  const confirm = async () => {
+    if (installing.current || !update) return;
+    if (pendingWork()) {
+      setError('请先处理未完成的工作，暂不能安装。' + pendingWork());
       return;
     }
+    installing.current = true;
     setBusy(true);
     setError('');
     setStatus('正在下载…');
-    void update.install(setStatus).catch((cause: unknown) => {
+    try {
+      const { relaunch } = await import('@tauri-apps/plugin-process');
+      await update.downloadAndInstall((event) =>
+        setStatus(event.event === 'Finished' ? '正在安装…' : '正在下载…'),
+      );
+      await relaunch();
+    } catch {
+      installing.current = false;
       setBusy(false);
-      setError(cause instanceof Error ? cause.message : '更新没有完成。');
-    });
+      setError('更新没有完成，请检查网络、安装权限和签名后重试。');
+      noteUpdate('安装失败');
+      noteIssue('应用更新', '安装', '请重试或联系管理员');
+    }
   };
-
+  const label = update
+    ? '有可用更新'
+    : state === '检查中'
+      ? '正在检查更新'
+      : state + '，点击重新检查更新';
   return (
     <>
       <Button
         type="button"
-        variant="ghost"
         size="icon"
-        aria-label="有可用更新"
-        title={`有可用更新 ${update.version}`}
-        className="h-9 w-9 text-[var(--metric)] hover:text-[var(--metric)]"
-        onClick={() => setOpen(true)}
+        variant="ghost"
+        aria-label={label}
+        title={update ? label + ' ' + update.version : label}
+        disabled={state === '检查中' || busy}
+        className={
+          'relative h-9 w-9 ' +
+          (update
+            ? 'text-[var(--metric)]'
+            : state === '检查失败'
+              ? 'text-amber-600'
+              : 'text-muted-foreground')
+        }
+        onClick={() => {
+          if (update) {
+            setError('');
+            setOpen(true);
+          } else retry((n) => n + 1);
+        }}
       >
-        <ArrowUpCircle className="h-5 w-5" />
+        <ArrowUpCircle size={18} />
+        {(state === '检查失败' || update) && (
+          <span className="absolute right-0 top-0 rounded-full bg-current p-1" />
+        )}
       </Button>
-      <UpdateOffer
-        version={update.version}
-        notes={update.notes}
-        open={open}
-        busy={busy}
-        status={status}
-        error={error}
-        onOpenChange={setOpen}
-        onConfirm={confirm}
-      />
+      {update && (
+        <UpdateOffer
+          version={update.version}
+          notes={update.body?.trim() ?? ''}
+          open={open}
+          busy={busy}
+          status={status}
+          error={error}
+          onOpenChange={setOpen}
+          onConfirm={() => void confirm()}
+        />
+      )}
     </>
   );
 }

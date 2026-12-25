@@ -1135,6 +1135,7 @@ export class Pet {
       { label: '待办事项', action: () => this.onTodo(), hint: 'D 键' },
       { label: '碎碎念', action: () => this.onMutter() },
       { label: '对话', action: () => this.onChat(), hint: 'T 键' },
+      { label: '聊天记录', action: () => this.onHistory() },
       { label: '设置', action: () => this.onSettings() },
       ...(showActions
         ? [{ label: '动作', action: () => {}, children: actionChildren }]
@@ -1142,7 +1143,8 @@ export class Pet {
       ...(showActions ? [] : sleepItems),
       { label: '-', action: () => {} },
       { label: '重载', action: () => location.reload() },
-      { label: '隐藏', action: () => void this.bridge.quit() },
+      { label: '隐藏当前宠物', action: () => void this.bridge.hide() },
+      { label: '隐藏所有助手窗口', action: () => void this.bridge.quit() },
     ];
 
     this.overlayOpen = true;

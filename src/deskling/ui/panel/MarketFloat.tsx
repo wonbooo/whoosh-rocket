@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { quoteFeed } from '../../market/quoteFeed';
 import { type RefObject, useState } from 'react';
 import type { AlertStore } from '../../market/alerts';
 import type { MarketQuote } from '../../market/biquote';
@@ -38,6 +40,7 @@ function saveTab(tab: Tab): void {
 /** 行情浮层：全球 / 股票 / 提醒，打开时轮询自选。 */
 export function MarketFloat({
   open,
+  enabled,
   alerts,
   globalWatchlist,
   stockWatchlist,
@@ -48,6 +51,7 @@ export function MarketFloat({
   panelRef,
 }: {
   open: boolean;
+  enabled: boolean;
   alerts: AlertStore;
   globalWatchlist: string[];
   stockWatchlist: StockEntry[];
@@ -58,6 +62,12 @@ export function MarketFloat({
   panelRef: RefObject<HTMLDivElement | null>;
 }) {
   const [tab, setTab] = useState<Tab>(readTab);
+  useEffect(() => {
+    if (enabled && open) {
+      quoteFeed.panel(tab);
+      return () => quoteFeed.panel('');
+    }
+  }, [tab, enabled, open]);
   const choose = (next: Tab): void => {
     setTab(next);
     saveTab(next);
@@ -118,7 +128,11 @@ export function MarketFloat({
           ✕
         </button>
       </div>
-      {tab === 'market' ? (
+      {!enabled ? (
+        <p className="p-5 text-sm">
+          行情已停用或暂停。请在主窗口的「本机诊断」中查看桌宠设置。
+        </p>
+      ) : tab === 'market' ? (
         <MarketView active={open} />
       ) : tab === 'stocks' ? (
         <StockView active={open} />

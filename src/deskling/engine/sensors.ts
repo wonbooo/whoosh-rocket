@@ -9,11 +9,6 @@ export interface GravityVector {
   y: number;
 }
 
-interface OrientationLike {
-  beta: number | null;
-  gamma: number | null;
-}
-
 /** 倾斜角（度）→ 重力向量；beta 前后倾、gamma 左右倾。 */
 export function tiltGravity(
   beta: number,

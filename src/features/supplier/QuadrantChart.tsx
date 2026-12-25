@@ -13,25 +13,21 @@ export function QuadrantChart({
   target,
   meanAmount,
   xLabel,
+  yLabel,
 }: {
   points: QuadrantPoint[];
   target: number;
   meanAmount: number;
   xLabel: string;
+  yLabel: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const mode = useColorMode();
   const dark = mode === 'dark';
-  const signature = points
-    .map(
-      (point) =>
-        `${point.supplier}:${point.rate}:${point.amountWan}:${point.orderCount}`,
-    )
-    .join('|');
   const [orderMin, orderMax] = useMemo(() => {
     const counts = points.map((point) => point.orderCount);
     return [Math.min(...counts), Math.max(...counts)] as const;
-  }, [signature, points]);
+  }, [points]);
   const [orderRange, setOrderRange] = useState<[number, number]>([
     orderMin,
     orderMax,
@@ -39,8 +35,10 @@ export function QuadrantChart({
   useEffect(() => {
     setOrderRange([orderMin, orderMax]);
   }, [orderMax, orderMin]);
-  const visible = pointsInOrderRange(points, orderRange[0], orderRange[1]);
-  const visibleKey = visible.map((point) => point.supplier).join('|');
+  const visible = useMemo(
+    () => pointsInOrderRange(points, orderRange[0], orderRange[1]),
+    [points, orderRange],
+  );
 
   useEffect(() => {
     const node = container.current;
@@ -65,13 +63,14 @@ export function QuadrantChart({
       const counts = points.map((point) => point.orderCount);
       const xMin = Math.min(target, ...rates) - 2;
       const xMax = Math.max(100, target, ...rates) + 1;
-      const yMax = Math.max(meanAmount, ...amounts, 1) * 1.2;
+      const yMax = (Math.max(meanAmount, ...amounts, 0) || 1) * 1.2;
+      const yMin = Math.min(meanAmount, ...amounts, 0) * 1.2;
       chart.options({
         type: 'view',
         theme: chartTheme(dark),
         scale: {
           x: { domain: [xMin, xMax], nice: false },
-          y: { domain: [0, yMax], nice: false },
+          y: { domain: [yMin, yMax], nice: false },
           size: {
             domain: [Math.min(...counts), Math.max(...counts)],
             range: [12, 48],
@@ -82,7 +81,7 @@ export function QuadrantChart({
             title: xLabel,
             labelFormatter: (value: number) => formatAxisRate(Number(value)),
           },
-          y: { title: '采购金额（万元）' },
+          y: { title: yLabel },
         },
         legend: { size: false },
         interaction: { legendFilter: false },
@@ -90,7 +89,7 @@ export function QuadrantChart({
           {
             type: 'line',
             data: [
-              { rate: target, amountWan: 0 },
+              { rate: target, amountWan: yMin },
               { rate: target, amountWan: yMax },
             ],
             encode: { x: 'rate', y: 'amountWan' },
@@ -145,7 +144,7 @@ export function QuadrantChart({
               title: 'supplier',
               items: [
                 { field: 'rateText', name: xLabel },
-                { field: 'amountWan', name: '采购金额（万元）' },
+                { field: 'amountWan', name: yLabel },
                 { field: 'orderCount', name: '采购单量' },
               ],
             },
@@ -161,7 +160,7 @@ export function QuadrantChart({
       observer.disconnect();
       chart?.destroy();
     };
-  }, [dark, meanAmount, points, signature, target, visibleKey, xLabel]);
+  }, [dark, meanAmount, points, target, visible, xLabel, yLabel]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -204,7 +203,7 @@ export function QuadrantChart({
         ref={container}
         className="min-h-0 w-full flex-1"
         role="img"
-        aria-label={`${xLabel}、采购金额和单量气泡图`}
+        aria-label={`${xLabel}、${yLabel}和单量气泡图`}
       />
     </div>
   );

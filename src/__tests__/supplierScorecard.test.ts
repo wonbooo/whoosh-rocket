@@ -3,19 +3,25 @@ import type { SupplierPortrait } from '@/features/supplier/portrait';
 import {
   agilityScore,
   formatRatioChange,
+  formatScore,
   normalizeWeights,
   ratingOf,
   scaleScore,
   scoreSuppliers,
   weightsFromPercent,
 } from '@/features/supplier/scorecard';
-import { DEFAULT_SCORE_WEIGHTS } from '@/features/supplier/supplierTargets';
+import {
+  DEFAULT_SCORE_WEIGHTS,
+  scorePolicy,
+} from '@/features/supplier/supplierTargets';
 
 function portrait(
   overrides: Partial<SupplierPortrait> & { supplier: string },
 ): SupplierPortrait {
   return {
     category: null,
+    orderSamples: 3,
+    inspectionSamples: 3,
     timeliness: null,
     quality: null,
     purchaseAmount: null,
@@ -71,7 +77,7 @@ describe('score weights and components', () => {
     });
     expect(
       normalizeWeights({ timeliness: 0, quality: 0, scale: 0, agility: 0 }),
-    ).toEqual(DEFAULT_SCORE_WEIGHTS);
+    ).toEqual({ timeliness: 0, quality: 0, scale: 0, agility: 0 });
   });
 
   it('rates A at 85, B from 75, and C below 75', () => {
@@ -122,9 +128,11 @@ describe('scoreSuppliers', () => {
         deliveryDays: null,
       }),
     ]);
-    expect(row?.score).toBeCloseTo(90);
+    expect(row?.score).toBeNull();
+    expect(row?.trialScore).toBeCloseTo(90);
     expect(row?.scaleBasis).toBe('none');
-    expect(row?.rating).toBe('A');
+    expect(row?.rating).toBeNull();
+    expect(row?.withheld).toContain('指标不完整');
   });
 
   it('uses purchase amount for scale when instock amount is missing', () => {
@@ -145,11 +153,14 @@ describe('scoreSuppliers', () => {
       }),
     ]);
     expect(rows.find((row) => row.supplier === '甲供')).toMatchObject({
-      score: 100,
+      score: null,
+      trialScore: 100,
       scaleBasis: 'purchase',
       instockAmount: null,
     });
-    expect(rows.find((row) => row.supplier === '乙供')?.score).toBeCloseTo(50);
+    expect(rows.find((row) => row.supplier === '乙供')?.trialScore).toBeCloseTo(
+      50,
+    );
   });
 
   it('leaves the score empty when every metric is missing', () => {
@@ -171,5 +182,47 @@ describe('scoreSuppliers', () => {
     expect(formatRatioChange(row?.amountChange ?? null)).toBe('+6.0%');
     expect(formatRatioChange(-0.024)).toBe('-2.4%');
     expect(formatRatioChange(null)).toBeNull();
+  });
+});
+
+it('指定期间的权重、门槛和临界显示使用同一版本，等比例试算仍然不出等级', () => {
+  const v1 = scorePolicy('2026-12');
+  const v2 = {
+    ...v1,
+    version: 'test',
+    effectiveFrom: '2027-01',
+    a: 95,
+    b: 90,
+    weights: { timeliness: 0.25, quality: 0.25, scale: 0.25, agility: 0.25 },
+  };
+  const history = [v1, v2];
+  const data = [
+    portrait({
+      supplier: '甲',
+      timeliness: 0.8,
+      quality: 0.8,
+      instockAmount: 500,
+      deliveryDays: 3,
+    }),
+  ];
+  expect(
+    scoreSuppliers(data, undefined, scorePolicy('2026-12', history))[0],
+  ).toMatchObject({ score: 88, rating: 'A' });
+  expect(
+    scoreSuppliers(data, undefined, scorePolicy('2027-01', history))[0],
+  ).toMatchObject({ score: 90, rating: 'B' });
+  expect(formatScore(89.96, v2)).toBe('89.96');
+  expect(formatScore(94.96, v2)).toBe('94.96');
+  const doubled = scoreSuppliers(
+    data,
+    { timeliness: 60, quality: 60, scale: 50, agility: 30 },
+    v1,
+    'trial',
+  )[0];
+  expect(doubled).toMatchObject({
+    score: null,
+    trialScore: 88,
+    rating: null,
+    withheld: ['个人试算'],
   });
 });

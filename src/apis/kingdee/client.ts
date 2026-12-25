@@ -1,3 +1,11 @@
+import { noteIssue } from '@/store/useDiagnostics';
+import { invoke } from '@tauri-apps/api/core';
+import {
+  canReuseCredential,
+  assertGeneration,
+  normalizeServerUrl,
+  type KingdeeConnectionSettings,
+} from '@/store/useKingdeeStore';
 import axios, { type AxiosError } from 'axios';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 import type { KingdeeConfig, KingdeeLoginResult } from '@/types/kingdee';
@@ -5,12 +13,10 @@ import {
   isTauriRuntime,
   parseKingdeeBody,
   KINGDEE_JSON_HEADERS,
-  KINGDEE_UPSTREAM_HEADERS,
 } from '@/apis/kingdee/transport';
 import { isAuthFailure, wrapAuthError } from '@/apis/kingdee/utils';
 
 const AUTH_SERVICES = [
-  'AuthService.LoginByAppSecret',
   'AuthService.ValidateUser',
   'AccountService.GetDataCenterList',
 ];
@@ -32,29 +38,16 @@ export class KingdeeAuthError extends KingdeeError {
   }
 }
 
-function normalizeBaseUrl(url: string): string {
-  return url.endsWith('/') ? url : `${url}/`;
-}
-
 export function getKingdeeConfig(): KingdeeConfig {
   const stored = useKingdeeStore.getState();
   return {
-    serverUrl: normalizeBaseUrl(
-      stored.serverUrl || import.meta.env.VITE_KD_SERVER_URL || '/k3cloud/',
+    serverUrl: normalizeServerUrl(
+      stored.serverUrl || import.meta.env.VITE_KD_SERVER_URL || '',
     ),
-    acctId: stored.acctName || import.meta.env.VITE_KD_ACCT_ID || '',
-    username: stored.username || import.meta.env.VITE_KD_USERNAME || '',
-    password: stored.password || '',
-    appId: import.meta.env.VITE_KD_APP_ID ?? '',
-    appSecret: import.meta.env.VITE_KD_APP_SEC ?? '',
+    acctId: stored.acctName,
+    username: stored.username,
     lcid: Number(import.meta.env.VITE_KD_LCID ?? 2052),
-    orgNum: Number(import.meta.env.VITE_KD_ORG_NUM ?? 0),
   };
-}
-
-function serviceUrl(serviceName: string): string {
-  const { serverUrl } = getKingdeeConfig();
-  return `${serverUrl}${serviceName}.common.kdsvc`;
 }
 
 function isAuthService(serviceName: string): boolean {
@@ -104,66 +97,17 @@ export function formatKingdeeError(error: unknown): string {
   return '请检查连接信息';
 }
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const sessionId = useKingdeeStore.getState().sessionId;
-  const sessionHeaders: Record<string, string> = {};
-  if (sessionId) {
-    sessionHeaders['kdservice-sessionid'] = sessionId;
+let connection = new AbortController();
+useKingdeeStore.subscribe((state, prev) => {
+  if (state.generation !== prev.generation) {
+    const previous = connection;
+    connection = new AbortController();
+    previous.abort();
   }
+});
 
-  if (isTauriRuntime()) {
-    const { fetch } = await import('@tauri-apps/plugin-http');
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { ...KINGDEE_UPSTREAM_HEADERS, ...sessionHeaders },
-      body: JSON.stringify(body),
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      throw new KingdeeError(
-        `金蝶接口 HTTP ${response.status}`,
-        text || response.statusText,
-      );
-    }
-    return parseKingdeeBody<T>(text);
-  }
-
-  try {
-    const { data } = await axios.post<T>(
-      `/__kingdee?target=${encodeURIComponent(url)}`,
-      body,
-      {
-        timeout: 120_000,
-        headers: {
-          ...KINGDEE_JSON_HEADERS,
-          ...sessionHeaders,
-          'X-Kingdee-Url': url,
-        },
-      },
-    );
-    return data;
-  } catch (error) {
-    const axiosError = error as AxiosError;
-    const status = axiosError.response?.status;
-    const payload = axiosError.response?.data;
-    throw new KingdeeError(
-      payloadMessage(payload) ||
-        (status ? `金蝶接口 HTTP ${status}` : axiosError.message) ||
-        '金蝶接口调用失败',
-      payload,
-    );
-  }
-}
-
-export async function execute<T = unknown>(
-  serviceName: string,
-  parameters: unknown[] = [],
-): Promise<T> {
-  if (!isAuthService(serviceName)) {
-    await ensureSession();
-  }
-
-  const body = {
+function makeBody(parameters: unknown[]) {
+  return {
     format: 1,
     useragent: 'ApiClient',
     rid: crypto.randomUUID(),
@@ -171,23 +115,105 @@ export async function execute<T = unknown>(
     timestamp: String(Math.floor(Date.now() / 1000)),
     v: '1.0',
   };
+}
 
-  try {
-    const data = await postJson<T>(serviceUrl(serviceName), body);
-    if (isAuthFailure(data)) {
-      useKingdeeStore.getState().clearSession();
-      throw new KingdeeAuthError(wrapAuthError(data));
+async function postJson<T>(
+  server: string,
+  service: string,
+  parameters: unknown[],
+  session: string | null,
+  signal: AbortSignal,
+): Promise<T> {
+  if (!server) throw new KingdeeError('请检查金蝶服务地址');
+  signal.throwIfAborted();
+  const body = makeBody(parameters);
+  if (isTauriRuntime()) {
+    const cancel = () => {
+      void invoke('kingdee_cancel', { rid: body.rid }).catch(() => undefined);
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      const text = await invoke<string>('kingdee_request', {
+        server,
+        service,
+        body,
+        session,
+      });
+      return parseKingdeeBody<T>(text);
+    } catch (error) {
+      throw new KingdeeError(
+        typeof error === 'string' ? error : '金蝶未返回有效响应',
+      );
+    } finally {
+      signal.removeEventListener('abort', cancel);
     }
+  }
+  const url = server + service + '.common.kdsvc';
+  try {
+    const { data } = await axios.post<T>(
+      '/__kingdee?target=' + encodeURIComponent(url),
+      body,
+      {
+        timeout: 120000,
+        signal,
+        headers: {
+          ...KINGDEE_JSON_HEADERS,
+          ...(session ? { 'kdservice-sessionid': session } : {}),
+        },
+      },
+    );
     return data;
   } catch (error) {
-    if (error instanceof KingdeeAuthError || error instanceof KingdeeError) {
-      throw error;
-    }
+    const { response } = error as AxiosError;
     throw new KingdeeError(
-      error instanceof Error ? error.message : '金蝶接口调用失败',
-      error,
+      payloadMessage(response?.data) ||
+        (response
+          ? '金蝶接口 HTTP ' + response.status
+          : '金蝶连接失败，请检查网络和服务器地址'),
     );
   }
+}
+
+export async function execute<T = unknown>(
+  serviceName: string,
+  parameters: unknown[] = [],
+  signal?: AbortSignal,
+): Promise<T> {
+  const auth = isAuthService(serviceName);
+  const { generation, sessionId } = useKingdeeStore.getState();
+  if (!auth && !sessionId) throw new KingdeeError('未连接金蝶，请主动连接');
+  const op = auth
+    ? '连接'
+    : serviceName.endsWith('Query') || serviceName.endsWith('.View')
+      ? '金蝶查询'
+      : '金蝶写单';
+  const linked = signal
+    ? AbortSignal.any([signal, connection.signal])
+    : connection.signal;
+  const data = await postJson<T>(
+    getKingdeeConfig().serverUrl,
+    serviceName,
+    parameters,
+    auth ? null : sessionId,
+    linked,
+  ).catch((error: unknown) => {
+    signal?.throwIfAborted();
+    if (generation === useKingdeeStore.getState().generation)
+      noteIssue(
+        op,
+        '请求',
+        op === '金蝶写单' ? '请在原批次核实' : '请检查网络和连接配置',
+      );
+    throw error;
+  });
+  signal?.throwIfAborted();
+  assertGeneration(generation);
+  if (!auth && isAuthFailure(data)) {
+    useKingdeeStore.getState().expireSession();
+    noteIssue(op, '请求', '请重新登录');
+    throw new KingdeeAuthError(wrapAuthError(data));
+  }
+  return data;
 }
 
 export async function executeForm<T = unknown>(
@@ -204,101 +230,85 @@ export async function executeForm<T = unknown>(
 export async function executeData<T = unknown>(
   method: string,
   data: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   return execute<T>(
     `Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.${method}`,
     [data],
+    signal,
   );
 }
 
-export async function loginByAppSecret(): Promise<KingdeeLoginResult> {
-  const config = getKingdeeConfig();
-  const missing = (
-    [
-      ['VITE_KD_ACCT_ID', config.acctId],
-      ['VITE_KD_USERNAME', config.username],
-      ['VITE_KD_APP_ID', config.appId],
-      ['VITE_KD_APP_SEC', config.appSecret],
-    ] as const
-  )
-    .filter(([, value]) => !value)
-    .map(([key]) => key);
-
-  if (missing.length > 0) {
-    throw new KingdeeError(`缺少金蝶配置: ${missing.join(', ')}`);
-  }
-
-  const result = await execute<KingdeeLoginResult>(
-    'Kingdee.BOS.WebApi.ServicesStub.AuthService.LoginByAppSecret',
-    [
-      config.acctId,
-      config.username,
-      config.appId,
-      config.appSecret,
-      String(config.lcid),
-    ],
-  );
-
-  applyLoginResult(result, config.username);
-  return result;
+const logins = new Map<number, Promise<KingdeeLoginResult>>();
+// 同一代连接只发起一次登录。任何写请求都不会因登录而自动重放。
+export function loginByPassword() {
+  const state = useKingdeeStore.getState();
+  const id = state.generation;
+  const pending = logins.get(id);
+  if (pending) return pending;
+  const login = authenticate(state, false).finally(() => logins.delete(id));
+  logins.set(id, login);
+  return login;
 }
 
-export async function loginByPassword(): Promise<KingdeeLoginResult> {
-  const stored = useKingdeeStore.getState();
+export function testAndConnect(settings: KingdeeConnectionSettings) {
+  return authenticate(settings, true);
+}
+
+async function authenticate(
+  settings: KingdeeConnectionSettings,
+  replace: boolean,
+) {
+  const { generation } = useKingdeeStore.getState();
+  const server = normalizeServerUrl(settings.serverUrl);
   if (
-    !stored.serverUrl ||
-    !stored.acctName ||
-    !stored.username ||
-    !stored.password
+    !server ||
+    !settings.acctName ||
+    !settings.username ||
+    (!settings.password && !canReuseCredential(settings))
   ) {
-    throw new KingdeeError('请先在设置中填写金蝶连接信息');
+    throw new KingdeeError('请先在设置中填写有效的金蝶连接信息');
   }
-
-  const config = getKingdeeConfig();
-  const result = await execute<KingdeeLoginResult>(
+  const result = await postJson<KingdeeLoginResult>(
+    server,
     'Kingdee.BOS.WebApi.ServicesStub.AuthService.ValidateUser',
-    [config.acctId, config.username, config.password, config.lcid],
+    [
+      settings.acctName,
+      settings.username,
+      settings.password || null,
+      getKingdeeConfig().lcid,
+    ],
+    null,
+    connection.signal,
   );
-
-  applyLoginResult(result, config.username);
-  return result;
-}
-
-function applyLoginResult(result: KingdeeLoginResult, fallbackName: string) {
+  assertGeneration(generation);
   if (result?.LoginResultType !== 1) {
-    throw new KingdeeAuthError(
-      wrapAuthError(result ?? { Message: '登录未返回成功状态' }),
+    throw new KingdeeError(
+      result?.Message || '登录失败，请核对账套、用户名、密码和登录权限',
     );
   }
-
-  const sessionId =
+  const id =
     result.KDSVCSessionId ||
     result.Context?.SessionId ||
     result.Context?.UserToken;
-
-  if (!sessionId) {
-    throw new KingdeeError('登录成功但未返回会话 ID', result);
-  }
-
+  if (!id) throw new KingdeeError('登录成功但未返回会话 ID');
+  if (replace)
+    await useKingdeeStore
+      .getState()
+      .setSettings({ ...settings, serverUrl: server }, generation);
+  assertGeneration(generation + (replace ? 1 : 0));
+  const org = result.Context?.CurrentOrganizationInfo;
+  const value = String(org?.ID ?? '').trim();
+  const orgId = /^\d+$/.test(value) ? Number(value) : NaN;
   useKingdeeStore
     .getState()
     .setSession(
-      sessionId,
-      result.Context?.UserName ?? fallbackName,
-      result.Context?.CurrentOrganizationInfo?.ID ?? null,
+      id,
+      result.Context?.UserName ?? settings.username,
+      Number.isSafeInteger(orgId) && orgId > 0 ? orgId : null,
+      org?.Name ?? null,
     );
-}
-
-async function ensureSession(): Promise<void> {
-  if (useKingdeeStore.getState().sessionId) {
-    return;
-  }
-  const { password } = useKingdeeStore.getState();
-  if (password) {
-    await loginByPassword();
-    return;
-  }
-  await loginByAppSecret();
+  return result;
 }
 
 export async function getDataCenters(): Promise<unknown> {

@@ -180,7 +180,7 @@ describe('product details', () => {
         qualifiedQty: 8,
         arrivalQty: 10,
         rate: 0.8,
-        reasonSummary: '重量不足共计2件',
+        reasonSummary: '重量不足共计2（单位未提供）',
       },
     ]);
   });
@@ -289,7 +289,9 @@ describe('remark summary', () => {
         { remark: '纸箱5', unqualifiedQty: 5 },
         { remark: '外观良好', unqualifiedQty: 0 },
       ]),
-    ).toBe('内盒变形，实际日期4.26共计3件，纸箱3共计3件，纸箱5共计5件');
+    ).toBe(
+      '内盒变形，实际日期4.26共计3（单位未提供），纸箱3共计3（单位未提供），纸箱5共计5（单位未提供）',
+    );
   });
 
   it('returns an empty string when nothing remains', () => {

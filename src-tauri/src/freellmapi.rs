@@ -4,12 +4,12 @@
 //! child Node process, with the same env contract the `dsh-freellmapi` plugin
 //! uses: a per-install `ENCRYPTION_KEY` .env, a SQLite DB under app data, the
 //! keyless provider seeding via `FREEAPI_CONFIG_JSON`, and the unified key read
-//! back from `settings.unified_api_key`. Started with the app, stopped on exit.
+//! back from `settings.unified_api_key`. Started on demand, stopped on exit.
 //!
 //! Node 由首次启动引导下载到应用数据目录；也兼容系统 Node 和旧版随包运行时。
 
-use std::collections::{HashSet, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::collections::HashSet;
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -45,8 +45,7 @@ pub fn vendor_dir(app: &AppHandle) -> Option<PathBuf> {
 pub fn vendor_ready(app: &AppHandle) -> bool {
     if vendor_dir(app)
         .map(|dir| {
-            dir.join("server-dist").join("index.js").is_file()
-                && dir.join("package.json").is_file()
+            dir.join("server-dist").join("index.js").is_file() && dir.join("package.json").is_file()
         })
         .unwrap_or(false)
     {
@@ -77,11 +76,12 @@ pub struct FreellmapiState {
     child: Mutex<Option<Child>>,
     pid: Mutex<Option<u32>>,
     key: Mutex<Option<String>>,
-    logs: Mutex<VecDeque<String>>,
     error: Mutex<Option<String>>,
     running: AtomicBool,
     ready: AtomicBool,
     starting: AtomicBool,
+    lifecycle: Mutex<()>,
+    generation: std::sync::atomic::AtomicU64,
 }
 
 impl Default for FreellmapiState {
@@ -90,11 +90,12 @@ impl Default for FreellmapiState {
             child: Mutex::new(None),
             pid: Mutex::new(None),
             key: Mutex::new(None),
-            logs: Mutex::new(VecDeque::new()),
             error: Mutex::new(None),
             running: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             starting: AtomicBool::new(false),
+            lifecycle: Mutex::new(()),
+            generation: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -127,91 +128,71 @@ impl FreellmapiState {
             *error = value;
         }
     }
+}
 
-    fn push_log(&self, line: String) {
-        println!("[freellmapi] {line}");
-        if let Ok(mut logs) = self.logs.lock() {
-            logs.push_back(line);
-            while logs.len() > 200 {
-                logs.pop_front();
+/// 供应商分析和桌宠共用唯一的启动任务。调用者仅在显式请求模型时等待。
+pub async fn ensure_key(app: &AppHandle) -> Result<String, String> {
+    let state = app.state::<FreellmapiState>();
+    start(app.clone());
+    let limit = Instant::now() + Duration::from_secs(50);
+    loop {
+        if state.ready.load(Ordering::SeqCst) {
+            if let Some(key) = state.key() {
+                return Ok(key);
             }
         }
-    }
-
-    fn log_tail(&self) -> String {
-        self.logs
-            .lock()
-            .map(|logs| {
-                logs.iter()
-                    .rev()
-                    .take(12)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default()
+        if !state.starting.load(Ordering::SeqCst) && !state.running.load(Ordering::SeqCst) {
+            return Err(state
+                .status()
+                .error
+                .unwrap_or_else(|| "已停止本地模型服务".into()));
+        }
+        if Instant::now() >= limit {
+            return Err("本机路由器启动超时，请在本机诊断中检查组件".into());
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
     }
 }
 
-/// Start the sidecar in the background. No-op if it is already running/starting.
 pub fn start(app: AppHandle) {
-    {
+    let generation = {
         let state = app.state::<FreellmapiState>();
-        if state.running.load(Ordering::SeqCst) {
+        let Ok(_guard) = state.lifecycle.lock() else {
+            return;
+        };
+        if state.running.load(Ordering::SeqCst) || state.starting.swap(true, Ordering::SeqCst) {
             return;
         }
-        if state.starting.swap(true, Ordering::SeqCst) {
-            return;
-        }
-    }
+        state.set_error(None);
+        state.generation.fetch_add(1, Ordering::SeqCst) + 1
+    };
     thread::spawn(move || {
         let state = app.state::<FreellmapiState>();
-        let result = start_blocking(&app, &state);
-        state.starting.store(false, Ordering::SeqCst);
+        let result = start_blocking(&app, &state, generation);
+        let Ok(_guard) = state.lifecycle.lock() else {
+            return;
+        };
+        if generation != state.generation.load(Ordering::SeqCst) {
+            return;
+        }
         if let Err(error) = result {
-            state.running.store(false, Ordering::SeqCst);
-            state.ready.store(false, Ordering::SeqCst);
+            stop_locked(&state);
             state.set_error(Some(error));
         }
+        state.starting.store(false, Ordering::SeqCst);
     });
 }
 
-fn start_blocking(app: &AppHandle, state: &FreellmapiState) -> Result<(), String> {
-    state.set_error(None);
-    let db = db_path(app);
-
-    if !port_open() {
-        // 宿主会在启动时拉起内置路由；稍等片刻，避免桌宠再拉起第二份。
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while !port_open() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(200));
-        }
-    }
-
+fn start_blocking(app: &AppHandle, state: &FreellmapiState, generation: u64) -> Result<(), String> {
     if port_open() {
-        // Possibly a previous instance of our server (or another app on 3001).
-        // Only adopt it if it really answers as FreeLLMAPI with our key.
-        if let Some(key) = read_key(&db) {
-            if verify_freellmapi(&key) {
-                state.set_key(Some(key));
-                state.running.store(true, Ordering::SeqCst);
-                state.ready.store(true, Ordering::SeqCst);
-                state.push_log(format!("[sidecar] {PORT} 已有 FreeLLMAPI 在运行，复用"));
-                return Ok(());
-            }
-            return Err(format!(
-                "端口 {PORT} 已被其他程序占用（响应不像 FreeLLMAPI）。请关掉占用它的程序再启动。"
-            ));
-        }
         return Err(format!(
-            "端口 {PORT} 已被占用，但没有找到内置 FreeLLMAPI 的 unified key。\
-             如果那是另一个 FreeLLMAPI 实例，请先把它关掉。"
+            "本机端口 {PORT} 已占用，未启动。使用自有模型服务时请配置其地址和凭据。"
         ));
     }
-
+    let db = state_dir(app)?
+        .join("runtime")
+        .join("data")
+        .join("freeapi.db");
     let root = server_root(app)?;
     let dir = state_dir(app)?;
     ensure_env(&dir)?;
@@ -219,27 +200,23 @@ fn start_blocking(app: &AppHandle, state: &FreellmapiState) -> Result<(), String
         .map_err(|e| format!("创建数据库目录失败：{e}"))?;
     let missing = missing_keyless(&db);
 
-    let node = crate::runtime::node_binary(&app)
-        .or_else(crate::runtime::system_node)
-        .map(|path| path.to_string_lossy().to_string())
-        .or_else(|| std::env::var("DESKLING_NODE").ok())
-        .unwrap_or_else(|| "node".to_string());
+    let node = crate::runtime::node_binary(app).ok_or(crate::runtime::MISSING_NODE)?;
     let mut command = Command::new(&node);
+    let root = crate::freelm::plain_windows_path(&root);
+    let dir = crate::freelm::plain_windows_path(&dir);
+    let db = crate::freelm::plain_windows_path(&db);
     command
         .arg(root.join("server-dist").join("index.js"))
         .current_dir(&dir)
-        .env("NODE_ENV", "production")
-        .env("FREEAPI_ENV_PATH", dir.join("runtime").join(".env"))
-        .env("FREEAPI_DB_PATH", &db)
-        .env("CLIENT_DIST", root.join("client-dist"))
-        .env("PORT", PORT.to_string())
-        .env("HOST", "127.0.0.1")
-        // The router talks to providers through the system proxy by default;
-        // direct is what we validated for the keyless providers.
-        .env("NO_PROXY", "*")
+        .envs(crate::freelm::router_env(
+            &dir,
+            &db,
+            &root.join("client-dist"),
+        ))
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        // 外部服务的输出可能包含请求、凭据或用户文本，不能记录或转发给窗口。
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     if !missing.is_empty() {
         let keys: Vec<serde_json::Value> = missing
             .iter()
@@ -257,16 +234,14 @@ fn start_blocking(app: &AppHandle, state: &FreellmapiState) -> Result<(), String
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let mut child = command
+    let guard = state.lifecycle.lock().map_err(|_| "启动管理器不可用")?;
+    if state.generation.load(Ordering::SeqCst) != generation {
+        return Ok(());
+    }
+    let child = command
         .spawn()
-        .map_err(|e| format!("启动 FreeLLMAPI 失败（Node：{node}）：{e}"))?;
+        .map_err(|e| format!("启动 FreeLLMAPI 失败：{e}"))?;
     let pid = child.id();
-    if let Some(stdout) = child.stdout.take() {
-        spawn_log_reader(stdout, app.clone());
-    }
-    if let Some(stderr) = child.stderr.take() {
-        spawn_log_reader(stderr, app.clone());
-    }
     if let Ok(mut guard) = state.child.lock() {
         *guard = Some(child);
     }
@@ -275,102 +250,107 @@ fn start_blocking(app: &AppHandle, state: &FreellmapiState) -> Result<(), String
     }
     state.running.store(true, Ordering::SeqCst);
     state.ready.store(false, Ordering::SeqCst);
-    state.push_log(format!("[sidecar] 启动 FreeLLMAPI pid={pid}"));
 
+    drop(guard);
     let deadline = Instant::now() + STARTUP_GRACE;
     loop {
         // The user pressed 停止 while we were still waiting.
-        if !state.running.load(Ordering::SeqCst) {
+        if !state.running.load(Ordering::SeqCst)
+            || state.generation.load(Ordering::SeqCst) != generation
+        {
             return Ok(());
         }
         if port_open() {
             break;
         }
         if let Some(status) = child_exit_status(state) {
-            let logs = state.log_tail();
-            stop(state);
-            return Err(format!("FreeLLMAPI 启动后退出（{status}）\n{logs}"));
+            return Err(format!("FreeLLMAPI 启动后退出（{status}）"));
         }
         if Instant::now() > deadline {
-            stop(state);
             return Err(format!(
-                "FreeLLMAPI 在 {} 秒内没有监听 {PORT}\n{}",
-                STARTUP_GRACE.as_secs(),
-                state.log_tail()
+                "FreeLLMAPI 在 {} 秒内没有监听 {PORT}",
+                STARTUP_GRACE.as_secs()
             ));
         }
         thread::sleep(Duration::from_millis(250));
     }
 
-    let key = wait_for_key(&db).ok_or_else(|| {
-        format!(
-            "FreeLLMAPI 已监听 {PORT}，但没读到 unified key\n{}",
-            state.log_tail()
-        )
-    })?;
+    let key = wait_for_key(&db).ok_or("本机路由器凭据尚未就绪")?;
+    if state.generation.load(Ordering::SeqCst) != generation {
+        return Ok(());
+    }
+    if !verify_freellmapi(&key) {
+        return Err("路由器启动后未通过模型列表检查".into());
+    }
+    let _guard = state.lifecycle.lock().map_err(|_| "启动管理器不可用")?;
+    if state.generation.load(Ordering::SeqCst) != generation {
+        return Ok(());
+    }
     state.set_key(Some(key));
     state.ready.store(true, Ordering::SeqCst);
-    state.push_log(format!("[sidecar] 就绪：http://127.0.0.1:{PORT}"));
-    spawn_monitor(app.clone());
+    spawn_monitor(app.clone(), generation);
     Ok(())
 }
 
 /// Kill the Sidecar (the router and its child processes).
 pub fn stop(state: &FreellmapiState) {
+    if let Ok(_guard) = state.lifecycle.lock() {
+        stop_locked(state)
+    }
+}
+fn stop_locked(state: &FreellmapiState) {
+    state.generation.fetch_add(1, Ordering::SeqCst);
     state.running.store(false, Ordering::SeqCst);
     state.ready.store(false, Ordering::SeqCst);
     state.set_key(None);
     state.set_error(None);
     state.starting.store(false, Ordering::SeqCst);
-    let pid = state.pid.lock().ok().and_then(|mut guard| guard.take());
-    if let Some(pid) = pid {
-        kill_pid(pid);
+    if let Ok(mut pid) = state.pid.lock() {
+        *pid = None;
     }
     if let Ok(mut guard) = state.child.lock() {
         if let Some(mut child) = guard.take() {
-            let _ = child.kill();
+            if matches!(child.try_wait(), Ok(None)) {
+                #[cfg(windows)]
+                kill_tree(&child);
+                let _ = child.kill();
+            }
             let _ = child.wait();
         }
     }
-    state.push_log("[sidecar] 已停止".to_string());
 }
 
-fn kill_pid(pid: u32) {
-    #[cfg(windows)]
-    {
-        // Kill the whole process tree: Node spawns worker-ish children.
-        let _ = Command::new("taskkill")
-            .args(["/pid", &pid.to_string(), "/t", "/f"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill").arg(pid.to_string()).status();
-    }
+#[cfg(windows)]
+fn kill_tree(child: &Child) {
+    use std::os::windows::process::CommandExt;
+    // 仅对仍持有句柄且确认存活的子进程清理进程树。
+    let _ = Command::new("taskkill")
+        .args(["/pid", &child.id().to_string(), "/t", "/f"])
+        .creation_flags(0x0800_0000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
-fn spawn_monitor(app: AppHandle) {
+fn spawn_monitor(app: AppHandle, generation: u64) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(1));
         let state = app.state::<FreellmapiState>();
-        if !state.running.load(Ordering::SeqCst) {
+        let Ok(_guard) = state.lifecycle.lock() else {
+            return;
+        };
+        if !state.running.load(Ordering::SeqCst)
+            || state.generation.load(Ordering::SeqCst) != generation
+        {
             break;
         }
-        match child_exit_status(&state) {
-            Some(status) => {
-                state.running.store(false, Ordering::SeqCst);
-                state.ready.store(false, Ordering::SeqCst);
-                state.set_key(None);
-                state.set_error(Some(format!(
-                    "FreeLLMAPI 已退出（{status}）\n{}",
-                    state.log_tail()
-                )));
-                break;
-            }
-            None => {}
+        if let Some(status) = child_exit_status(&state) {
+            state.running.store(false, Ordering::SeqCst);
+            state.ready.store(false, Ordering::SeqCst);
+            state.set_key(None);
+            state.set_error(Some(format!("FreeLLMAPI 已退出（{status}）")));
+            break;
         }
     });
 }
@@ -379,23 +359,12 @@ fn spawn_monitor(app: AppHandle) {
 fn child_exit_status(state: &FreellmapiState) -> Option<std::process::ExitStatus> {
     let mut guard = state.child.lock().ok()?;
     let child = guard.as_mut()?;
-    match child.try_wait() {
-        Ok(status) => status,
-        Err(_) => None,
+    let status = child.try_wait().ok()??;
+    *guard = None;
+    if let Ok(mut pid) = state.pid.lock() {
+        *pid = None;
     }
-}
-
-fn spawn_log_reader<R: Read + Send + 'static>(reader: R, app: AppHandle) {
-    thread::spawn(move || {
-        for line in BufReader::new(reader).lines() {
-            let Ok(line) = line else { break };
-            if line.trim().is_empty() {
-                continue;
-            }
-            let state = app.state::<FreellmapiState>();
-            state.push_log(line);
-        }
-    });
+    Some(status)
 }
 
 fn port_open() -> bool {
@@ -451,6 +420,7 @@ fn server_root(app: &AppHandle) -> Result<PathBuf, String> {
         }
     }
     // Dev: whoosh-rocket 把路由器放在 src-tauri/resources/freellmapi。
+    #[cfg(debug_assertions)]
     let bundled_dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("resources")
         .join("freellmapi");
@@ -459,6 +429,7 @@ fn server_root(app: &AppHandle) -> Result<PathBuf, String> {
         return Ok(crate::runtime::normalize(bundled_dev.clone()));
     }
     // 兼容旧的 Deskling 开发目录。
+    #[cfg(debug_assertions)]
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("freellmapi");
@@ -483,14 +454,6 @@ fn server_root(app: &AppHandle) -> Result<PathBuf, String> {
             }
         }
     }
-    #[cfg(not(debug_assertions))]
-    if bundled_dev.join("server-dist").join("index.js").exists() {
-        return Ok(crate::runtime::normalize(bundled_dev));
-    }
-    #[cfg(not(debug_assertions))]
-    if dev.join("server-dist").join("index.js").exists() {
-        return Ok(dev);
-    }
     Err("找不到内置 FreeLLMAPI（freellmapi/server-dist/index.js）".into())
 }
 
@@ -503,12 +466,6 @@ fn state_dir(app: &AppHandle) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir.join("runtime").join("data"))
         .map_err(|e| format!("创建 FreeLLMAPI 数据目录失败：{e}"))?;
     Ok(dir)
-}
-
-fn db_path(app: &AppHandle) -> PathBuf {
-    state_dir(app)
-        .map(|dir| dir.join("runtime").join("data").join("freeapi.db"))
-        .unwrap_or_else(|_| PathBuf::from("freeapi.db"))
 }
 
 /// First run: generate the encryption key the router needs to store secrets.

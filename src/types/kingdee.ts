@@ -19,11 +19,7 @@ export interface KingdeeConfig {
   serverUrl: string;
   acctId: string;
   username: string;
-  password: string;
-  appId: string;
-  appSecret: string;
   lcid: number;
-  orgNum: number;
 }
 
 export interface KingdeeLoginContext {
@@ -34,7 +30,7 @@ export interface KingdeeLoginContext {
   CustomName?: string;
   DataCenterName?: string;
   CurrentOrganizationInfo?: {
-    ID?: number;
+    ID?: number | string;
     Name?: string;
   };
 }
@@ -73,6 +69,7 @@ export interface KingdeeAuthErrorPayload {
 }
 
 export interface BillQueryParams {
+  signal?: AbortSignal;
   formId: KingdeeFormId;
   fieldKeys: string;
   filterString?: string;
@@ -105,6 +102,7 @@ export interface BillCountResult {
 }
 
 export interface BillRangeQueryParams {
+  signal?: AbortSignal;
   formId: KingdeeFormId;
   fieldKeys: string;
   dateField: string;

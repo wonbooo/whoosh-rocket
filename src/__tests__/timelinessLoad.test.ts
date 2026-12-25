@@ -189,7 +189,7 @@ describe('loadArrivalSources', () => {
           FDate: '2026-10-03',
           FRealQty: 4,
           FPOOrderNo: 'PO-1',
-          FPOOrderEntryId: 'E1',
+          FPOORDERENTRYID: 'E1',
           'FMaterialId.FNumber': 'M-1',
         }),
       ];
@@ -239,7 +239,7 @@ describe('loadArrivalSources', () => {
         deliveryDate: '2026-10-02',
         excluded: true,
         closed: false,
-        receivedQty: 0,
+        receivedQty: undefined,
       },
       {
         supplier: '丙供',
@@ -251,7 +251,7 @@ describe('loadArrivalSources', () => {
         deliveryDate: '2026-10-05',
         excluded: true,
         closed: true,
-        receivedQty: 0,
+        receivedQty: undefined,
       },
     ]);
     expect(loaded.receive).toEqual([

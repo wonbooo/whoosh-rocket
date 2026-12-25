@@ -81,6 +81,38 @@ describe('buildQuadrant', () => {
     ).toEqual(['大而及时', '大而延误']);
   });
 
+  it('按采购币别单独定位和计算均值，币别切换后不混用参考线', () => {
+    const data = [
+      portrait({
+        supplier: '甲',
+        purchaseAmount: 100000,
+        currency: 'CNY',
+        timeliness: 0.93,
+      }),
+      portrait({
+        supplier: '乙',
+        purchaseAmount: 20000,
+        purchaseCurrency: 'USD',
+        mixedCurrencies: true,
+        timeliness: 0.96,
+      }),
+      portrait({
+        supplier: '丙',
+        purchaseAmount: 400000,
+        currency: 'CNY',
+        timeliness: 0.95,
+      }),
+    ];
+    const a = buildQuadrant(data, 'timeliness');
+    expect(a.currencies).toEqual(['CNY', 'USD']);
+    expect(a.currency).toBe('CNY');
+    expect(a.meanAmount).toBe(25);
+    expect(a.points).toHaveLength(2);
+    const b = buildQuadrant(data, 'timeliness', 'USD');
+    expect(b.points.map((p) => p.supplier)).toEqual(['乙']);
+    expect(b.meanAmount).toBe(2);
+  });
+
   it('switches the horizontal axis to the quality rate', () => {
     const model = buildQuadrant(portraits, 'quality');
     expect(

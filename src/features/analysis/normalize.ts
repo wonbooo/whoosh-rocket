@@ -1,3 +1,4 @@
+import { verifyTemplate, validateDependencies } from './validation';
 import type {
   Dashboard,
   Dataset,
@@ -73,6 +74,7 @@ function normalizeWidget(widget: Widget): Widget {
 }
 
 export interface BoardExport {
+  review?: Dashboard['review'];
   kind: 'whoosh-board';
   version: 1;
   name: string;
@@ -99,6 +101,7 @@ export function boardExport(
     kind: 'whoosh-board',
     version: 1,
     name: dashboard.name,
+    ...(dashboard.review ? { review: dashboard.review } : {}),
     filters: dashboard.filters.map((filter) => ({ ...filter })),
     widgets: dashboard.widgets.map((widget) => ({
       ...widget,
@@ -117,48 +120,43 @@ export function boardExport(
 }
 
 /** 读入别人导出的看板文件；格式不对返回 null。 */
-export function parseBoardExport(text: string): SavedBoardTemplate | null {
-  let parsed: unknown;
+export const MAX_BOARD_BYTES = 2 * 1024 * 1024;
+export function readBoardExport(text: string): SavedBoardTemplate {
+  if (text.length > MAX_BOARD_BYTES) throw new Error('看板文件不能超过 2 MB');
+  let item: Partial<BoardExport>;
   try {
-    parsed = JSON.parse(text);
+    item = JSON.parse(text);
+  } catch {
+    throw new Error('看板文件不是有效的 JSON');
+  }
+  if (item?.kind !== 'whoosh-board' || item.version !== 1)
+    throw new Error('只支持 whoosh-board 第 1 版');
+  const checked = verifyTemplate({ ...item, id: 'imported' });
+  const board = normalizeImported(checked);
+  validateDependencies(board.datasets, board.widgets, board.filters);
+  return board;
+}
+export function parseBoardExport(text: string): SavedBoardTemplate | null {
+  try {
+    return readBoardExport(text);
   } catch {
     return null;
   }
-  if (!parsed || typeof parsed !== 'object') {
-    return null;
-  }
-  const item = parsed as Partial<BoardExport>;
-  if (item.kind !== 'whoosh-board' || item.version !== 1) {
-    return null;
-  }
-  return normalizeSavedTemplate({
-    id: 'imported',
-    name: item.name,
-    datasets: item.datasets,
-    filters: item.filters,
-    widgets: item.widgets,
-  });
 }
-
+function normalizeImported(item: SavedBoardTemplate): SavedBoardTemplate {
+  return {
+    ...item,
+    datasets: item.datasets.map(normalizeDataset),
+    filters: migrateFilters(item.filters) ?? [],
+    widgets: item.widgets.map(normalizeWidget),
+  };
+}
 export function normalizeSavedTemplate(
   value: unknown,
 ): SavedBoardTemplate | null {
-  if (!value || typeof value !== 'object') {
+  try {
+    return normalizeImported(verifyTemplate(value));
+  } catch {
     return null;
   }
-  const item = value as Partial<SavedBoardTemplate>;
-  if (typeof item.id !== 'string' || typeof item.name !== 'string') {
-    return null;
-  }
-  return {
-    id: item.id,
-    name: item.name,
-    datasets: Array.isArray(item.datasets)
-      ? item.datasets.map((dataset) => normalizeDataset(dataset))
-      : [],
-    filters: migrateFilters(item.filters) ?? [],
-    widgets: Array.isArray(item.widgets)
-      ? item.widgets.map((widget) => normalizeWidget(widget))
-      : [],
-  };
 }

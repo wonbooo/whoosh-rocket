@@ -1,9 +1,11 @@
+import { identityKey, useKingdeeStore } from '@/store/useKingdeeStore';
 import type { FieldCatalog, FieldKind } from '@/features/analysis/catalog';
 import { createRecord, type PersistedRecord } from '@/lib/persistedRecord';
 
 export interface CatalogScope {
   serverUrl: string;
   acctName: string;
+  identity?: string;
 }
 
 const NAMESPACE = 'analysis-catalog';
@@ -24,7 +26,10 @@ export function catalogCacheKey(
   if (!server || !account || !form) {
     return null;
   }
-  return JSON.stringify([server, account, form]);
+  const user = scope.identity ?? identityKey(useKingdeeStore.getState());
+  return JSON.stringify(
+    user ? [server, account, form, user] : [server, account, form],
+  );
 }
 
 function isOption(value: unknown): value is { value: string; label: string } {
@@ -98,5 +103,12 @@ export function writeCatalogCache(
   if (!key) {
     return;
   }
-  record.set(key, JSON.stringify(catalog));
+  // 可再生的元数据缓存写失败不应使已成功的查询变成业务失败。
+  try {
+    void Promise.resolve(record.set(key, JSON.stringify(catalog))).catch(
+      () => undefined,
+    );
+  } catch {
+    return;
+  }
 }

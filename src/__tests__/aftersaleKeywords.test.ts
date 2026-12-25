@@ -10,10 +10,11 @@ import {
 } from '@/features/supplier/aftersaleKeywords';
 import {
   loadAftersaleMonths,
+  saveAftersaleMonths,
   type AftersaleMonth,
   type ComplaintEvent,
 } from '@/features/supplier/aftersaleQuality';
-import { layoutWords } from '@/features/supplier/WordCloud';
+import { layoutWords } from '@/features/supplier/wordLayout';
 import type { PersistedRecord } from '@/lib/persistedRecord';
 
 function event(partial: Partial<ComplaintEvent> = {}): ComplaintEvent {
@@ -129,7 +130,7 @@ describe('aftersale keywords', () => {
 
   it('extracts keywords, persists them and reuses the cache', async () => {
     const record = memoryRecord();
-    const months = monthsFixture();
+    const months = await saveAftersaleMonths(record, monthsFixture());
     const complete = fakeComplete();
     const progress: Array<[number, number]> = [];
 

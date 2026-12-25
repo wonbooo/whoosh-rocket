@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   completeWithFreelm,
   freelmErrorMessage,
 } from '@/features/supplier/freelm';
-import { isTauriRuntime } from '@/apis/kingdee/transport';
+import { useAiConsent } from './useAiConsent';
 import type { SupplierPortrait } from '@/features/supplier/portrait';
 import {
   buildRiskSignals,
@@ -52,59 +52,71 @@ export function RiskPanel({
   ready: boolean;
   loading: boolean;
 }) {
+  const consent = useAiConsent();
+  const request = useRef<AbortController | null>(null);
   const signals = useMemo(() => buildRiskSignals(portraits), [portraits]);
   const signature = signals
     .map((signal) => `${signal.id}:${signal.facts}`)
     .join('\n');
-  const [aiState, setAiState] = useState<AiState>({ status: 'idle' });
-  const [cards, setCards] = useState<DisplayRisk[]>([]);
+  const [response, setResponse] = useState<{
+    signature: string;
+    state: AiState;
+    cards?: DisplayRisk[];
+  }>();
+  const allowed = consent.active && ready && !loading && !!signals.length;
+  const visible =
+    allowed && response?.signature === signature ? response : undefined;
+  const aiState: AiState = visible?.state ?? { status: 'idle' };
+  const cards: DisplayRisk[] =
+    visible?.cards ?? signals.map((s) => ({ ...s, source: 'rule' }));
 
   useEffect(() => {
-    if (signals.length === 0) {
-      setCards([]);
-      setAiState({ status: 'idle' });
-      return;
-    }
-    let cancelled = false;
-    setCards(signals.map((signal) => ({ ...signal, source: 'rule' })));
-    if (!isTauriRuntime()) {
-      setAiState({
-        status: 'unavailable',
-        message: '当前不是桌面端，无法启动应用附带的 AI。',
-      });
-      return;
-    }
-    setAiState({ status: 'loading' });
-    void completeWithFreelm({
-      system: FREELM_SYSTEM,
-      user: riskPrompt(signals),
-    })
-      .then((text) => {
-        if (cancelled) {
-          return;
-        }
-        setCards(mergeRiskNarratives(signals, parseRiskNarratives(text)));
-        setAiState({ status: 'ready' });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        setCards(signals.map((signal) => ({ ...signal, source: 'rule' })));
-        setAiState({ status: 'unavailable', message: messageOf(error) });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [signature, signals]);
+    setResponse(undefined);
+    return () => request.current?.abort();
+  }, [signature, allowed, consent.destination]);
 
+  // 仅响应人工点击。重新渲染、切换筛选、停用再启用均不重放上一次的请求。
+  async function suggest() {
+    if (!allowed || !consent.isEnabled() || aiState.status === 'loading')
+      return;
+    request.current?.abort();
+    const current = new AbortController();
+    request.current = current;
+    setResponse({ signature, state: { status: 'loading' } });
+    try {
+      const text = await completeWithFreelm(
+        {
+          system: FREELM_SYSTEM,
+          user: riskPrompt(signals),
+        },
+        current.signal,
+      );
+      if (current.signal.aborted || !consent.isEnabled()) return;
+      const next = mergeRiskNarratives(signals, parseRiskNarratives(text));
+      if (!next.some((card) => card.source === 'ai'))
+        throw new Error('未返回有效的候选标题，可重试。');
+      setResponse({ signature, state: { status: 'ready' }, cards: next });
+    } catch (error) {
+      if (!current.signal.aborted)
+        setResponse({
+          signature,
+          state: { status: 'unavailable', message: messageOf(error) },
+        });
+    }
+  }
+  function cancel() {
+    request.current?.abort();
+    setResponse(undefined);
+  }
   const aiCount = cards.filter((card) => card.source === 'ai').length;
 
   return (
     <section id="supplier-risk" className="mt-8 scroll-mt-24">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-medium">供应商风险预警</h2>
-        <p className="text-xs text-zinc-500">规则计算数字 · AI 只改写文案</p>
+        <p className="text-xs text-zinc-500">
+          规则计算事实和建议 · AI 仅选择标题
+        </p>
       </div>
       {loading ? (
         <p className="text-sm text-zinc-500">正在汇总供应商指标…</p>
@@ -116,14 +128,45 @@ export function RiskPanel({
         <p className="text-sm text-zinc-500">当前没有风险信号。</p>
       ) : (
         <div className="space-y-3">
+          {consent.active && (
+            <details className="text-xs">
+              <summary className="cursor-pointer">
+                查看将发送到 {consent.destination} 的内容
+              </summary>
+              <p className="break-all">{riskPrompt(signals)}</p>
+              <button
+                type="button"
+                className="underline"
+                disabled={aiState.status === 'loading'}
+                onClick={() => void suggest()}
+              >
+                {aiState.status === 'unavailable'
+                  ? '重试选择标题'
+                  : '让 AI 选择标题'}
+              </button>
+              {aiState.status === 'loading' && (
+                <button
+                  className="ml-3 underline"
+                  type="button"
+                  onClick={cancel}
+                >
+                  取消请求
+                </button>
+              )}
+            </details>
+          )}
           <p className="text-xs text-zinc-500">
             {aiState.status === 'loading'
               ? '正在请 AI 生成预警文案…'
               : aiState.status === 'unavailable'
                 ? `AI 不可用：${aiState.message} 以下数字和文案都来自规则计算。`
                 : aiCount > 0
-                  ? '标成 AI 文案的标题和说明由 AI 生成；规则数据来自业务聚合，不是模型编造的。'
-                  : 'AI 没有返回可用文案。以下为规则计算。'}
+                  ? 'AI 仅选择候选标题。供应商、数字和建议取自原始规则。'
+                  : !consent.available
+                    ? '当前不是桌面端或未连接，按规则计算。'
+                    : consent.active
+                      ? '可在上方预览候选标题。'
+                      : '按规则计算。可在售后月表启用此账号的 AI 辅助。'}
           </p>
           {cards.map((card) => (
             <article
@@ -136,7 +179,7 @@ export function RiskPanel({
                   <div className="mb-1 flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-medium">{card.title}</h3>
                     <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] text-zinc-600 dark:bg-zinc-900/70 dark:text-zinc-300">
-                      {card.source === 'ai' ? 'AI 文案' : '规则计算'}
+                      {card.source === 'ai' ? 'AI 选题' : '规则计算'}
                     </span>
                   </div>
                   <p className="text-sm leading-6 text-zinc-700 dark:text-zinc-200">

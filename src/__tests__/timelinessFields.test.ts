@@ -117,6 +117,31 @@ describe('resolvePurchaseFields', () => {
 });
 
 describe('resolveReceiveFields', () => {
+  it('计划收料数量不能替代实收，剩余入库量不能作为单位换算数量', () => {
+    const fields = [
+      field('FMustQty', '应收数量', 'number'),
+      field('FRemainInStockUnitId', '采购单位', 'lookup'),
+      field('FRemainInStockQty', '剩余入库量', 'number'),
+    ];
+    const plan = resolveReceiveFields(catalog('PUR_ReceiveBill', fields));
+    expect(plan.missing).toContain('实收数量');
+    expect(plan.fields.purchaseQty).toBeUndefined();
+    const actual = resolveReceiveFields(
+      catalog('PUR_ReceiveBill', [
+        ...fields,
+        field('FActReceiveQty', '实收数量', 'number'),
+      ]),
+    );
+    expect(actual.fields.qty).toBe('FActReceiveQty');
+    const converted = resolveInstockFields(
+      catalog('STK_InStock', [
+        field('FRealQty', '实收数量', 'number'),
+        fields[1],
+        field('FRemainInStockQty', '实收数量（采购单位）', 'number'),
+      ]),
+    );
+    expect(converted.fields.purchaseQty).toBe('FRemainInStockQty');
+  });
   it('links a receive bill to the purchase order entry', () => {
     const resolved = resolveReceiveFields(
       catalog('PUR_ReceiveBill', [

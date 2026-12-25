@@ -1,4 +1,12 @@
-import { render, screen, within } from '@testing-library/react';
+import { ScorecardPanel } from '@/features/supplier/ScorecardPanel';
+import {
+  cleanup,
+  render,
+  screen,
+  within,
+  fireEvent,
+} from '@testing-library/react';
+
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { loadInspectLines } from '@/features/supplier/load';
@@ -44,6 +52,8 @@ function line(overrides: Partial<PurchaseLine> = {}): PurchaseLine {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-24T04:00:00Z'));
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -79,6 +89,7 @@ beforeEach(() => {
         supplier: '乙供',
         billNo: 'PO-2',
         entryId: 'E2',
+        materialNumber: 'M-2',
         materialName: '垫片',
         amount: 50_000,
         orderDate: '2026-09-20',
@@ -129,6 +140,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  localStorage.clear();
   useKingdeeStore.setState({
     serverUrl: '',
     acctName: '',
@@ -183,7 +197,7 @@ describe('supplier insight modules', () => {
       .getByRole('heading', { name: '供应商综合评分卡' })
       .closest('section') as HTMLElement;
     expect(within(scorecard).getByText('甲供')).toBeInTheDocument();
-    expect(within(scorecard).getByText('94.0')).toBeInTheDocument();
+    expect(within(scorecard).getByText('试算 94.0')).toBeInTheDocument();
     expect(within(scorecard).getAllByText('—').length).toBeGreaterThan(0);
     const timelinessWeight = within(scorecard).getByRole('spinbutton', {
       name: '及时率权重',
@@ -201,7 +215,7 @@ describe('supplier insight modules', () => {
       .getByRole('heading', { name: '供应商风险预警' })
       .closest('section') as HTMLElement;
     expect(within(risk).getByText('规则计算')).toBeInTheDocument();
-    expect(within(risk).getByText(/甲供来料合格率/)).toBeInTheDocument();
+    expect(within(risk).getByText(/甲供已检数量合格率/)).toBeInTheDocument();
     expect(within(risk).getByText(/当前不是桌面端/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '上传 Excel' }));
@@ -216,4 +230,129 @@ describe('supplier insight modules', () => {
     expect(click).toHaveBeenCalled();
     click.mockRestore();
   });
+});
+
+it('尚无到期订单仍可切换象限查看已检数量合格率', async () => {
+  vi.mocked(loadArrivalSources).mockResolvedValueOnce({
+    lines: [line({ deliveryDate: '2026-12-30', currency: 'CNY' })],
+    receive: [],
+    instock: [],
+  });
+  render(<SupplierEvaluationPage />);
+  expect(
+    await screen.findByText(/当前范围没有同时具备已到期及时率/),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '合格率' }));
+  expect(
+    await screen.findByRole('img', {
+      name: /已检数量合格率、采购含税额（万 CNY）/,
+    }),
+  ).toBeInTheDocument();
+});
+
+it('评分追溯按分批数量复核已到期分母，同时展示本期进度', async () => {
+  const a = line({ unit: 'BOX' });
+  const b = line({
+    unit: 'BOX',
+    billNo: 'PO-3',
+    entryId: 'E3',
+    deliveryDate: '2026-12-30',
+  });
+  const receipt = {
+    unit: 'BOX',
+    billNo: 'PO-1',
+    entryId: 'E1',
+    materialNumber: 'M-1',
+    date: '2026-10-01',
+    qty: 8,
+  };
+  vi.mocked(loadArrivalSources).mockResolvedValueOnce({
+    lines: [a, b],
+    receive: [],
+    instock: [receipt, { ...receipt, date: '2026-10-10', qty: 2 }],
+  });
+  render(<SupplierEvaluationPage />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: '追溯到货分录 甲供' }),
+  );
+  const trace = screen.getByRole('dialog', { name: '甲供 · 到货分录追溯' });
+  expect(trace).toHaveTextContent('已到期履约率 80.00% · 准时 8 / 应交 10');
+  expect(trace).toHaveTextContent(
+    '本期准时进度 40.00% · 准时 8 / 应交 20 · 未到期承诺 10',
+  );
+  expect(within(trace).getAllByText('已到期')).toHaveLength(2);
+  expect(within(trace).getByText('未到期')).toBeInTheDocument();
+});
+it('筛选不改变比较基准和其他来源，点击指标显示原单', async () => {
+  render(<SupplierEvaluationPage />);
+  const scorecard = within(
+    screen
+      .getByRole('heading', { name: '供应商综合评分卡' })
+      .closest('section')!,
+  );
+  const before = (await scorecard.findByText('乙供')).closest(
+    'tr',
+  )!.textContent;
+  const inspect = screen
+    .getByRole('heading', { name: '到货检验分析' })
+    .closest('section')!;
+  fireEvent.click(within(inspect).getByRole('button', { name: '过滤条件' }));
+  fireEvent.change(screen.getByPlaceholderText('搜索供应商'), {
+    target: { value: '乙供' },
+  });
+  fireEvent.keyDown(screen.getByPlaceholderText('搜索供应商'), {
+    key: 'Enter',
+  });
+  expect(scorecard.queryByText('甲供')).not.toBeInTheDocument();
+  expect(scorecard.getByText('乙供').closest('tr')!.textContent).toBe(before);
+  fireEvent.click(scorecard.getByRole('button', { name: '追溯到货分录 乙供' }));
+  const dialog = screen.getByRole('dialog', { name: '乙供 · 到货分录追溯' });
+  expect(dialog).toHaveTextContent('PO-2 / E2');
+  expect(dialog).toHaveTextContent('分录内码');
+});
+
+it('评分卡标签和等比例试算一致，恢复默认才重新出等级', () => {
+  render(
+    <ScorecardPanel
+      ready
+      loading={false}
+      portraits={[
+        {
+          supplier: '同权重',
+          category: null,
+          orderSamples: 3,
+          inspectionSamples: 3,
+          timeliness: 0.8,
+          quality: 0.8,
+          purchaseAmount: null,
+          instockAmount: 500,
+          previousInstockAmount: null,
+          purchaseOrderCount: 1,
+          instockOrderCount: 3,
+          deliveryDays: 3,
+          overdueLines: 0,
+          overdueQty: 0,
+          overdueAmount: null,
+          monthTimeliness: [],
+          priceChange: null,
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText('A 优秀')).toBeInTheDocument();
+  for (const [name, value] of [
+    ['及时率权重', '60'],
+    ['合格率权重', '60'],
+    ['规模权重', '50'],
+    ['敏捷权重', '30'],
+  ]) {
+    fireEvent.change(screen.getByRole('spinbutton', { name }), {
+      target: { value },
+    });
+  }
+  expect(screen.getByText('试算 88.0')).toBeInTheDocument();
+  expect(screen.getByText('个人试算')).toBeInTheDocument();
+  expect(screen.queryByText('A 优秀')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  expect(screen.getByText('A 优秀')).toBeInTheDocument();
 });

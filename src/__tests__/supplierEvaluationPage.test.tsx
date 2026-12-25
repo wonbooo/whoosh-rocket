@@ -1,4 +1,12 @@
-import { render, screen, within } from '@testing-library/react';
+import {
+  act,
+  waitFor,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
+import { cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import {
@@ -11,7 +19,11 @@ import {
 } from '@/features/supplier/aggregate';
 import { loadInspectLines } from '@/features/supplier/load';
 import { loadArrivalSources } from '@/features/supplier/loadTimeliness';
-import { SupplierEvaluationPage } from '@/features/supplier/SupplierEvaluationPage';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import {
+  SupplierEvaluationPage,
+  SupplierRoute,
+} from '@/features/supplier/SupplierEvaluationPage';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 
 vi.mock('@/features/supplier/load', () => ({
@@ -66,6 +78,7 @@ function sampleLines(months: string[]): InspectLine[] {
 }
 
 afterEach(() => {
+  cleanup();
   useKingdeeStore.setState({
     serverUrl: '',
     acctName: '',
@@ -101,7 +114,7 @@ beforeEach(() => {
 });
 
 describe('SupplierEvaluationPage', () => {
-  it('asks to connect Kingdee when there is no session', () => {
+  it('asks to connect Kingdee when there is no session', async () => {
     render(<SupplierEvaluationPage />);
     expect(
       screen.getByRole('heading', { name: '到货检验分析' }),
@@ -115,6 +128,9 @@ describe('SupplierEvaluationPage', () => {
     expect(
       screen.getByText('请先点击右上角「连接金蝶」完成登录。'),
     ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getAllByRole('checkbox')[0]).toBeEnabled(),
+    );
     expect(loadInspectLines).not.toHaveBeenCalled();
     expect(loadArrivalSources).not.toHaveBeenCalled();
   });
@@ -144,6 +160,7 @@ describe('SupplierEvaluationPage', () => {
     const { unmount } = render(<SupplierEvaluationPage />);
     unmount();
     render(<SupplierEvaluationPage />);
+    await act(async () => {});
     expect(screen.getAllByRole('checkbox')[5]).not.toBeChecked();
   });
 
@@ -184,21 +201,21 @@ describe('SupplierEvaluationPage', () => {
     expect(
       within(
         screen
-          .getByRole('heading', { name: '到货质检明细' })
+          .getByRole('heading', { name: '检验单明细' })
           .closest('section') as HTMLElement,
       ).queryByPlaceholderText('搜索供应商'),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText('售后月份')).not.toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: '近6个月供应商到货合格率' }),
+      screen.getByRole('heading', { name: '近6个月供应商已检数量合格率' }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole('heading', { name: '近6个月到货合格率' }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: '到货质检明细' }),
+      screen.getByRole('heading', { name: '检验单明细' }),
     ).toBeInTheDocument();
-    for (const title of ['近6个月供应商到货合格率', '到货质检明细']) {
+    for (const title of ['近6个月供应商已检数量合格率', '检验单明细']) {
       const section = screen
         .getByRole('heading', { name: title })
         .closest('section');
@@ -217,7 +234,7 @@ describe('SupplierEvaluationPage', () => {
     );
     expect(screen.getAllByText(rateCell).length).toBeGreaterThan(0);
     const summary = screen
-      .getByRole('heading', { name: '近6个月供应商到货合格率' })
+      .getByRole('heading', { name: '近6个月供应商已检数量合格率' })
       .closest('section') as HTMLElement;
     expect(within(summary).getByText(months[0] ?? '')).toBeInTheDocument();
 
@@ -274,7 +291,7 @@ describe('SupplierEvaluationPage', () => {
     expect(
       within(
         screen
-          .getByRole('heading', { name: '到货质检明细' })
+          .getByRole('heading', { name: '检验单明细' })
           .closest('section') as HTMLElement,
       ).getByRole('columnheader', { name: '月份' }),
     ).toBeInTheDocument();
@@ -295,7 +312,7 @@ describe('SupplierEvaluationPage', () => {
     expect(
       within(
         screen
-          .getByRole('heading', { name: '到货质检明细' })
+          .getByRole('heading', { name: '检验单明细' })
           .closest('section') as HTMLElement,
       ).queryByRole('columnheader', { name: '月份' }),
     ).not.toBeInTheDocument();
@@ -329,10 +346,12 @@ describe('SupplierEvaluationPage', () => {
       await screen.findByText('近 6 个月没有已审核的采购订单。'),
     ).toBeInTheDocument();
     const summary = (
-      await screen.findByRole('heading', { name: '近6个月供应商到货合格率' })
+      await screen.findByRole('heading', {
+        name: '近6个月供应商已检数量合格率',
+      })
     ).closest('section');
     const detail = screen
-      .getByRole('heading', { name: '到货质检明细' })
+      .getByRole('heading', { name: '检验单明细' })
       .closest('section');
     if (!summary || !detail) {
       throw new Error('未找到表格所在卡片');
@@ -358,5 +377,120 @@ describe('SupplierEvaluationPage', () => {
     await user.click(within(detail).getByRole('button', { name: '下一页' }));
     expect(within(detail).getByText('商品21')).toBeInTheDocument();
     expect(within(detail).queryByText('商品01')).not.toBeInTheDocument();
+  });
+});
+
+describe('供应商面板依赖与故障恢复', () => {
+  beforeEach(() => {
+    vi.mocked(loadInspectLines).mockResolvedValue([]);
+    useKingdeeStore.getState().setSession('S', '测试');
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  it.each(['inspect', 'timeliness'])(
+    '工作台进入 %s 时仅取指定来源，不更改面板偏好',
+    async (source) => {
+      const key = 'supplier-evaluation-view:visiblePanels';
+      localStorage.setItem(key, '[]');
+      render(
+        <MemoryRouter initialEntries={['/analysis/supplier?source=' + source]}>
+          <Routes>
+            <Route path="/analysis/supplier" element={<SupplierRoute />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await waitFor(() =>
+        expect(
+          source === 'inspect' ? loadInspectLines : loadArrivalSources,
+        ).toHaveBeenCalledTimes(1),
+      );
+      expect(
+        source === 'inspect' ? loadArrivalSources : loadInspectLines,
+      ).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('link', { name: '返回完整评价' }));
+      await waitFor(() =>
+        expect(screen.getByLabelText('到货检验')).not.toBeChecked(),
+      );
+      expect(localStorage.getItem(key)).toBe('[]');
+      expect(
+        source === 'inspect' ? loadArrivalSources : loadInspectLines,
+      ).not.toHaveBeenCalled();
+    },
+  );
+
+  it('面板全部隐藏时不取数，仅评分可见时按需加载两类来源', async () => {
+    localStorage.setItem('supplier-evaluation-view:visiblePanels', '[]');
+    render(<SupplierEvaluationPage />);
+    const score = screen.getByRole('checkbox', { name: '综合评分' });
+    await waitFor(() => expect(score).toBeEnabled());
+    expect(loadInspectLines).not.toHaveBeenCalled();
+    expect(loadArrivalSources).not.toHaveBeenCalled();
+    fireEvent.click(score);
+    await waitFor(() => expect(loadArrivalSources).toHaveBeenCalledTimes(1));
+    expect(loadInspectLines).toHaveBeenCalledTimes(1);
+    const weight = screen.getByLabelText('及时率权重');
+    fireEvent.change(weight, { target: { value: '99' } });
+    fireEvent.click(score);
+    fireEvent.click(score);
+    expect(screen.getByLabelText('及时率权重')).toHaveValue(99);
+    await act(async () => {});
+  });
+  it.each(['检验', '到货'])(
+    '%s读取失败会结束等待，单独重试',
+    async (source) => {
+      localStorage.setItem(
+        'supplier-evaluation-view:visiblePanels',
+        '["scorecard","risk"]',
+      );
+      if (source === '检验')
+        vi.mocked(loadInspectLines).mockRejectedValueOnce(
+          new Error('读取中断'),
+        );
+      else
+        vi.mocked(loadArrivalSources).mockRejectedValueOnce(
+          new Error('读取中断'),
+        );
+      render(<SupplierEvaluationPage />);
+      const retry = await screen.findByRole('button', {
+        name: '重试' + source + '单',
+      });
+      expect(screen.queryByText(/正在汇总供应商指标/)).not.toBeInTheDocument();
+      expect(screen.getByText(/已暂停综合评分/)).toBeInTheDocument();
+      fireEvent.click(retry);
+      await waitFor(() =>
+        expect(screen.queryByText(/已暂停综合评分/)).not.toBeInTheDocument(),
+      );
+      expect(loadInspectLines).toHaveBeenCalledTimes(source === '检验' ? 2 : 1);
+      expect(loadArrivalSources).toHaveBeenCalledTimes(
+        source === '到货' ? 2 : 1,
+      );
+    },
+  );
+  it('跨年唤醒和重连更新业务日', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-31T15:59:30Z'));
+    localStorage.setItem(
+      'supplier-evaluation-view:visiblePanels',
+      '["scorecard"]',
+    );
+    render(<SupplierEvaluationPage />);
+    await act(async () => {});
+    expect(
+      vi.mocked(loadArrivalSources).mock.calls.at(-1)?.[0].getMonth(),
+    ).toBe(11);
+    vi.setSystemTime(new Date('2026-12-31T16:00:30Z'));
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(
+      vi.mocked(loadArrivalSources).mock.calls.at(-1)?.[0].getMonth(),
+    ).toBe(0);
+    await act(async () => {
+      useKingdeeStore.getState().setSession('B', '测试');
+    });
+    expect(
+      vi.mocked(loadInspectLines).mock.calls.at(-1)?.[0].getFullYear(),
+    ).toBe(2027);
   });
 });

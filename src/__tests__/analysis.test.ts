@@ -98,6 +98,7 @@ describe('dataset validation', () => {
     expect(
       validateDataset(
         dataset({
+          measure: { field: 'FAmount', display: 'value' },
           filters: [
             {
               field: 'FInStockQty',
@@ -287,7 +288,9 @@ describe('query compilation', () => {
           catalog,
         ),
       ),
-    ).toBe('FSupplierId.FName,FDocumentStatus,FQty,FDate,FBillNo');
+    ).toBe(
+      'FSupplierId.FName,FDocumentStatus,FQty,FDate,FBillNo,FPOOrderEntry_FEntryID,FID',
+    );
     expect(
       fieldKeys(
         resolveDataset(
@@ -379,7 +382,7 @@ describe('query compilation', () => {
       start: '2026-01-01',
       end: '2026-12-31',
     });
-    expect(resolveRelativeDate('last6Months', today).start).toBe('2026-03-31');
+    expect(resolveRelativeDate('last6Months', today).start).toBe('2026-04-01');
     expect(
       normalizeDataset(
         dataset({
@@ -413,7 +416,7 @@ describe('query compilation', () => {
         today,
       ),
     ).toBe(
-      "FDeliveryDate < '2026-09-30' AND FDate >= '2026-09-01' AND FDate <= '2026-09-30'",
+      "FDeliveryDate < '2026-09-30' AND FDate >= '2026-09-01' AND FDate < '2026-10-01'",
     );
   });
 
@@ -509,9 +512,7 @@ describe('aggregation', () => {
         ['甲公司', 100],
         ['乙公司', '20'],
         ['甲公司', 50],
-        ['丙公司', 'not-a-number'],
         ['丁公司', 5],
-        { not: 'a row' },
       ],
       dataset({ limit: 2 }),
     );
@@ -520,8 +521,17 @@ describe('aggregation', () => {
       { dimension: '乙公司', value: 20, series: { '': 20 } },
       { dimension: '丁公司', value: 5, series: { '': 5 } },
     ]);
-    expect(result.skipped).toBe(2);
+    expect(result.skipped).toBe(0);
     expect(result.truncated).toBe(false);
+  });
+  it('does not present a partial total when two rows cannot be aggregated', () => {
+    const result = aggregate(
+      [['甲公司', 100], ['丙公司', 'not-a-number'], { not: 'a row' }],
+      dataset(),
+    );
+    expect(result.skipped).toBe(2);
+    expect(result.rows).toEqual([]);
+    expect(result.problem).toContain('暂停合计');
   });
 
   it('filters rows before aggregating', () => {
@@ -548,6 +558,7 @@ describe('aggregation', () => {
         ['甲', 1, 5, 5],
       ],
       dataset({
+        measure: { field: 'FAmount', display: 'value' },
         filters: [
           {
             field: 'FInStockQty',
@@ -667,6 +678,7 @@ describe('aggregation', () => {
         ['乙', 1, '2026-10-01'],
       ],
       dataset({
+        measure: { field: 'FAmount', display: 'value' },
         filters: [
           {
             field: 'FDeliveryDate',
@@ -733,7 +745,10 @@ describe('aggregation', () => {
         ['甲供应商', '螺栓', 5],
         ['甲供应商', '螺母', 4],
       ],
-      dataset({ series: { field: 'FMaterialId', display: 'name' } }),
+      dataset({
+        measure: { field: 'FAmount', display: 'value' },
+        series: { field: 'FMaterialId', display: 'name' },
+      }),
     );
     expect(result.rows).toEqual([
       {
@@ -793,9 +808,9 @@ describe('aggregation', () => {
       ),
     );
     expect(result.rows).toEqual([
-      { dimension: '2026-08-30', value: 7, series: { '': 7 } },
-      { dimension: '2026-08-15', value: 5, series: { '': 5 } },
       { dimension: '2026-07-02', value: 3, series: { '': 3 } },
+      { dimension: '2026-08-15', value: 5, series: { '': 5 } },
+      { dimension: '2026-08-30', value: 7, series: { '': 7 } },
       { dimension: '2026-09-01', value: 1, series: { '': 1 } },
     ]);
   });
@@ -1216,7 +1231,7 @@ describe('analysis storage', () => {
     expect(loadAnalysisSettings(record).hiddenTemplateIds).toEqual([
       'purchase-inbound',
     ]);
-    record.set('hiddenTemplates', '{not json');
+    record.set('workspace-v2', '{not json');
     expect(loadAnalysisSettings(record).hiddenTemplateIds).toEqual([]);
     expect(findTheme('no-such-theme').id).toBe('default');
     expect(findTheme('dark').id).toBe('default');
@@ -1450,14 +1465,14 @@ describe('query execution', () => {
         formId: 'SAL_SaleOrder',
         fieldKeys: 'FCustId.FName,FBillAmount,FDocumentStatus',
         filterString: "FDocumentStatus = 'C'",
-        topCount: 2000,
+        topCount: 0,
+        limit: 2000,
+        startRow: 0,
+        orderString:
+          'FID ASC,FCustId.FName ASC,FBillAmount ASC,FDocumentStatus ASC',
       },
     ]);
-    expect(result.rows[0]).toEqual({
-      dimension: '甲公司',
-      value: 10,
-      series: { '': 10 },
-    });
+    expect(result.rows).toEqual([]);
     expect(result.fetched).toBe(2);
     expect(result.queryTruncated).toBe(true);
   });
@@ -1477,10 +1492,10 @@ describe('query execution', () => {
         return {
           rows:
             params.formId === 'PUR_PurchaseOrder'
-              ? [['2026-08', 100]]
+              ? [['2026-08', 100, 21, 'CNY']]
               : [
-                  ['2026-08', 40],
-                  ['2026-09', 7],
+                  ['2026-08', 40, 31, 'CNY'],
+                  ['2026-09', 7, 32, 'CNY'],
                 ],
           truncated: false,
         };
@@ -1699,10 +1714,13 @@ describe('board templates', () => {
     });
     expect(detail?.columns).toEqual([
       { field: 'FBillNo', display: 'value' },
+      { field: 'FPurchaseOrgId', display: 'name' },
       { field: 'FSupplierId', display: 'name' },
       { field: 'FMaterialId', display: 'name' },
       { field: 'FDeliveryDate', display: 'value' },
+      { field: 'FUnitId', display: 'name' },
       { field: 'FQty', display: 'value', sum: true },
+      { field: 'FReceiveQty', display: 'value', sum: true },
       { field: 'FStockInQty', display: 'value', sum: true },
       { field: 'FRemainStockINQty', display: 'value', sum: true },
     ]);
@@ -1718,9 +1736,11 @@ describe('board templates', () => {
       board.datasets.find((item) => item.name === '订单收料明细')?.columns,
     ).toEqual([
       { field: 'FBillNo', display: 'value' },
+      { field: 'FPurchaseOrgId', display: 'name' },
       { field: 'FSupplierId', display: 'name' },
       { field: 'FMaterialId', display: 'name' },
       { field: 'FDeliveryDate', display: 'value' },
+      { field: 'FUnitId', display: 'name' },
       { field: 'FQty', display: 'value', sum: true },
       { field: 'FReceiveQty', display: 'value', sum: true },
       { field: 'FStockInQty', display: 'value', sum: true },
@@ -1736,7 +1756,7 @@ describe('board templates', () => {
       board.datasets.find((item) => item.name === '采购金额·入库')?.id,
       board.datasets.find((item) => item.name === '采购金额·退料')?.id,
     ]);
-    expect(widget?.chartType).toBe('bar-stacked');
+    expect(widget?.chartType).toBe('bar');
 
     const ids = new Set([
       ...board.datasets.map((item) => item.id),

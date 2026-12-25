@@ -41,10 +41,7 @@ const TONE_CLASS = {
 /** 自选行情：现价、日内涨跌与高低；可直接搜索添加、移除品种。 */
 export function MarketView({ active }: { active: boolean }) {
   const { watchlist, update } = useWatchlist();
-  const { quotes, loading, error, updatedAt, refresh } = useMarketQuotes(
-    active,
-    watchlist,
-  );
+  const { quotes, loading, error, updatedAt, refresh } = useMarketQuotes();
   const reorder = useReorder((from, to) =>
     update(moveItem(watchlist, from, to)),
   );

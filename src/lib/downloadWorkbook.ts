@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 export interface TemplateSheet {
   rows: unknown[][];
   merges?: XLSX.Range[];
+  examples?: unknown[][];
 }
 
 export function workbookBytes(sheet: TemplateSheet): ArrayBuffer {
@@ -12,6 +13,15 @@ export function workbookBytes(sheet: TemplateSheet): ArrayBuffer {
   }
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Sheet1');
+  if (sheet.examples) {
+    const guide = XLSX.utils.aoa_to_sheet(sheet.examples);
+    guide['!cols'] = Array.from({ length: 10 }, () => ({ wch: 18 }));
+    XLSX.utils.book_append_sheet(workbook, guide, '填写示例（不导入）');
+  }
+  worksheet['!cols'] = Array.from(
+    { length: sheet.rows[0]?.length || 1 },
+    () => ({ wch: 18 }),
+  );
   const written = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' }) as
     ArrayBuffer | Uint8Array;
   if (written instanceof ArrayBuffer) {

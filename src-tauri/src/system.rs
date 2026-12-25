@@ -131,7 +131,7 @@ fn normalized_mount(disk: &sysinfo::Disk) -> String {
 fn refresh_disks(cache: &mut DiskCache) -> Vec<DiskStats> {
     let stale = cache
         .at
-        .map_or(true, |at| at.elapsed() >= Duration::from_secs(15));
+        .is_none_or(|at| at.elapsed() >= Duration::from_secs(15));
     if stale {
         if let Ok(refreshed) = Disks::new_with_refreshed_list() {
             cache.list = (&refreshed)
@@ -160,7 +160,7 @@ fn refresh_network(
     networks.refresh(true);
     let mut received = 0u64;
     let mut transmitted = 0u64;
-    for (_, data) in networks.iter() {
+    for data in networks.values() {
         received = received.saturating_add(data.total_received());
         transmitted = transmitted.saturating_add(data.total_transmitted());
     }

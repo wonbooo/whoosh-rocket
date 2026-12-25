@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pet",
+  "description": "Local pet window",
+  "windows": ["pet", "pet-2", "pet-3"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-pet-commands",
+    "notification:default"
+  ]
+}

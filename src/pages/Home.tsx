@@ -1,143 +1,184 @@
+import { useDiagnostics, localTime } from '@/store/useDiagnostics';
 import { useState } from 'react';
-import { Briefcase, Download, FileText, Plus } from 'lucide-react';
-import { AFTERSALE_COLUMNS } from '@/features/aftersale/parseExcel';
-import { AftersaleOrderDialog } from '@/features/aftersale/AftersaleOrderDialog';
-import { PackagingOrderDialog } from '@/features/packaging/PackagingOrderDialog';
-import { SubcontractOrderDialog } from '@/features/subcontract/SubcontractOrderDialog';
-import { SUBCONTRACT_COLUMNS } from '@/features/subcontract/parseExcel';
-import { useToast } from '@/hooks/use-toast';
-import { downloadWorkbook } from '@/lib/downloadWorkbook';
+import { Link, useNavigate } from 'react-router-dom';
+import { Briefcase, FileText, Plus, Download, ArrowRight } from 'lucide-react';
+import { orderLabels, type OrderKind } from '@/features/orders/types';
+import { BatchList } from '@/features/orders/BatchList';
+import { useBatches, needsReview } from '@/features/orders/batches';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
-import { cn } from '@/lib/utils';
 
-const PACKAGING_TEMPLATE = {
-  rows: [
-    ['基础信息', '', '', '明细信息', '', '', '', '', ''],
-    [
-      '供应商',
-      '采购员',
-      '货主',
-      '物料编码',
-      '收货仓库',
-      '申请数量',
-      '货主',
-      '预计入库时间',
-      '保管者',
-    ],
-  ],
-  merges: [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 2 } },
-    { s: { r: 0, c: 3 }, e: { r: 0, c: 8 } },
-  ],
-};
-
-const orderTypes = [
-  {
-    id: 'subcontract',
-    title: '委外下单',
-    icon: FileText,
-    iconClass: 'bg-[#ECF5F4] text-[#087F79] dark:bg-blue-50 dark:text-blue-600',
-    template: '委外订单模板.xlsx',
-    sheet: () => ({ rows: [Object.values(SUBCONTRACT_COLUMNS)] }),
-  },
-  {
-    id: 'packaging',
-    title: '包材下单',
-    icon: Briefcase,
-    iconClass:
-      'bg-[#E5F2F0] text-[#0A5C58] dark:bg-emerald-50 dark:text-emerald-600',
-    template: '入库申请单模板.xlsx',
-    sheet: () => PACKAGING_TEMPLATE,
-  },
-  {
-    id: 'aftersale',
-    title: '售后包材下单',
-    icon: Plus,
-    iconClass:
-      'bg-[#F6F1E8] text-[#8C6B45] dark:bg-orange-50 dark:text-orange-500',
-    template: '采购申请单模板.xlsx',
-    sheet: () => ({ rows: [Object.values(AFTERSALE_COLUMNS)] }),
-  },
+const kinds = [
+  { kind: 'subcontract', icon: FileText, color: 'bg-teal-100 text-teal-800' },
+  { kind: 'packaging', icon: Briefcase, color: 'bg-sky-100 text-sky-800' },
+  { kind: 'aftersale', icon: Plus, color: 'bg-amber-100 text-amber-800' },
 ] as const;
-
 export default function Home() {
-  const sessionId = useKingdeeStore((state) => state.sessionId);
-  const { toast } = useToast();
-  const [aftersaleOpen, setAftersaleOpen] = useState(false);
-  const [packagingOpen, setPackagingOpen] = useState(false);
-  const [subcontractOpen, setSubcontractOpen] = useState(false);
-
-  const handleSelect = (item: (typeof orderTypes)[number]) => {
-    if (!sessionId) {
-      toast({
-        title: '请先连接金蝶',
-        description: '点击右上角「连接金蝶」完成登录后再下单',
-      });
+  const navigate = useNavigate();
+  const sources = useDiagnostics((s) => s.sources);
+  const { batches, ready, error } = useBatches();
+  const connected = useKingdeeStore((s) => !!s.sessionId);
+  const [loading, setLoading] = useState(false);
+  const [retry, setRetry] = useState<{ kind: OrderKind; template: boolean }>();
+  async function open(kind: OrderKind, template = false) {
+    if (!template) {
+      navigate('/orders?kind=' + kind);
       return;
     }
-    if (item.id === 'aftersale') {
-      setAftersaleOpen(true);
-      return;
+    setRetry(undefined);
+    setLoading(true);
+    try {
+      (await import('@/features/orders/templates')).downloadOrderTemplate(kind);
+    } catch {
+      setRetry({ kind, template });
+    } finally {
+      setLoading(false);
     }
-    if (item.id === 'subcontract') {
-      setSubcontractOpen(true);
-      return;
-    }
-    if (item.id === 'packaging') {
-      setPackagingOpen(true);
-    }
-  };
-
+  }
+  const todo = batches.filter(
+    (b) => needsReview(b) || b.items.some((i) => i.status !== 'done'),
+  );
+  const pending = todo.reduce((sum, b) => sum + needsReview(b), 0);
+  const failed = todo.reduce(
+    (sum, b) => sum + b.items.filter((i) => i.status === 'failed').length,
+    0,
+  );
   return (
-    <div className="mx-auto max-w-5xl px-6 py-10">
-      <div className="grid gap-4 md:grid-cols-3">
-        {orderTypes.map((item) => {
-          const Icon = item.icon;
-          return (
-            <div
-              key={item.id}
-              className="buzz-glass relative rounded-xl transition-transform duration-300 hover:scale-[1.03]"
-            >
-              <button
-                type="button"
-                aria-label={`下载${item.title}模板`}
-                title="下载 Excel 模板"
-                className="absolute right-3 top-3 z-10 inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
-                onClick={() => downloadWorkbook(item.template, item.sheet())}
-              >
-                <Download className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelect(item)}
-                className="w-full p-5 text-left"
-              >
-                <div
-                  className={cn(
-                    'mb-4 flex h-10 w-10 items-center justify-center rounded-lg',
-                    item.iconClass,
-                  )}
-                >
-                  <Icon className="h-5 w-5" />
-                </div>
-                <div className="text-base font-semibold">{item.title}</div>
-              </button>
-            </div>
-          );
-        })}
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 xl:p-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">采购工作台</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {!connected
+              ? '可先离线预检 Excel。连接后核验资料、下单和查看本机批次。'
+              : !ready
+                ? '正在读取本机记录…'
+                : error
+                  ? '批次读取失败'
+                  : todo.length
+                    ? '有 ' +
+                      todo.length +
+                      ' 个批次需要跟进，' +
+                      pending +
+                      ' 组待核实，' +
+                      failed +
+                      ' 组明确失败。'
+                    : '当前账套没有待处理的本机批次。'}
+          </p>
+        </div>
+        {connected && (
+          <Link
+            className="inline-flex items-center gap-1 text-sm font-medium text-[var(--metric)]"
+            to="/batches"
+          >
+            全部批次 <ArrowRight size={16} />
+          </Link>
+        )}
       </div>
-      <AftersaleOrderDialog
-        open={aftersaleOpen}
-        onOpenChange={setAftersaleOpen}
-      />
-      <PackagingOrderDialog
-        open={packagingOpen}
-        onOpenChange={setPackagingOpen}
-      />
-      <SubcontractOrderDialog
-        open={subcontractOpen}
-        onOpenChange={setSubcontractOpen}
-      />
+      {error && <p role="alert">{error}</p>}
+      {!!todo.length && (
+        <section>
+          <h2 className="mb-3 font-semibold">待处理</h2>
+          <BatchList batches={todo.slice(0, 3)} />
+        </section>
+      )}
+      <section>
+        <h2 className="mb-3 font-semibold">快速下单</h2>
+        <div className="grid gap-3 md:grid-cols-3">
+          {kinds.map(({ kind, icon: Icon, color }) => {
+            const { title, form } = orderLabels[kind];
+            return (
+              <article
+                key={kind}
+                className="buzz-glass rounded-xl border transition-colors hover:border-[var(--metric)]"
+              >
+                <button
+                  disabled={loading}
+                  className="block w-full space-y-3 p-4 text-left"
+                  aria-label={title}
+                  onClick={() => void open(kind)}
+                >
+                  <span className={'inline-flex rounded-lg p-2 ' + color}>
+                    <Icon size={20} />
+                  </span>
+                  <span className="block font-semibold">{title}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    创建{form}
+                    {batches[0]?.kind === kind ? ' · 最近使用' : ''}
+                  </span>
+                </button>
+                <button
+                  className="flex w-full items-center gap-1 border-t px-4 py-3 text-xs text-muted-foreground hover:text-foreground"
+                  disabled={loading}
+                  aria-label={'下载' + title + '模板'}
+                  onClick={() => void open(kind, true)}
+                >
+                  <Download size={14} />
+                  下载模板与示例
+                </button>
+              </article>
+            );
+          })}
+        </div>
+        {loading && (
+          <p className="mt-2 text-sm" role="status">
+            正在加载下单工具…
+          </p>
+        )}
+        {retry && (
+          <p role="alert">
+            加载失败，
+            <button
+              className="underline"
+              onClick={() => void open(retry.kind, retry.template)}
+            >
+              重新加载
+            </button>
+          </p>
+        )}
+      </section>
+      {connected && ready && !error && (
+        <section>
+          <h2 className="mb-3 font-semibold">最近批次</h2>
+          <BatchList batches={batches.slice(0, 5)} />
+        </section>
+      )}
+      <section className="rounded-xl border p-4 text-sm">
+        <div className="flex flex-wrap justify-between gap-2">
+          <h2 className="font-semibold">数据来源</h2>
+          <Link to="/diagnostics" className="underline">
+            查看本机诊断
+          </Link>
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">
+          仅显示本次连接的取数记录。
+          {connected
+            ? '进入供应商评价后按面板需要加载。'
+            : '尚未连接，未发起查询。'}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-4">
+          {(['检验', '到货'] as const).map((name) => {
+            const source = sources[name];
+            return (
+              <Link
+                key={name}
+                to={
+                  '/analysis/supplier?source=' +
+                  (name === '检验' ? 'inspect' : 'timeliness')
+                }
+                className="hover:underline"
+              >
+                {name} ·{' '}
+                {source
+                  ? (source.ok ? '已更新 ' : '查询失败 ') + localTime(source.at)
+                  : '未加载'}
+              </Link>
+            );
+          })}
+          <Link to="/aftersale" className="hover:underline">
+            售后 · 本机导入
+          </Link>
+        </div>
+      </section>
     </div>
   );
 }

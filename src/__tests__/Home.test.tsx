@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import Orders from '@/pages/Orders';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { vi } from 'vitest';
 import { Header } from '@/components/shared/Header';
 import { LicenseProvider } from '@/features/license/LicenseContext';
@@ -49,7 +50,10 @@ function renderHome() {
     >
       <MemoryRouter>
         <Header />
-        <Home />
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/orders" element={<Orders />} />
+        </Routes>
       </MemoryRouter>
     </LicenseProvider>,
   );
@@ -134,13 +138,17 @@ describe('Home page', () => {
     expect(useKingdeeStore.getState().sessionId).toBeNull();
   });
 
-  it('opens aftersale order dialog when connected', async () => {
+  it('opens aftersale order page when connected', async () => {
     const user = userEvent.setup();
     useKingdeeStore.getState().setSession('session-1', '测试用户');
     renderHome();
     await user.click(screen.getByRole('button', { name: '售后包材下单' }));
     expect(
-      screen.getByRole('heading', { name: '售后包材下单' }),
+      await screen.findByRole(
+        'heading',
+        { name: '售后包材下单' },
+        { timeout: 5000 },
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: '上传 Excel' }),
@@ -156,13 +164,17 @@ describe('Home page', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('opens packaging order dialog when connected', async () => {
+  it('opens packaging order page when connected', async () => {
     const user = userEvent.setup();
     useKingdeeStore.getState().setSession('session-1', '测试用户');
     renderHome();
     await user.click(screen.getByRole('button', { name: /^包材下单/ }));
     expect(
-      screen.getByRole('heading', { name: '包材下单' }),
+      await screen.findByRole(
+        'heading',
+        { name: '包材下单' },
+        { timeout: 5000 },
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText('在系统中新增入库申请单')).toBeInTheDocument();
     expect(
@@ -179,13 +191,17 @@ describe('Home page', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('opens subcontract order dialog when connected', async () => {
+  it('opens subcontract order page when connected', async () => {
     const user = userEvent.setup();
     useKingdeeStore.getState().setSession('session-1', '测试用户');
     renderHome();
     await user.click(screen.getByRole('button', { name: '委外下单' }));
     expect(
-      screen.getByRole('heading', { name: '委外下单' }),
+      await screen.findByRole(
+        'heading',
+        { name: '委外下单' },
+        { timeout: 5000 },
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText('在系统中新增委外订单')).toBeInTheDocument();
     expect(

@@ -15,6 +15,8 @@ export interface QuadrantPoint {
 
 export interface QuadrantModel {
   points: QuadrantPoint[];
+  currencies: string[];
+  currency: string;
   target: number;
   meanAmount: number | null;
   summary: string;
@@ -105,13 +107,32 @@ export function quadrantSummary(
 export function buildQuadrant(
   portraits: SupplierPortrait[],
   axis: RateAxis,
+  selectedCurrency = '',
 ): QuadrantModel {
+  // 采购额与入库额可能使用不同币别，必须按本图采用的采购额分组。
+  const currencyOf = (p: SupplierPortrait) =>
+    p.purchaseCurrency ??
+    (p.mixedCurrencies ? '' : (p.currency ?? '币别未提供'));
+  const currencies = [
+    ...new Set(
+      portraits
+        .filter((p) => p.purchaseAmount != null)
+        .map(currencyOf)
+        .filter(Boolean),
+    ),
+  ].sort();
+  const currency = currencies.includes(selectedCurrency)
+    ? selectedCurrency
+    : (currencies[0] ?? '');
   const drafts = portraits.flatMap((portrait) => {
+    if (!currency || currencyOf(portrait) !== currency) return [];
     const rate = rateOf(portrait, axis);
     const orders = portrait.purchaseOrderCount;
     if (
       rate == null ||
+      !Number.isFinite(rate) ||
       portrait.purchaseAmount == null ||
+      !Number.isFinite(portrait.purchaseAmount) ||
       orders == null ||
       !(orders > 0)
     ) {
@@ -140,6 +161,8 @@ export function buildQuadrant(
   );
   return {
     points,
+    currencies,
+    currency,
     target: RATE_TARGET * 100,
     meanAmount,
     summary: quadrantSummary(points, axis),

@@ -5,6 +5,7 @@ import {
   useState,
 } from 'react';
 import type { Todo, TodoStore } from '../../types';
+import { TODO_MAX, TODO_TEXT_MAX } from './todo-changes';
 import { DuePicker } from './DuePicker';
 import {
   dueLabel,
@@ -31,6 +32,9 @@ export function TodoView({
   store: TodoStore;
   active: boolean;
 }) {
+  const original = useRef<Todo | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [text, setText] = useState('');
   const [dueAt, setDueAt] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -81,10 +85,15 @@ export function TodoView({
 
   useEffect(() => {
     if (editingId && !store.items.some((todo) => todo.id === editingId)) {
+      if (!text) {
+        setText(editText);
+        setDueAt(editDue);
+      }
+      setError('原待办已被其他窗口删除，请核实后重新添加');
       setEditingId(null);
       setEditPicker(false);
     }
-  }, [store.items, editingId]);
+  }, [store.items, editingId, text, editText, editDue]);
 
   useEffect(
     () => () => {
@@ -93,7 +102,8 @@ export function TodoView({
     [],
   );
 
-  const submit = (): void => {
+  const submit = async () => {
+    if (saving || store.items.length >= TODO_MAX) return;
     const trimmed = text.trim();
     if (!trimmed) {
       setError('先写一件要做的事');
@@ -104,7 +114,11 @@ export function TodoView({
       setError('这个时间已经过去了，换一个吧');
       return;
     }
-    store.add(trimmed, dueAt);
+    setSaving(true);
+    setError('');
+    const ok = await store.add(trimmed, dueAt);
+    setSaving(false);
+    if (!ok) return;
     setText('');
     setDueAt(null);
     setPickerOpen(false);
@@ -127,6 +141,7 @@ export function TodoView({
   };
 
   const startEdit = (todo: Todo): void => {
+    original.current = todo;
     setEditingId(todo.id);
     setEditText(todo.text);
     setEditDue(todo.dueAt);
@@ -138,8 +153,8 @@ export function TodoView({
     });
   };
 
-  const saveEdit = (): void => {
-    if (!editingId) return;
+  const saveEdit = async () => {
+    if (saving || !editingId) return;
     const trimmed = editText.trim();
     if (!trimmed) {
       setError('待办正文不能为空');
@@ -150,7 +165,15 @@ export function TodoView({
       setError('这个时间已经过去了，换一个吧');
       return;
     }
-    store.update(editingId, { text: trimmed, dueAt: editDue });
+    setSaving(true);
+    setError('');
+    const ok = await store.update(
+      editingId,
+      { text: trimmed, dueAt: editDue },
+      original.current,
+    );
+    setSaving(false);
+    if (!ok) return;
     setEditingId(null);
     setEditPicker(false);
     setError('');
@@ -254,7 +277,7 @@ export function TodoView({
           ref={inputRef}
           className="cute-input"
           placeholder="记一件要做的事…"
-          maxLength={200}
+          disabled={saving}
           value={text}
           onChange={(event) => {
             setText(event.target.value);
@@ -274,11 +297,27 @@ export function TodoView({
         >
           {dueAt !== null ? dueLabel(dueAt, now) : '无期限'}
         </button>
-        <button id="todo-add" type="submit" className="cute-btn-primary">
+        <button
+          id="todo-add"
+          type="submit"
+          disabled={
+            saving ||
+            store.items.length >= TODO_MAX ||
+            Array.from(text.trim()).length > TODO_TEXT_MAX
+          }
+          className="cute-btn-primary"
+        >
           添加
         </button>
       </form>
 
+      <p role="status" className="text-[12px] text-[#655955]">
+        {store.items.length >= TODO_MAX
+          ? '待办已满，请先清理'
+          : `还可添加 ${TODO_MAX - store.items.length} 条`}{' '}
+        · {Array.from((editingId ? editText : text).trim()).length} /{' '}
+        {TODO_TEXT_MAX} 字
+      </p>
       {pickerOpen && (
         <DuePicker
           initial={dueAt}
@@ -389,7 +428,7 @@ export function TodoView({
                       <input
                         ref={editInputRef}
                         className="cute-input min-w-0 flex-1 !py-1 text-[14px]"
-                        maxLength={200}
+                        disabled={saving}
                         value={editText}
                         onChange={(event) => setEditText(event.target.value)}
                         onKeyDown={(event) => {
@@ -511,9 +550,14 @@ export function TodoView({
           id="todo-clear-done"
           type="button"
           className="rounded px-2 py-0.5 text-[rgba(43,43,43,0.45)] hover:bg-black/[0.05] hover:text-[#2b2b2b]"
-          onClick={store.clearDone}
+          disabled={!store.items.some((t) => t.done)}
+          onBlur={() => setConfirmClear(false)}
+          onClick={() => {
+            if (confirmClear) store.clearDone();
+            setConfirmClear(!confirmClear);
+          }}
         >
-          清除已完成
+          {confirmClear ? '确认清除？' : '清除已完成'}
         </button>
       </div>
     </div>

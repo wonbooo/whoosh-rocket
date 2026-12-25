@@ -5,17 +5,18 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Mutex;
+static WRITES: Mutex<()> = Mutex::new(());
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
 const TODO_FILE_VERSION: u32 = 1;
 const TODO_TEXT_MAX: usize = 200;
 const TODO_LIST_MAX: usize = 200;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Todo {
     pub id: String,
@@ -40,6 +41,19 @@ pub struct Todo {
 #[derive(Serialize, Deserialize)]
 struct TodoFile {
     version: u32,
+    #[serde(default)]
+    revision: u64,
+    todos: Vec<Todo>,
+}
+
+#[derive(Deserialize)]
+pub struct TodoChange {
+    before: Option<Todo>,
+    after: Option<Todo>,
+}
+#[derive(Clone, Serialize)]
+pub struct TodoSnapshot {
+    revision: u64,
     todos: Vec<Todo>,
 }
 
@@ -64,7 +78,7 @@ fn valid_id(id: &str) -> bool {
 
 /// 读一条：不合法返回 None；缺时间戳时补当前时间；已完成必须有完成时间。
 fn normalize(mut todo: Todo, fallback_id: String) -> Option<Todo> {
-    let text: String = todo.text.trim().chars().take(TODO_TEXT_MAX).collect();
+    let text = todo.text.trim().to_string();
     if text.is_empty() {
         return None;
     }
@@ -74,7 +88,7 @@ fn normalize(mut todo: Todo, fallback_id: String) -> Option<Todo> {
     }
     let now = now_ms();
     if todo.created_at <= 0 || todo.created_at > now {
-        todo.created_at = now;
+        todo.created_at = 1;
     }
     if todo.updated_at <= 0 || todo.updated_at < todo.created_at {
         todo.updated_at = todo.created_at;
@@ -122,79 +136,130 @@ pub fn sort_todos(mut todos: Vec<Todo>) -> Vec<Todo> {
     todos
 }
 
-/// 读文件：兼容旧的裸数组与 snake_case 字段；坏条目逐条跳过。
-pub fn load(app: &AppHandle) -> Vec<Todo> {
-    let Ok(file) = path(app) else {
-        return Vec::new();
-    };
-    let Ok(raw) = std::fs::read_to_string(file) else {
-        return Vec::new();
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-        return Vec::new();
-    };
-    let list = if value.is_array() {
-        value.as_array().cloned().unwrap_or_default()
+fn parse(raw: &str) -> Result<TodoSnapshot, String> {
+    let data = if raw.trim_start().starts_with('[') {
+        TodoFile {
+            version: 1,
+            revision: 0,
+            todos: serde_json::from_str(raw).map_err(|_| "旧版待办格式损坏，未覆盖")?,
+        }
     } else {
-        value
-            .get("todos")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
+        serde_json::from_str::<TodoFile>(raw).map_err(|_| "待办文件不完整，未覆盖")?
     };
+    if data.version > TODO_FILE_VERSION {
+        return Err("待办文件版本较新，请更新应用".into());
+    }
     let mut todos = Vec::new();
     let mut seen = HashSet::new();
-    for (index, item) in list.into_iter().take(TODO_LIST_MAX).enumerate() {
-        let Ok(todo) = serde_json::from_value::<Todo>(item) else {
-            continue;
-        };
-        let Some(todo) = normalize(todo, format!("todo-{}-{index}", now_ms())) else {
-            continue;
-        };
-        if !seen.insert(todo.id.clone()) {
-            continue;
+    for (index, todo) in data.todos.into_iter().enumerate() {
+        let item =
+            normalize(todo, format!("legacy-{index}")).ok_or("待办正文为空，请检查旧数据")?;
+        if !seen.insert(item.id.clone()) {
+            return Err("待办编号重复，未覆盖".into());
         }
-        todos.push(todo);
+        todos.push(item);
     }
-    sort_todos(todos)
+    Ok(TodoSnapshot {
+        revision: data.revision,
+        todos: sort_todos(todos),
+    })
 }
 
-fn save(app: &AppHandle, todos: &[Todo]) -> Result<Vec<Todo>, String> {
-    let mut cleaned = Vec::new();
-    let mut seen = HashSet::new();
-    let now = now_ms();
-    for (index, todo) in todos.iter().take(TODO_LIST_MAX).enumerate() {
-        let Some(todo) = normalize(todo.clone(), format!("todo-{now}-{index}")) else {
-            continue;
-        };
-        if !seen.insert(todo.id.clone()) {
-            continue;
-        }
-        cleaned.push(todo);
+fn read(app: &AppHandle) -> Result<TodoSnapshot, String> {
+    match std::fs::read_to_string(path(app)?) {
+        Ok(raw) => parse(&raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(TodoSnapshot {
+            revision: 0,
+            todos: Vec::new(),
+        }),
+        Err(e) => Err(format!("无法读取待办：{e}")),
     }
-    let cleaned = sort_todos(cleaned);
+}
+
+pub fn load(app: &AppHandle) -> Result<Vec<Todo>, String> {
+    read(app).map(|s| s.todos)
+}
+
+fn validate_text(text: &str) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err("待办正文不能为空".into());
+    }
+    if text.trim().chars().count() > TODO_TEXT_MAX {
+        return Err("待办正文最多 200 字，未保存".into());
+    }
+    Ok(())
+}
+
+// 同一批修改要么全部成功，要么保持原样。只比较修改过的条目，其他窗口的新增不受影响。
+fn merge(mut current: TodoSnapshot, changes: Vec<TodoChange>) -> Result<TodoSnapshot, String> {
+    let size = current.todos.len();
+    let mut seen = HashSet::new();
+    for change in changes {
+        let id = change
+            .before
+            .as_ref()
+            .or(change.after.as_ref())
+            .ok_or("待办变更缺少内容")?
+            .id
+            .clone();
+        if !valid_id(&id) || !seen.insert(id.clone()) {
+            return Err("待办编号无效或重复".into());
+        }
+        let index = current.todos.iter().position(|v| v.id == id);
+        if index.map(|i| &current.todos[i]) != change.before.as_ref() {
+            return Err("这条待办已在其他窗口变更，请核对最新内容后再试".into());
+        }
+        if let Some(after) = change.after {
+            if after.id != id {
+                return Err("不能更改待办编号".into());
+            }
+            validate_text(&after.text)?;
+            let next = normalize(after, id).ok_or("待办内容无效")?;
+            if let Some(i) = index {
+                current.todos[i] = next
+            } else {
+                current.todos.push(next)
+            }
+        } else if let Some(i) = index {
+            current.todos.remove(i);
+        }
+    }
+    if current.todos.len() > TODO_LIST_MAX && current.todos.len() >= size {
+        return Err("待办最多 200 条，请先清除已完成项".into());
+    }
+    current.todos = sort_todos(current.todos);
+    current.revision = current.revision.checked_add(1).ok_or("待办版本异常")?;
+    Ok(current)
+}
+
+fn write(
+    app: &AppHandle,
+    current: TodoSnapshot,
+    changes: Vec<TodoChange>,
+) -> Result<TodoSnapshot, String> {
+    let next = merge(current, changes)?;
     let file = TodoFile {
         version: TODO_FILE_VERSION,
-        todos: cleaned.clone(),
+        revision: next.revision,
+        todos: next.todos.clone(),
     };
     let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     let path = path(app)?;
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, json).map_err(|e| format!("保存待办失败：{e}"))?;
     std::fs::rename(&temp, &path).map_err(|e| format!("保存待办失败：{e}"))?;
-    // 多宠物窗口共享一份待办：保存后通知所有窗口刷新。
-    let _ = app.emit("todos-changed", &cleaned);
-    Ok(cleaned)
+    let _ = app.emit("todos-changed", &next);
+    Ok(next)
 }
 
 /// 供 AI 工具调用：新增一条待办。due_at 是 epoch ms，可为空。
 pub fn add_todo(app: &AppHandle, text: &str, due_at: Option<i64>) -> Result<Todo, String> {
-    let text: String = text.trim().chars().take(TODO_TEXT_MAX).collect();
-    if text.is_empty() {
-        return Err("待办正文不能为空".into());
-    }
+    validate_text(text)?;
+    let _lock = WRITES.lock().map_err(|_| "待办写入暂不可用")?;
+    let text = text.trim().to_string();
     let now = now_ms();
-    let mut list = load(app);
+    let current = read(app)?;
+    let list = &current.todos;
     let id = format!("todo-ai-{now}-{}", list.len());
     let manual = list.iter().any(|item| item.order.is_some());
     let order = manual.then(|| {
@@ -215,47 +280,130 @@ pub fn add_todo(app: &AppHandle, text: &str, due_at: Option<i64>) -> Result<Todo
         last_reminded_at: None,
         order,
     };
-    list.push(todo.clone());
-    let saved = save(app, &list)?;
-    saved
-        .into_iter()
-        .find(|item| item.id == todo.id)
-        .ok_or_else(|| "待办保存后丢失".to_string())
+    write(
+        app,
+        current,
+        vec![TodoChange {
+            before: None,
+            after: Some(todo.clone()),
+        }],
+    )?;
+    Ok(todo)
 }
 
 /// 供 AI 工具调用：按 id 完成一条待办；返回完成后的条目。
 pub fn complete_todo(app: &AppHandle, id: &str) -> Result<Todo, String> {
-    let mut list = load(app);
+    let _lock = WRITES.lock().map_err(|_| "待办写入暂不可用")?;
+    let current = read(app)?;
+    let before = current
+        .todos
+        .iter()
+        .find(|t| t.id == id)
+        .cloned()
+        .ok_or("找不到这条待办")?;
+    let mut todo = before.clone();
     let now = now_ms();
-    let mut found = None;
-    for todo in &mut list {
-        if todo.id == id {
-            todo.done = true;
-            todo.completed_at = Some(now);
-            todo.updated_at = now;
-            found = Some(todo.clone());
-            break;
-        }
-    }
-    let todo = found.ok_or_else(|| format!("找不到待办：{id}"))?;
-    save(app, &list)?;
+    todo.done = true;
+    todo.completed_at = Some(now);
+    todo.updated_at = now;
+    write(
+        app,
+        current,
+        vec![TodoChange {
+            before: Some(before),
+            after: Some(todo.clone()),
+        }],
+    )?;
     Ok(todo)
 }
 
 #[tauri::command]
-pub fn todos_get(app: AppHandle) -> Vec<Todo> {
-    load(&app)
+pub fn todos_get(app: AppHandle) -> Result<TodoSnapshot, String> {
+    read(&app)
 }
 
-/// 整份保存（前端串行调用）；返回校验、排序后的清单，前端以此为准。
 #[tauri::command]
-pub fn todos_save(app: AppHandle, todos: Vec<Todo>) -> Result<Vec<Todo>, String> {
-    save(&app, &todos)
+pub fn todos_save(app: AppHandle, changes: Vec<TodoChange>) -> Result<TodoSnapshot, String> {
+    let _lock = WRITES.lock().map_err(|_| "待办写入暂不可用")?;
+    write(&app, read(&app)?, changes)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{sort_todos, Todo};
+    use super::{merge, parse, sort_todos, Todo, TodoChange, TodoSnapshot};
+    fn insert(todo: Todo) -> TodoChange {
+        TodoChange {
+            before: None,
+            after: Some(todo),
+        }
+    }
+    #[test]
+    fn keeps_changes_from_two_windows_and_blocks_stale_edits() {
+        let a = todo("a", "原始", None, false, 2, None);
+        let b = todo("b", "窗口二新增", None, false, 3, None);
+        let first = TodoSnapshot {
+            revision: 4,
+            todos: vec![a.clone()],
+        };
+        let second = merge(first, vec![insert(b.clone())]).unwrap();
+        let mut done = a.clone();
+        done.done = true;
+        done.completed_at = Some(4);
+        let last = merge(
+            second,
+            vec![TodoChange {
+                before: Some(a.clone()),
+                after: Some(done),
+            }],
+        )
+        .unwrap();
+        assert_eq!(last.revision, 6);
+        assert_eq!(last.todos[0], b);
+        assert!(last.todos[1].done);
+        assert!(merge(
+            last,
+            vec![TodoChange {
+                before: Some(a),
+                after: None
+            }]
+        )
+        .is_err());
+    }
+    #[test]
+    fn rejects_overflow_without_truncating_existing_records() {
+        let items: Vec<_> = (0..200)
+            .map(|i| todo(&i.to_string(), "原文", None, false, 2, None))
+            .collect();
+        let snapshot = TodoSnapshot {
+            revision: 1,
+            todos: items,
+        };
+        assert!(merge(
+            snapshot.clone(),
+            vec![insert(todo("x", "第201条", None, false, 3, None))]
+        )
+        .is_err());
+        let old = snapshot.todos[0].clone();
+        assert!(merge(
+            snapshot.clone(),
+            vec![TodoChange {
+                before: Some(old),
+                after: Some(todo("0", &"字".repeat(201), None, false, 3, None))
+            }]
+        )
+        .is_err());
+        assert_eq!(snapshot.todos.len(), 200);
+    }
+    #[test]
+    fn migration_preserves_large_legacy_files_and_rejects_damage() {
+        let records: Vec<_> = (0..201)
+            .map(|i| todo(&i.to_string(), "旧数据", None, false, 2, None))
+            .collect();
+        let raw = serde_json::to_string(&records).unwrap();
+        assert_eq!(parse(&raw).unwrap().todos.len(), 201);
+        assert!(parse("[{}]").is_err());
+        assert!(parse("bad json").is_err());
+    }
 
     fn todo(
         id: &str,

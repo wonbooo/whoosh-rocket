@@ -6,14 +6,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: [
-      'dist',
-      'coverage',
-      'node_modules',
-      'src-tauri',
-      'src/deskling',
-      'pipeline',
-    ],
+    ignores: ['dist', 'coverage', 'node_modules', 'src-tauri', 'pipeline'],
   },
   {
     files: ['**/*.{ts,tsx}'],

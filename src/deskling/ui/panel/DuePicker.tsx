@@ -15,7 +15,7 @@ type Mode = 'day' | 'hour' | 'minute';
 type MonthCell = { date: Date; out: boolean };
 
 /** 某月的日历格：周一起算，补满整周。 */
-export function monthCells(year: number, month: number): MonthCell[] {
+function monthCells(year: number, month: number): MonthCell[] {
   const first = new Date(year, month, 1);
   const lead = (first.getDay() + 6) % 7;
   const days = new Date(year, month + 1, 0).getDate();

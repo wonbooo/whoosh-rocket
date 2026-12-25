@@ -1,3 +1,4 @@
+import { sourceEntry } from './sourceFields';
 import type { CatalogField, FieldCatalog } from '@/features/analysis/catalog';
 
 export interface InspectFields {
@@ -8,9 +9,11 @@ export interface InspectFields {
   qualified: string;
   arrival: string;
   remark: string;
+  unit?: string;
+  entryId?: string;
 }
 
-const ARRIVAL_CAPTIONS = ['到货数量', '实收数量', '收料数量', '检验数量'];
+const ARRIVAL_CAPTIONS = ['检验数量', '送检数量'];
 const QUALIFIED_CAPTIONS = ['合格数量', '合格数'];
 
 function isLookup(field: CatalogField): boolean {
@@ -100,20 +103,32 @@ export function resolveInspectFields(catalog: FieldCatalog): {
   missing: string[];
 } {
   const dateField =
-    findByName(catalog, '检验日期') ??
+    catalog.fields.find((field) => field.key === 'FDate') ??
     findByName(catalog, '单据日期') ??
-    catalog.fields.find((field) => field.key === 'FDate');
+    findByName(catalog, '检验日期');
   const qualifiedField = QUALIFIED_CAPTIONS.map((name) =>
     findByName(catalog, name),
   ).find((field) => field != null);
-  const arrivalField = ARRIVAL_CAPTIONS.map((name) =>
-    findByName(catalog, name),
-  ).find((field) => field != null);
+  const arrivalField =
+    catalog.fields.find((f) => /^FInspectQty$/i.test(f.key)) ??
+    ARRIVAL_CAPTIONS.map((name) => findByName(catalog, name)).find(
+      (field) => field != null,
+    );
   const supplierField = findSupplier(catalog, qualifiedField ?? arrivalField);
   const remarkField = findByName(catalog, '备注');
   const material = resolveMaterial(catalog);
 
+  const unit = catalog.fields.find(
+    (f) =>
+      f.entity === arrivalField?.entity &&
+      /^(FUnitID|FInspectUnitID)$/i.test(f.key),
+  );
+  const entry = arrivalField?.entity
+    ? sourceEntry(catalog, arrivalField.entity)
+    : undefined;
   const fields: Partial<InspectFields> = {
+    ...(entry ? { entryId: entry } : {}),
+    ...(unit ? { unit: withSuffix(unit, 'FNumber') } : {}),
     ...(dateField ? { date: dateField.key } : {}),
     ...(supplierField ? { supplier: `${supplierField.key}.FName` } : {}),
     ...(material.materialName ? { materialName: material.materialName } : {}),
@@ -130,7 +145,7 @@ export function resolveInspectFields(catalog: FieldCatalog): {
     fields.supplier ? '' : '供应商',
     fields.materialName && fields.materialNumber ? '' : '商品',
     fields.qualified ? '' : '合格数量',
-    fields.arrival ? '' : '到货数量',
+    fields.arrival ? '' : '检验数量',
     fields.remark ? '' : '备注',
   ].filter((label) => label.length > 0);
 

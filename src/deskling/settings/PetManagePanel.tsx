@@ -9,6 +9,7 @@ import {
   referencedActions,
   removeAction,
 } from './action-config';
+import { useDecision } from '@/components/shared/useDecision';
 import { PetImportDialog } from './PetImportDialog';
 
 type OverlayInfo = { config?: string; dir: string; assets: string[] };
@@ -81,6 +82,7 @@ export function PetManagePanel({
   onPacksChanged: () => void;
   onConfigChanged: () => void;
 }) {
+  const decision = useDecision();
   const [config, setConfig] = useState<PetConfig | null>(null);
   const [overlay, setOverlay] = useState<OverlayInfo | null>(null);
   const [revision, setRevision] = useState(0);
@@ -231,7 +233,14 @@ export function PetManagePanel({
 
   const deleteAction = async (name: string): Promise<void> => {
     if (!config || busy) return;
-    if (!window.confirm(`删除动作「${name}」？会从所有动作池移除。`)) return;
+    if (
+      !(await decision.confirm(
+        '会从所有动作池移除。',
+        `删除动作「${name}」？`,
+        '删除动作',
+      ))
+    )
+      return;
     let result: ReturnType<typeof removeAction>;
     try {
       result = removeAction(config, name);
@@ -257,7 +266,13 @@ export function PetManagePanel({
 
   const deletePet = async (pack: PetPackInfo): Promise<void> => {
     if (pack.builtin || busy) return;
-    if (!window.confirm(`删除宠物「${pack.name}」？动画和配置会一起删除。`))
+    if (
+      !(await decision.confirm(
+        '动画和配置会一起删除。',
+        `删除宠物「${pack.name}」？`,
+        '删除宠物',
+      ))
+    )
       return;
     setBusy(true);
     setError('');
@@ -275,9 +290,11 @@ export function PetManagePanel({
   const resetOverlay = async (): Promise<void> => {
     if (!selectedBuiltin || busy) return;
     if (
-      !window.confirm(
-        '恢复内置宠物的原版动作？用户覆盖里的新增动作和配置会被删除。',
-      )
+      !(await decision.confirm(
+        '用户覆盖里的新增动作和配置会被删除。',
+        '恢复内置宠物的原版动作？',
+        '恢复原版',
+      ))
     )
       return;
     setBusy(true);
@@ -294,6 +311,7 @@ export function PetManagePanel({
 
   return (
     <div className="flex flex-col gap-3">
+      {decision.dialog}
       <div className="rounded-2xl border border-black/[0.08] bg-white/55 p-3">
         <div className="mb-2 flex items-center gap-2">
           <span className="text-[13px] font-semibold">宠物</span>

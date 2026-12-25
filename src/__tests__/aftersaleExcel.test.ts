@@ -184,7 +184,10 @@ describe('aftersale excel', () => {
         ResponseStatus: { IsSuccess: true },
         Result: {
           Id: 115404,
-          FPOOrderEntry: [{ Id: 9001, FPrice: 0, FTaxPrice: 0 }],
+          FPOOrderEntry: [
+            { Id: 9001, FPrice: 0, FTaxPrice: 0 },
+            { Id: 9002, FPrice: 25, FTaxPrice: 28.25 },
+          ],
         },
       },
     }));

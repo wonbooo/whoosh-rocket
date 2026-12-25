@@ -34,6 +34,7 @@ export function useSettings() {
   current.current = settings;
 
   const apply = useCallback((next: AppSettings) => {
+    if (isTauri && next.updatedAt < current.current.updatedAt) return;
     setSettings(next);
     current.current = next;
   }, []);
@@ -46,7 +47,9 @@ export function useSettings() {
     }
     try {
       const envelope = await invoke<SettingsEnvelope>('settings_get');
-      apply(mergeSettings(envelope.settings));
+      const saved = mergeSettings(envelope.settings);
+      if (saved.updatedAt < current.current.updatedAt) return;
+      apply(saved);
       setExists(envelope.exists);
       setError('');
     } catch (reason) {
@@ -57,10 +60,6 @@ export function useSettings() {
   }, [apply]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
     if (!isTauri) return;
     let unlisten: UnlistenFn | undefined;
     let alive = true;
@@ -68,15 +67,23 @@ export function useSettings() {
       if (!alive) return;
       apply(mergeSettings(event.payload));
       setExists(true);
-    }).then((fn) => {
-      if (alive) unlisten = fn;
-      else fn();
-    });
+    })
+      .then((fn) => {
+        if (!alive) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+        void load();
+      })
+      .catch(() => {
+        if (alive) void load();
+      });
     return () => {
       alive = false;
       unlisten?.();
     };
-  }, [apply]);
+  }, [apply, load]);
 
   const save = useCallback(
     async (next?: AppSettings): Promise<AppSettings | null> => {
@@ -96,15 +103,16 @@ export function useSettings() {
         const merged = mergeSettings(saved);
         apply(merged);
         setExists(true);
-        return merged;
+        return current.current;
       } catch (reason) {
+        if (isTauri) await load();
         setError(String(reason));
         return null;
       } finally {
         setSaving(false);
       }
     },
-    [apply],
+    [apply, load],
   );
 
   const reset = useCallback(async (): Promise<AppSettings | null> => {
@@ -117,18 +125,21 @@ export function useSettings() {
         setExists(false);
         return DEFAULT_SETTINGS;
       }
-      const saved = await invoke<AppSettings>('settings_reset');
+      const saved = await invoke<AppSettings>('settings_reset', {
+        expected: current.current.updatedAt,
+      });
       const merged = mergeSettings(saved);
       apply(merged);
       setExists(false);
-      return merged;
+      return current.current;
     } catch (reason) {
+      if (isTauri) await load();
       setError(String(reason));
       return null;
     } finally {
       setSaving(false);
     }
-  }, [apply]);
+  }, [apply, load]);
 
   return {
     settings,

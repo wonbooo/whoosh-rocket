@@ -1,21 +1,10 @@
-use std::collections::HashSet;
-use std::net::{SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
-use rusqlite::{Connection, OpenFlags};
+use crate::freellmapi::PORT;
+use crate::pending_requests::{cancel_request, RequestGuard, Service};
+use futures_util::future::{select, Either};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
-
-const PORT: u16 = 3001;
+use std::path::{Path, PathBuf};
+use tauri::AppHandle;
 const DEFAULT_BASE: &str = "http://127.0.0.1:3001/v1";
-
-/// Providers that answer without a vendor key. Same set Deskling seeds.
-const KEYLESS: &[&str] = &[
-    "aihorde", "aisense", "halx", "keenable", "kilo", "ovh", "parallel",
-];
 
 pub fn chat_completions_url(base: &str) -> Result<String, String> {
     let trimmed = base.trim().trim_end_matches('/');
@@ -24,8 +13,15 @@ pub fn chat_completions_url(base: &str) -> Result<String, String> {
     } else {
         trimmed
     };
-    if !(base.starts_with("http://") || base.starts_with("https://")) {
-        return Err("FreeLLMAPI 地址需要以 http:// 或 https:// 开头".into());
+    let endpoint = reqwest::Url::parse(base).map_err(|_| "无法识别模型服务地址")?;
+    if !matches!(endpoint.scheme(), "http" | "https")
+        || endpoint.host().is_none()
+        || !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return Err("模型地址须为 HTTP 或 HTTPS，不可含凭据、参数或片段。".into());
     }
     if base.ends_with("/chat/completions") {
         return Ok(base.to_string());
@@ -34,48 +30,18 @@ pub fn chat_completions_url(base: &str) -> Result<String, String> {
 }
 
 pub fn is_loopback_url(url: &str) -> bool {
-    let rest = url
-        .trim()
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-    let host = rest.split('/').next().unwrap_or("");
-    let host = host.rsplit_once('@').map(|(_, host)| host).unwrap_or(host);
-    let host = if let Some(host) = host.strip_prefix('[') {
-        host.split(']').next().unwrap_or(host)
-    } else {
-        host.split(':').next().unwrap_or(host)
-    };
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
+    reqwest::Url::parse(url)
+        .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
 }
 
 pub fn listen_port(url: &str) -> Result<u16, String> {
-    let trimmed = url.trim();
-    let rest = trimmed
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-    let authority = rest.split('/').next().unwrap_or("");
-    let hostport = authority
-        .rsplit_once('@')
-        .map(|(_, host)| host)
-        .unwrap_or(authority);
-    let port_text = if let Some(rest) = hostport.strip_prefix('[') {
-        rest.split_once(']')
-            .and_then(|(_, after)| after.strip_prefix(':'))
-    } else {
-        hostport.rsplit_once(':').map(|(_, port)| port)
-    };
-    match port_text {
-        Some(port) => port
-            .parse::<u16>()
-            .map_err(|_| format!("FreeLLMAPI 端口无效：{port}")),
-        None => Ok(if trimmed.starts_with("https://") {
-            443
-        } else {
-            80
-        }),
-    }
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.port_or_known_default())
+        .ok_or_else(|| "模型服务端口无效".into())
 }
 
+#[cfg(test)]
 pub fn health_url(chat_url: &str) -> String {
     const MARKER: &str = "/v1/chat/completions";
     if let Some(index) = chat_url.find(MARKER) {
@@ -107,7 +73,10 @@ pub fn router_env(dir: &Path, db: &Path, client_dist: &Path) -> Vec<(String, Str
 }
 
 fn is_bundled_router(url: &str) -> bool {
-    is_loopback_url(url) && listen_port(url).ok() == Some(PORT)
+    is_loopback_url(url)
+        && listen_port(url).ok() == Some(PORT)
+        && reqwest::Url::parse(url)
+            .is_ok_and(|u| u.scheme() == "http" && u.path() == "/v1/chat/completions")
 }
 
 pub fn text_from_body(body: &str) -> Result<String, String> {
@@ -115,13 +84,10 @@ pub fn text_from_body(body: &str) -> Result<String, String> {
     if trimmed.starts_with("data:") {
         return text_from_sse(trimmed);
     }
-    let parsed: Value = serde_json::from_str(trimmed)
-        .map_err(|_| format!("FreeLLMAPI 响应不是 JSON：{}", snippet(trimmed)))?;
-    if let Some(message) = parsed["error"]["message"].as_str() {
-        let message = message.trim();
-        if !message.is_empty() {
-            return Err(message.to_string());
-        }
+    let parsed: Value =
+        serde_json::from_str(trimmed).map_err(|_| "模型服务未返回有效 JSON，请重试。")?;
+    if !parsed["error"].is_null() {
+        return Err("模型服务未完成请求，请检查模型配置或重试。".into());
     }
     completion_text(&parsed)
 }
@@ -137,11 +103,10 @@ fn text_from_sse(body: &str) -> Result<String, String> {
         if data == "[DONE]" {
             break;
         }
-        let Ok(value) = serde_json::from_str::<Value>(data) else {
-            continue;
-        };
-        if let Some(message) = value["error"]["message"].as_str() {
-            return Err(message.trim().to_string());
+        let value =
+            serde_json::from_str::<Value>(data).map_err(|_| "模型流响应不完整，请重试。")?;
+        if !value["error"].is_null() {
+            return Err("模型服务中断了请求，请重试。".into());
         }
         let delta = &value["choices"][0]["delta"]["content"];
         if let Some(part) = delta.as_str() {
@@ -191,73 +156,100 @@ fn resolved_secret(value: &str, env_name: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
-fn snippet(body: &str) -> String {
-    body.chars()
-        .filter(|ch| !ch.is_control())
-        .take(180)
-        .collect()
+fn destination(url: &str, model: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let parsed = reqwest::Url::parse(url).map_err(|_| "无法识别模型地址")?;
+    // 同一个网关可以通过路径选择不同的上游。授权绑定规范化后的目标，但不把私有路径写进偏好。
+    let route = format!("{:x}", Sha256::digest(parsed.as_str().as_bytes()));
+    Ok(format!(
+        "{} · 模型 {} · 服务标识 {}",
+        parsed.origin().ascii_serialization(),
+        model,
+        &route[..24]
+    ))
 }
 
-struct OwnedServer {
-    child: Child,
+#[tauri::command]
+pub async fn freelm_destination(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<String, String> {
+    super::require_business(&window, &app, None).await?;
+    let url = chat_completions_url(&resolved_secret("", "FREELMAPI_BASE_URL", DEFAULT_BASE))?;
+    destination(&url, &resolved_secret("", "FREELMAPI_MODEL", "auto"))
 }
 
-static OWNED: Mutex<Option<OwnedServer>> = Mutex::new(None);
-
-fn lock_owned() -> std::sync::MutexGuard<'static, Option<OwnedServer>> {
-    OWNED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+#[tauri::command]
+pub fn freelm_cancel(window: tauri::WebviewWindow, rid: String) -> Result<(), String> {
+    super::require_main(&window)?;
+    cancel_request(Service::SupplierAi, &rid)
 }
 
-/// Start FreeLLMAPI off the UI thread. The window still opens immediately; the
-/// first summary waits until the router is ready.
-pub fn start_on_launch(app: AppHandle) {
-    std::thread::spawn(move || {
-        let url = format!("{DEFAULT_BASE}/chat/completions");
-        if let Err(err) = tauri::async_runtime::block_on(ensure_local_server(&app, &url)) {
-            log::warn!("{err}");
-        }
-    });
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiPurpose {
+    #[default]
+    Supplier,
+    AnalysisFields,
 }
 
-/// Stop the router this process started. An already-running router is left alone.
-pub fn shutdown() {
-    let mut guard = lock_owned();
-    if let Some(mut owned) = guard.take() {
-        kill_tree(owned.child.id());
-        let _ = owned.child.kill();
-        let _ = owned.child.wait();
+impl AiPurpose {
+    fn consent_namespace(&self, scope: &str) -> String {
+        let purpose = match self {
+            Self::Supplier => "supplier",
+            Self::AnalysisFields => "analysis-fields",
+        };
+        format!("{purpose}-ai@{scope}")
     }
 }
 
 #[tauri::command]
 pub async fn freelm_complete(
+    window: tauri::WebviewWindow,
     app: AppHandle,
-    base_url: String,
-    api_key: String,
+    system: String,
+    user: String,
+    scope: String,
+    rid: String,
+    purpose: Option<AiPurpose>,
+) -> Result<String, String> {
+    super::require_main(&window)?;
+    let (_guard, cancelled) = RequestGuard::register(Service::SupplierAi, &rid)?;
+    let request = async {
+        super::require_business(&window, &app, None).await?;
+        let url = chat_completions_url(&resolved_secret("", "FREELMAPI_BASE_URL", DEFAULT_BASE))?;
+        let model = resolved_secret("", "FREELMAPI_MODEL", "auto");
+        let dest = destination(&url, &model)?;
+        let ns = purpose.unwrap_or_default().consent_namespace(&scope);
+        let consent = super::with_db(&app, |db| db.get(&ns, "enabled"))?;
+        if scope.is_empty() || consent.as_ref() != Some(&dest) {
+            return Err("请先为当前账号确认模型服务和 AI 使用范围。".into());
+        }
+        complete_authorized(&app, url, model, system, user).await
+    };
+    match select(cancelled, Box::pin(request)).await {
+        Either::Left(_) => Err("已取消模型请求".into()),
+        Either::Right((result, _)) => result,
+    }
+}
+
+async fn complete_authorized(
+    app: &AppHandle,
+    url: String,
     model: String,
     system: String,
     user: String,
 ) -> Result<String, String> {
-    let url = chat_completions_url(&resolved_secret(
-        &base_url,
-        "FREELMAPI_BASE_URL",
-        DEFAULT_BASE,
-    ))?;
-    let mut key = resolved_secret(&api_key, "FREELMAPI_API_KEY", "");
+    if user.chars().count() > 16_000 || system.chars().count() > 4000 {
+        return Err("模型输入过长，请减少本次处理的内容。".into());
+    }
+    let mut key = resolved_secret("", "FREELMAPI_API_KEY", "");
     if key.is_empty() && is_bundled_router(&url) {
-        key = ensure_local_server(&app, &url).await?;
+        key = ensure_local_server(app, &url).await?;
     }
     if key.is_empty() {
         return Err("没有 FreeLLMAPI 的 Key。".into());
     }
-    let model = resolved_secret(&model, "FREELMAPI_MODEL", "auto");
-    let user = if user.chars().count() > 16_000 {
-        user.chars().take(16_000).collect()
-    } else {
-        user
-    };
     let client = http_client(90)?;
     let payload = serde_json::json!({
         "model": model,
@@ -271,7 +263,7 @@ pub async fn freelm_complete(
     match post_chat(&client, &url, &key, &payload).await {
         Ok(text) => Ok(text),
         Err(ChatError::Transport(err)) if err.is_connect() && is_bundled_router(&url) => {
-            let key = ensure_local_server(&app, &url).await?;
+            let key = ensure_local_server(app, &url).await?;
             post_chat(&client, &url, &key, &payload)
                 .await
                 .map_err(|err| match err {
@@ -284,14 +276,14 @@ pub async fn freelm_complete(
     }
 }
 
-fn transport_error(err: &reqwest::Error, url: &str) -> String {
+fn transport_error(err: &reqwest::Error, _url: &str) -> String {
     if err.is_timeout() {
-        return format!("FreeLLMAPI 已连接，但 90 秒内没有返回结果（{url}）。");
+        return "模型服务在 90 秒内未返回结果，请重试。".into();
     }
     if err.is_connect() {
-        return format!("连不上 FreeLLMAPI（{url}）。");
+        return "无法连接模型服务，请检查组件及服务地址。".into();
     }
-    format!("FreeLLMAPI 请求失败：{err}")
+    "模型请求失败，请检查网络及服务配置。".into()
 }
 
 enum ChatError {
@@ -312,85 +304,34 @@ async fn post_chat(
         .send()
         .await
         .map_err(ChatError::Transport)?;
+    let mut response = response;
     let status = response.status();
-    let body = response.text().await.map_err(ChatError::Transport)?;
-    if body.len() > 1_000_000 {
-        return Err(ChatError::Remote("FreeLLMAPI 响应过长".into()));
-    }
     if !status.is_success() {
-        return Err(ChatError::Remote(remote_status_message(status, &body)));
+        return Err(ChatError::Remote(remote_status_message(status)));
     }
-    text_from_body(&body).map_err(ChatError::Remote)
+    let mut bytes = Vec::new();
+    while let Some(part) = response.chunk().await.map_err(ChatError::Transport)? {
+        if bytes.len() + part.len() > 1_000_000 {
+            return Err(ChatError::Remote("模型服务响应过长".into()));
+        }
+        bytes.extend_from_slice(&part);
+    }
+    let body =
+        std::str::from_utf8(&bytes).map_err(|_| ChatError::Remote("模型响应编码无效".into()))?;
+    text_from_body(body).map_err(ChatError::Remote)
 }
 
-async fn ensure_local_server(app: &AppHandle, chat_url: &str) -> Result<String, String> {
-    let port = listen_port(chat_url)?;
-    if port != PORT {
-        return Err(format!("内置 FreeLLMAPI 只监听 {PORT}。"));
+async fn ensure_local_server(app: &AppHandle, url: &str) -> Result<String, String> {
+    if !is_bundled_router(url) {
+        return Err("只允许按需启动内置路由器".into());
     }
-    let dir = state_dir(app)?;
-    let db = dir.join("runtime").join("data").join("freeapi.db");
-    let log_path = freellmapi_log(app);
-    let existing = {
-        let mut guard = lock_owned();
-        reap_if_exited(&mut guard);
-        if port_open(PORT) {
-            if let Some(key) = read_key(&db) {
-                Some(key)
-            } else if guard.is_some() {
-                None
-            } else {
-                return Err(format!(
-                    "端口 {PORT} 已被占用，但没有找到内置 FreeLLMAPI 的 Key。请关掉占用它的程序后再试。"
-                ));
-            }
-        } else if guard.is_none() {
-            let runtime = find_runtime(app)?;
-            let child = spawn_server(&runtime, &dir, &db, &log_path)?;
-            *guard = Some(OwnedServer { child });
-            None
-        } else {
-            None
-        }
-    };
-    if let Some(key) = existing {
-        if models_ok(&key).await {
-            return Ok(key);
-        }
-        return Err(format!(
-            "端口 {PORT} 已被其他程序占用（响应不像 FreeLLMAPI）。请关掉占用它的程序后再试。"
-        ));
-    }
-
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(key) = read_key(&db) {
-            if models_ok(&key).await {
-                return Ok(key);
-            }
-        }
-        {
-            let mut guard = lock_owned();
-            if let Some(status) = reap_if_exited(&mut guard) {
-                return Err(format!(
-                    "FreeLLMAPI 启动后退出（{status}）。{}",
-                    log_tail(&log_path)
-                ));
-            }
-        }
-        if Instant::now() > deadline {
-            return Err(format!(
-                "FreeLLMAPI 在 30 秒内没有就绪。{}",
-                log_tail(&log_path)
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
+    crate::freellmapi::ensure_key(app).await
 }
 
 fn http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
     // A system proxy turns http://127.0.0.1 into "502 Bad Gateway" with an empty body.
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(5))
         .timeout(std::time::Duration::from_secs(timeout_secs))
         .no_proxy()
@@ -398,74 +339,19 @@ fn http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
         .map_err(|err| format!("无法创建 FreeLLMAPI 客户端：{err}"))
 }
 
-fn remote_status_message(status: reqwest::StatusCode, body: &str) -> String {
-    if let Some(message) = json_error_message(body) {
-        return format!("FreeLLMAPI 返回 {status}：{message}");
-    }
-    let text = snippet(body.trim());
-    if text.is_empty() {
-        format!("FreeLLMAPI 返回 {status}")
-    } else {
-        format!("FreeLLMAPI 返回 {status}：{text}")
-    }
-}
-
-fn json_error_message(body: &str) -> Option<String> {
-    let parsed: Value = serde_json::from_str(body.trim()).ok()?;
-    let message = parsed["error"]["message"].as_str()?.trim();
-    if message.is_empty() {
-        None
-    } else {
-        Some(message.to_string())
-    }
-}
-
-struct Runtime {
-    node: PathBuf,
-    script: PathBuf,
-    root: PathBuf,
-}
-
-fn find_runtime(app: &AppHandle) -> Result<Runtime, String> {
-    let root = runtime_root(app)?;
-    let script = root.join("server-dist").join("index.js");
-    if !script.is_file() {
-        return Err(missing_runtime_message());
-    }
-    let node = locate_node(app)?;
-    Ok(Runtime {
-        node: plain_windows_path(&node),
-        script: plain_windows_path(&script),
-        root: plain_windows_path(&root),
-    })
-}
-
-fn runtime_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let mut dirs = Vec::new();
-    if cfg!(debug_assertions) {
-        dirs.push(manifest_runtime());
-    }
-    if let Ok(resource) = app.path().resource_dir() {
-        dirs.push(resource.join("resources").join("freellmapi"));
-        dirs.push(resource.join("freellmapi"));
-    }
-    if !cfg!(debug_assertions) {
-        dirs.push(manifest_runtime());
-    }
-    dirs.into_iter()
-        .find(|dir| dir.join("server-dist").join("index.js").is_file())
-        .ok_or_else(missing_runtime_message)
-}
-
-fn manifest_runtime() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("resources")
-        .join("freellmapi")
+fn remote_status_message(status: reqwest::StatusCode) -> String {
+    let reason = match status.as_u16() {
+        401 | 403 => "请检查服务凭据与权限",
+        429 => "请求过于频繁，请稍后再试",
+        500..=599 => "上游服务暂不可用，请稍后重试",
+        _ => "请检查模型服务配置",
+    };
+    format!("模型服务 HTTP {}，{reason}。", status.as_u16())
 }
 
 /// Node 24 resolves `\\?\C:\...` as the drive root and exits with
 /// `EISDIR: lstat 'C:'`. Spawn paths have to be ordinary Windows paths.
-fn plain_windows_path(path: &Path) -> PathBuf {
+pub(crate) fn plain_windows_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
         let text = path.to_string_lossy();
@@ -477,273 +363,6 @@ fn plain_windows_path(path: &Path) -> PathBuf {
         }
     }
     path.to_path_buf()
-}
-
-fn node_binary_name() -> &'static str {
-    if cfg!(windows) {
-        "node.exe"
-    } else {
-        "node"
-    }
-}
-
-/// A machine-wide Node from the official MSI lands under %ProgramFiles%\nodejs.
-fn node_install_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        std::env::var_os("ProgramFiles").map(|dir| PathBuf::from(dir).join("nodejs"))
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
-}
-
-/// The Node the bundled FreeLLMAPI should run on: one already on PATH, otherwise
-/// the copy the installer unpacked into the app folder.
-fn locate_node(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Some(found) = node_on_path() {
-        return Ok(found);
-    }
-    for dir in node_dirs(app) {
-        let installed = dir.join(node_binary_name());
-        if installed.is_file() {
-            return Ok(installed);
-        }
-    }
-    Err(missing_node_message())
-}
-
-fn node_dirs(app: &AppHandle) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Ok(resource) = app.path().resource_dir() {
-        dirs.push(resource.join("nodejs"));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            dirs.push(dir.join("nodejs"));
-        }
-    }
-    if let Some(dir) = node_install_dir() {
-        dirs.push(dir);
-    }
-    dirs
-}
-
-fn node_on_path() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(node_binary_name());
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-fn missing_node_message() -> String {
-    if cfg!(windows) {
-        "这台电脑没有 Node.js。请重新运行安装程序，它会在安装时自动安装 Node.js。".into()
-    } else {
-        "这台电脑没有 Node.js，无法启动 FreeLLMAPI。".into()
-    }
-}
-
-fn missing_runtime_message() -> String {
-    if cfg!(debug_assertions) {
-        "应用内没有找到 FreeLLMAPI 运行时。请先运行 npm run vendor:freellmapi，再重新编译桌面应用。".into()
-    } else {
-        "应用内没有附带 FreeLLMAPI 运行时，请重新安装应用。".into()
-    }
-}
-
-fn spawn_server(
-    runtime: &Runtime,
-    dir: &Path,
-    db: &Path,
-    log_path: &Path,
-) -> Result<Child, String> {
-    ensure_env(dir)?;
-    let _ = log_path.parent().map(std::fs::create_dir_all);
-    let stdout = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_path)
-        .map_err(|err| format!("无法写 FreeLLMAPI 日志：{err}"))?;
-    let stderr = stdout
-        .try_clone()
-        .map_err(|err| format!("无法写 FreeLLMAPI 日志：{err}"))?;
-    let mut command = Command::new(&runtime.node);
-    command
-        .arg(&runtime.script)
-        .current_dir(dir)
-        .envs(router_env(
-            dir,
-            db,
-            &runtime.root.join("client-dist"),
-        ))
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(stderr);
-    let missing = missing_keyless(db);
-    if !missing.is_empty() {
-        let keys: Vec<Value> = missing
-            .iter()
-            .map(|platform| serde_json::json!({ "platform": platform }))
-            .collect();
-        command.env(
-            "FREEAPI_CONFIG_JSON",
-            serde_json::json!({ "keys": keys }).to_string(),
-        );
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
-        .spawn()
-        .map_err(|err| format!("没能启动应用内的 FreeLLMAPI（Node：{}）：{err}", runtime.node.display()))
-}
-
-fn state_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("无法定位应用数据目录：{err}"))?
-        .join("freellmapi");
-    std::fs::create_dir_all(dir.join("runtime").join("data"))
-        .map_err(|err| format!("创建 FreeLLMAPI 数据目录失败：{err}"))?;
-    Ok(dir)
-}
-
-fn freellmapi_log(app: &AppHandle) -> PathBuf {
-    let dir = app
-        .path()
-        .app_log_dir()
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let _ = std::fs::create_dir_all(&dir);
-    dir.join("freellmapi.log")
-}
-
-fn ensure_env(dir: &Path) -> Result<(), String> {
-    let env_path = dir.join("runtime").join(".env");
-    if env_path.is_file() {
-        return Ok(());
-    }
-    let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).map_err(|err| format!("无法生成 FreeLLMAPI 密钥：{err}"))?;
-    let key: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    std::fs::write(&env_path, format!("ENCRYPTION_KEY={key}\n"))
-        .map_err(|err| format!("写入 FreeLLMAPI .env 失败：{err}"))
-}
-
-fn open_db(db: &Path) -> Option<Connection> {
-    if !db.is_file() {
-        return None;
-    }
-    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    let _ = conn.busy_timeout(Duration::from_millis(400));
-    Some(conn)
-}
-
-fn read_key(db: &Path) -> Option<String> {
-    let conn = open_db(db)?;
-    let mut statement = conn
-        .prepare("SELECT value FROM settings WHERE key = 'unified_api_key'")
-        .ok()?;
-    let value: String = statement.query_row([], |row| row.get(0)).ok()?;
-    let value = value.trim().to_string();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
-}
-
-fn missing_keyless(db: &Path) -> Vec<String> {
-    let all = || KEYLESS.iter().map(|name| (*name).to_string()).collect();
-    let Some(conn) = open_db(db) else {
-        return all();
-    };
-    let mut present = HashSet::new();
-    if let Ok(mut statement) = conn.prepare("SELECT DISTINCT platform FROM api_keys") {
-        if let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) {
-            for platform in rows.flatten() {
-                present.insert(platform);
-            }
-        }
-    }
-    KEYLESS
-        .iter()
-        .filter(|name| !present.contains(**name))
-        .map(|name| (*name).to_string())
-        .collect()
-}
-
-fn port_open(port: u16) -> bool {
-    let Ok(addr) = format!("127.0.0.1:{port}").parse::<SocketAddr>() else {
-        return false;
-    };
-    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
-}
-
-async fn models_ok(key: &str) -> bool {
-    let Ok(client) = http_client(3) else {
-        return false;
-    };
-    client
-        .get(format!("http://127.0.0.1:{PORT}/v1/models"))
-        .bearer_auth(key)
-        .send()
-        .await
-        .map(|response| response.status().is_success())
-        .unwrap_or(false)
-}
-
-fn log_tail(path: &Path) -> String {
-    let Ok(bytes) = std::fs::read(path) else {
-        return String::new();
-    };
-    let start = bytes.len().saturating_sub(800);
-    let text = String::from_utf8_lossy(&bytes[start..]);
-    let text = text.trim();
-    if text.is_empty() {
-        String::new()
-    } else {
-        format!("日志：{text}")
-    }
-}
-
-fn reap_if_exited(guard: &mut Option<OwnedServer>) -> Option<String> {
-    let owned = guard.as_mut()?;
-    match owned.child.try_wait() {
-        Ok(Some(status)) => {
-            *guard = None;
-            Some(status.to_string())
-        }
-        Ok(None) => None,
-        Err(err) => Some(err.to_string()),
-    }
-}
-
-fn kill_tree(pid: u32) {
-    #[cfg(windows)]
-    {
-        let _ = Command::new("taskkill")
-            .args(["/pid", &pid.to_string(), "/t", "/f"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .status();
-    }
 }
 
 #[cfg(test)]
@@ -806,8 +425,12 @@ mod tests {
             Path::new("data/freeapi.db"),
             Path::new("client-dist"),
         );
-        assert!(env.iter().any(|(key, value)| key == "PORT" && value == "3001"));
-        assert!(env.iter().any(|(key, value)| key == "NO_PROXY" && value == "*"));
+        assert!(env
+            .iter()
+            .any(|(key, value)| key == "PORT" && value == "3001"));
+        assert!(env
+            .iter()
+            .any(|(key, value)| key == "NO_PROXY" && value == "*"));
         assert!(env.iter().any(|(key, _)| key == "FREEAPI_DB_PATH"));
         assert!(is_our_runtime_image(r"C:\Program Files\nodejs\node.exe"));
         assert!(!is_our_runtime_image(r"C:\Windows\System32\notepad.exe"));
@@ -831,15 +454,53 @@ mod tests {
     }
 
     #[test]
-    fn gateway_status_keeps_the_provider_message() {
-        let body = r#"{"error":{"message":"all providers exhausted","type":"upstream_error"}}"#;
+    fn field_recommendations_do_not_inherit_supplier_consent() {
+        let purpose: super::AiPurpose = serde_json::from_str(r#""analysis-fields""#).unwrap();
+        assert_eq!(purpose.consent_namespace("a"), "analysis-fields-ai@a");
         assert_eq!(
-            remote_status_message(reqwest::StatusCode::BAD_GATEWAY, body),
-            "FreeLLMAPI 返回 502 Bad Gateway：all providers exhausted"
+            super::AiPurpose::default().consent_namespace("a"),
+            "supplier-ai@a"
         );
+        assert!(serde_json::from_str::<super::AiPurpose>(r#""unknown""#).is_err());
+    }
+
+    #[test]
+    fn consent_is_specific_to_the_model_and_full_endpoint() {
+        let dest =
+            |base, model| super::destination(&chat_completions_url(base).unwrap(), model).unwrap();
+        let a = dest("https://model.example/private-path/v1", "small");
+        assert!(a.contains("https://model.example"));
+        assert!(!a.contains("private-path"));
         assert_eq!(
-            remote_status_message(reqwest::StatusCode::BAD_GATEWAY, "   "),
-            "FreeLLMAPI 返回 502 Bad Gateway"
+            a,
+            dest(
+                "https://MODEL.example/private-path/v1/chat/completions/",
+                "small"
+            )
         );
+        assert_ne!(a, dest("https://model.example/other/v1", "small"));
+        assert_ne!(a, dest("https://model.example/private-path/v1", "large"));
+    }
+
+    #[test]
+    fn avoids_returning_private_text_in_service_errors() {
+        assert!(remote_status_message(reqwest::StatusCode::BAD_GATEWAY).contains("502"));
+        for reply in [
+            r#"{"error":{"message":"sensitive"}}"#,
+            "sensitive",
+            "data: {\"error\":{\"message\":\"sensitive\"}}",
+        ] {
+            assert!(!text_from_body(reply).unwrap_err().contains("sensitive"));
+        }
+        for root in [
+            "https://user:pass@example.test/v1",
+            "https://example.test/v1?key=value",
+        ] {
+            assert!(chat_completions_url(root).is_err());
+        }
+        assert!(!super::is_bundled_router("http://127.0.0.1:3001/other"));
+        assert!(super::is_bundled_router(
+            "http://127.0.0.1:3001/v1/chat/completions"
+        ));
     }
 }

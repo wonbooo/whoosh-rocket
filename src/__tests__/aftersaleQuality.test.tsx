@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import * as XLSX from 'xlsx';
 import { vi } from 'vitest';
-import { seriesGradient } from '@/features/supplier/AftersaleCharts';
+import { KeywordPreview } from '@/features/supplier/KeywordPreview';
+import { keywordPrompt } from '@/features/supplier/aftersaleKeywords';
+import { seriesGradient } from '@/features/supplier/seriesColors';
 import { AftersaleQualityPanel } from '@/features/supplier/AftersaleQualityPanel';
 import {
   aftersalePreview,
@@ -277,7 +279,7 @@ const CLEANED_HEADERS = [
   '自动编号（历史字段）',
 ];
 
-function cleanedWorkbookBytes(): Uint8Array {
+function cleanedWorkbookBytes(quantity = '4个'): Uint8Array {
   const sheet = XLSX.utils.json_to_sheet(
     [
       {
@@ -319,7 +321,7 @@ function cleanedWorkbookBytes(): Uint8Array {
       {
         登记日期: '2026-09-06',
         厂家: '甲公司',
-        '数量（个）': '4盒',
+        '数量（个）': quantity,
         处理方案: '退款',
         问题大类: '设备包装',
         问题小类: '开胶',
@@ -588,6 +590,12 @@ describe('aftersale quality workbook', () => {
     expect(() => parseAftersaleQualityWorkbook(bytes)).toThrow('处理方案');
   });
 
+  it('rejects a quantity expressed in boxes in the pieces column', () => {
+    expect(() =>
+      parseAftersaleQualityWorkbook(cleanedWorkbookBytes('4盒')),
+    ).toThrow('第 6 行数量无效');
+  });
+
   it('reads the cleaned registry with headers on the first row', () => {
     const parsed = parseAftersaleQualityWorkbook(cleanedWorkbookBytes());
     expect(parsed.months.map((item) => item.month)).toEqual([
@@ -615,7 +623,7 @@ describe('aftersale quality workbook', () => {
     expect(detailed?.description).toBe('客户反馈产品结块');
 
     const preview = aftersalePreview(september!);
-    expect(preview.headers).toContain('罚款');
+    expect(preview.headers).not.toContain('罚款');
     expect(preview.headers).toContain('问题小类');
     expect(preview.rows).toHaveLength(2);
   });
@@ -644,7 +652,7 @@ describe('aftersale quality workbook', () => {
       month: '2026-09',
       events: [replacement],
     });
-    expect(loadAftersaleMonths(record)).toEqual([
+    expect(loadAftersaleMonths(record)).toMatchObject([
       { month: '2026-09', events: [replacement] },
       { month: '2026-10', events: [october] },
     ]);
@@ -709,6 +717,11 @@ describe('AftersaleQualityPanel', () => {
         files: [fileFrom(workbookBytes(acceptanceRows()), '2026-09.xlsx')],
       },
     });
+    const importButton = await screen.findByRole('button', {
+      name: '确认导入',
+    });
+    expect(loadAftersaleMonths(record)).toEqual([]);
+    fireEvent.click(importButton);
 
     expect(
       await screen.findByRole('cell', { name: '禾胜禾（福建）食品有限公司' }),
@@ -765,6 +778,7 @@ describe('AftersaleQualityPanel', () => {
     fireEvent.change(screen.getByLabelText('上传售后问题登记表'), {
       target: { files: [fileFrom(october, '2026-10.xlsx')] },
     });
+    fireEvent.click(await screen.findByRole('button', { name: '确认导入' }));
     expect(
       await screen.findByRole('cell', { name: '十月供应商有限公司' }),
     ).toBeInTheDocument();
@@ -791,6 +805,7 @@ describe('AftersaleQualityPanel', () => {
     fireEvent.change(screen.getByLabelText('上传售后问题登记表'), {
       target: { files: [fileFrom(replaced, '2026-09-new.xlsx')] },
     });
+    fireEvent.click(await screen.findByRole('button', { name: '确认覆盖' }));
     expect(
       await screen.findByRole('cell', { name: '替换后的供应商' }),
     ).toBeInTheDocument();
@@ -803,6 +818,194 @@ describe('AftersaleQualityPanel', () => {
     ]);
   });
 
+  it('跨月预览保留未选择月份，显示已填赔付差异，放弃导入不保存', async () => {
+    const record = memoryRecord();
+    const original: ComplaintEvent = {
+      supplier: '甲厂',
+      quantity: 1,
+      companyPay: 10.01,
+      factoryPay: 5,
+      category: '外箱',
+      pending: false,
+    };
+    await saveAftersaleMonth(record, { month: '2026-09', events: [original] });
+    render(<MonthHost record={record} />);
+    const next = {
+      supplier: '甲厂',
+      qty: 1,
+      company: 13.41,
+      factory: 0,
+      solution: '退款',
+      category: '外箱',
+      date: '2026-09-19',
+    };
+    const input = fileFrom(
+      workbookBytes([
+        line(next),
+        line({ ...next, date: '2026-10-06' }),
+        line({ ...next, date: '2026-10-06' }),
+        line({ ...next, date: '' }),
+      ]),
+      '两个月.xlsx',
+    );
+    const preview = async () => {
+      fireEvent.change(screen.getByLabelText('上传售后问题登记表'), {
+        target: { files: [input] },
+      });
+      return within(
+        await screen.findByRole('region', { name: '月表导入预览' }),
+      );
+    };
+    const first = await preview();
+    expect(
+      first.getByText('我司赔付 10.01 → 13.41（+3.40）'),
+    ).toBeInTheDocument();
+    expect(
+      first.getByText('厂家赔付 5.00 → 0.00（-5.00）'),
+    ).toBeInTheDocument();
+    expect(first.getByText(/估计变更 1/)).toBeInTheDocument();
+    expect(first.getByText(/1 行统计字段相同/)).toBeInTheDocument();
+    expect(first.getByText(/缺登记日期 1 行/)).toBeInTheDocument();
+    expect(first.getByRole('button', { name: '确认导入' })).toBeDisabled();
+    fireEvent.click(first.getByText('全选月份'));
+    expect(first.getByRole('button', { name: '确认导入并覆盖' })).toBeEnabled();
+    fireEvent.click(first.getByText('放弃导入'));
+    expect(loadAftersaleMonths(record)).toMatchObject([
+      { version: 1, events: [original] },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    const second = await preview();
+    fireEvent.click(second.getByText('仅选新增月份'));
+    expect(
+      second.getByRole('checkbox', { name: '导入 2026-09' }),
+    ).not.toBeChecked();
+    expect(
+      second.getByRole('checkbox', { name: '导入 2026-10' }),
+    ).toBeChecked();
+    fireEvent.click(second.getByRole('button', { name: '确认导入' }));
+    await screen.findByText(/已导入 1 个月份/);
+    expect(screen.getByLabelText('年月')).toHaveValue('2026-10');
+    expect(loadAftersaleMonths(record)).toMatchObject([
+      { month: '2026-09', version: 1, events: [original] },
+      {
+        month: '2026-10',
+        version: 1,
+        events: [{ companyPay: 13.41 }, { companyPay: 13.41 }],
+      },
+    ]);
+  });
+  it('快照更新后旧的覆盖确认失效，缺金额也不会显示负差', async () => {
+    const record = memoryRecord();
+    const original: ComplaintEvent = {
+      supplier: '甲厂',
+      quantity: 1,
+      companyPay: 10.01,
+      factoryPay: 5,
+      category: '外箱',
+      pending: false,
+    };
+    await saveAftersaleMonth(record, { month: '2026-09', events: [original] });
+    render(<MonthHost record={record} />);
+    const bytes = workbookBytes([
+      line({
+        supplier: '甲厂',
+        qty: 2,
+        category: '封口',
+        solution: '退款',
+        date: '2026-09-15',
+      }),
+    ]);
+    fireEvent.change(screen.getByLabelText('上传售后问题登记表'), {
+      target: { files: [fileFrom(bytes, '旧预览.xlsx')] },
+    });
+    const button = await screen.findByRole('button', { name: '确认覆盖' });
+    expect(
+      screen.getByText('我司赔付 10.01 → —（未填 0 → 1 行）'),
+    ).toBeInTheDocument();
+    await saveAftersaleMonth(record, {
+      month: '2026-09',
+      events: [{ ...original, quantity: 99 }],
+    });
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '月份版本已变化',
+    );
+    expect(loadAftersaleMonths(record)).toMatchObject([
+      { version: 2, events: [{ quantity: 99 }] },
+    ]);
+  });
+  it('月表损坏需先恢复，禁止当成空数据覆盖', async () => {
+    const record = memoryRecord();
+    const raw =
+      '[{"month":"2026-09","events":[]},{"month":"2026-09","events":[]}]';
+    await record.set('months', raw);
+    render(<MonthHost record={record} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('月表损坏');
+    expect(record.get('months')).toBe(raw);
+  });
+  it('月表明细每页只挂载 50 条记录', async () => {
+    const record = memoryRecord();
+    const rows = Array.from({ length: 51 }, (_, i) =>
+      line({
+        supplier: '验收厂',
+        date: '2026-09-10',
+        qty: 1,
+        solution: '退货',
+        category: '外箱',
+        company: i,
+        factory: 1,
+      }),
+    );
+    const parsed = parseAftersaleQualityWorkbook(workbookBytes(rows));
+    await saveAftersaleMonths(record, parsed.months);
+    render(<MonthHost record={record} />);
+    fireEvent.click(screen.getByText('上传 Excel'));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: /2026-09/ }));
+    expect(dialog.getAllByRole('row')).toHaveLength(51);
+    fireEvent.click(dialog.getByRole('button', { name: '下一页售后记录' }));
+    expect(dialog.getAllByRole('row')).toHaveLength(2);
+    expect(dialog.getByRole('cell', { name: '50' })).toBeInTheDocument();
+  });
+  it('预览与实际发送的描述截断、去重和重试范围一致', () => {
+    const desc = '破损' + ' '.repeat(180) + '封口';
+    const row: ComplaintEvent = {
+      supplier: '验收厂',
+      quantity: 1,
+      companyPay: 10,
+      factoryPay: 1,
+      category: '外箱',
+      pending: false,
+    };
+    const start = vi.fn();
+    render(
+      <KeywordPreview
+        months={[
+          {
+            month: '2026-09',
+            events: [
+              { ...row, keywords: [], description: '已完成' },
+              { ...row, description: desc },
+              { ...row, description: desc },
+            ],
+          },
+        ]}
+        onStart={start}
+      />,
+    );
+    expect(screen.getByText(keywordPrompt([desc]))).toBeInTheDocument();
+    expect(screen.queryByText('1. 已完成')).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: '仅解析未完成项（1 条）' }),
+    );
+    expect(start).toHaveBeenCalledWith(false);
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByText('1. 已完成')).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: '重新解析全部（2 条）' }),
+    );
+    expect(start).toHaveBeenCalledWith(true);
+  });
   it('shows uploaded months before opening the file picker', async () => {
     const click = vi
       .spyOn(HTMLInputElement.prototype, 'click')
@@ -847,6 +1050,11 @@ describe('AftersaleQualityPanel', () => {
         files: [fileFrom(workbookBytes(acceptanceRows()), '2026-09.xlsx')],
       },
     });
+    const importButton = await screen.findByRole('button', {
+      name: '确认导入',
+    });
+    expect(loadAftersaleMonths(record)).toEqual([]);
+    fireEvent.click(importButton);
     await screen.findByRole('cell', { name: '禾胜禾（福建）食品有限公司' });
 
     fireEvent.click(screen.getByRole('button', { name: '上传 Excel' }));
@@ -855,11 +1063,9 @@ describe('AftersaleQualityPanel', () => {
     const table = within(dialog).getByRole('table');
     expect(table.className).toContain('w-max');
     expect(table.parentElement?.className).toContain('overflow-auto');
-    const description = within(table).getByRole('columnheader', {
-      name: '历史字段备注',
-    });
-    expect(description.className).toContain('whitespace-normal');
-    expect(description.className).not.toContain('whitespace-nowrap');
+    expect(
+      within(table).queryByRole('columnheader', { name: '历史字段备注' }),
+    ).not.toBeInTheDocument();
     const firstColumn = within(table).getAllByRole('columnheader')[0];
     expect(firstColumn?.className).toContain('sticky');
     expect(firstColumn?.className).toContain('left-0');

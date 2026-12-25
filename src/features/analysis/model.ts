@@ -1,3 +1,12 @@
+import {
+  aggregationProblem,
+  isBillAmount,
+  measureUnit,
+  numericFields,
+  rowIdentity,
+  sourceFor,
+  supplierDimension,
+} from './sourceRules';
 import type { FieldCatalog } from '@/features/analysis/catalog';
 import {
   fieldLabels,
@@ -72,7 +81,16 @@ export function validateDataset(
       return problem;
     }
   }
+  if (needs.dimension && dataset.chartType === 'histogram') {
+    const field = catalog?.fields.find(
+      (f) => f.key === dataset.dimension.field.trim(),
+    );
+    if (field && field.kind !== 'number')
+      return { valid: false, message: '直方图的分布字段需要选择数值。' };
+  }
   if (needs.seriesRequired) {
+    if (dataset.series?.field.trim() === dataset.dimension.field.trim())
+      return { valid: false, message: 'X 轴和 Y 轴请选择不同的分类字段。' };
     const problem = checkIdentifier(dataset.series?.field ?? '', labels.series);
     if (problem) {
       return problem;
@@ -146,11 +164,13 @@ export function validateDataset(
     if (
       (filter.operator === 'gt' || filter.operator === 'lt') &&
       !isCalendarDate(filter.value.trim()) &&
-      Number.isNaN(Number(filter.value.trim()))
+      !Number.isFinite(Number(filter.value.trim()))
     ) {
       return { valid: false, message: '大于、小于比较的值必须是数字' };
     }
   }
+  const problem = aggregationProblem(dataset, catalog);
+  if (problem) return { valid: false, message: problem };
   if (!needs.columns && fieldKeys(dataset) === '') {
     return {
       valid: false,
@@ -252,6 +272,8 @@ export function fieldKeys(dataset: Dataset): string {
   }
   for (const item of dataset.seriesCases) {
     add(item.field.trim());
+    if (item.valueMode === 'field') add(item.value.trim());
+    if (item.valueMode === 'lookup') add(lookupMatchKey(item));
   }
   for (const column of dataset.columns) {
     add(queryKey(column));
@@ -263,6 +285,24 @@ export function fieldKeys(dataset: Dataset): string {
     }
     if (filter.valueMode === 'lookup') {
       add(lookupMatchKey(filter));
+    }
+  }
+  if (dataset.aggregation === 'billCount') add('FID');
+  const source = sourceFor(dataset.formId);
+  if (source) {
+    if (supplierDimension(dataset)) {
+      add('FSupplierId.FNumber');
+      add(source.purchase);
+    }
+    for (const field of numericFields(dataset)) {
+      if (isBillAmount(field)) add('FID');
+      const unit = measureUnit(dataset, field);
+      if (unit) add(unit);
+    }
+    const entry = rowIdentity(dataset.formId, keys);
+    if (entry) {
+      add(entry);
+      add('FID');
     }
   }
   return keys.join(',');
@@ -316,8 +356,7 @@ export function resolveRelativeDate(
       end: formatDate(new Date(start.getFullYear(), 11, 31)),
     };
   }
-  const from = new Date(start);
-  from.setDate(from.getDate() - 183);
+  const from = new Date(start.getFullYear(), start.getMonth() - 5, 1);
   return { start: formatDate(from), end: formatDate(start) };
 }
 
@@ -413,16 +452,17 @@ function compileLookup(filter: Filter): string {
 function dateClause(filter: Filter, today: Date): string {
   const field = filter.field.trim();
   const range = resolveRelativeDate(filter.value as RelativeDate, today);
+  const end = nextCalendarDay(range.end);
   if (filter.operator === 'gt') {
-    return `${field} > ${quote(range.end)}`;
+    return `${field} >= ${quote(end)}`;
   }
   if (filter.operator === 'lt') {
     return `${field} < ${quote(range.start)}`;
   }
   if (filter.operator === 'neq') {
-    return `${field} < ${quote(range.start)} OR ${field} > ${quote(range.end)}`;
+    return `(${field} < ${quote(range.start)} OR ${field} >= ${quote(end)})`;
   }
-  return `${field} >= ${quote(range.start)} AND ${field} <= ${quote(range.end)}`;
+  return `${field} >= ${quote(range.start)} AND ${field} < ${quote(end)}`;
 }
 
 export function compileFilter(
@@ -446,6 +486,14 @@ export function compileFilter(
     return compileCalendarDate(field, filter.operator, value);
   }
   const rendered = mode === 'field' ? value : quote(value);
+  // 入库来源可能为空。排除销售出库时保留无来源单的独立采购入库。
+  if (
+    mode === 'literal' &&
+    filter.operator === 'neq' &&
+    field.toUpperCase() === 'FSRCBILLTYPEID' &&
+    value === 'SAL_OUTSTOCK'
+  )
+    return `(${field} <> ${rendered} OR ${field} IS NULL)`;
   switch (filter.operator) {
     case 'eq':
       return `${field} = ${rendered}`;
@@ -479,9 +527,17 @@ export interface AggregatedRow {
 
 export interface DetailRow {
   cells: string[];
+  units?: (string | null)[];
 }
 
 export interface AggregateResult {
+  /** 同一张单据可能跨组，卡片不能再把各组张数相加。 */
+  billTotal?: number;
+  /** 箱线图按每一行计算分位数，不能从各组的合计还原样本。 */
+  samples?: AggregatedRow[];
+  matched?: number;
+  problem?: string;
+  unit?: string;
   rows: AggregatedRow[];
   detail: DetailRow[];
   skipped: number;
@@ -513,7 +569,12 @@ export function cellNumber(cell: unknown): number | null {
     return Number.isFinite(cell) ? cell : null;
   }
   if (typeof cell === 'string') {
-    const trimmed = cell.trim().replaceAll(',', '');
+    const input = cell.trim();
+    if (
+      !/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(input)
+    )
+      return null;
+    const trimmed = input.replaceAll(',', '');
     if (!trimmed) {
       return null;
     }
@@ -554,19 +615,16 @@ function inDateRange(cell: string, range: DateRange): boolean {
 }
 
 function matchesFilter(
-  dataset: Dataset,
+  keys: string[],
   filter: Filter,
   cells: unknown[],
   today: Date,
 ): boolean {
   const mode = filter.valueMode ?? 'literal';
-  const column = filterColumn(
-    dataset,
-    mode === 'lookup' ? lookupMatchKey(filter) : filter.field,
+  const column = keys.indexOf(
+    (mode === 'lookup' ? lookupMatchKey(filter) : filter.field).trim(),
   );
-  if (column < 0) {
-    return false;
-  }
+  if (column < 0) return false;
   const cell = cellText(cells[column]);
   if (mode === 'lookup') {
     const expected = isContainsOperator(filter.operator)
@@ -575,6 +633,7 @@ function matchesFilter(
     return expected.length > 0 && OPERATORS[filter.operator](cell, expected);
   }
   if (mode === 'relativeDate') {
+    if (!isCalendarDate(cell.trim().slice(0, 10))) return false;
     const range = resolveRelativeDate(filter.value as RelativeDate, today);
     if (filter.operator === 'gt') {
       return cell.trim().slice(0, 10) > range.end;
@@ -594,8 +653,18 @@ function matchesFilter(
   ) {
     return matchesCalendar(filter.operator, cell, filter.value.trim());
   }
-  const expected = filterExpected(dataset, filter, cells);
-  return expected != null && OPERATORS[filter.operator](cell, expected);
+  const expected =
+    mode === 'field'
+      ? cellText(cells[keys.indexOf(filter.value.trim())])
+      : filter.value.trim();
+  if (
+    (filter.operator === 'lt' || filter.operator === 'gt') &&
+    (!cell.trim() ||
+      !expected ||
+      (cellNumber(expected) !== null && cellNumber(cell) === null))
+  )
+    return false;
+  return OPERATORS[filter.operator](cell, expected);
 }
 
 function matchesCalendar(
@@ -604,6 +673,7 @@ function matchesCalendar(
   value: string,
 ): boolean {
   const day = cell.trim().slice(0, 10);
+  if (!isCalendarDate(day)) return false;
   if (operator === 'gt') {
     return day > value;
   }
@@ -619,52 +689,19 @@ function matchesCalendar(
   return false;
 }
 
-function filterColumn(dataset: Dataset, field: string): number {
-  const keys = fieldKeys(dataset).split(',');
-  return keys.indexOf(field.trim());
-}
-
-function matchedCase(
-  dataset: Dataset,
-  cells: unknown[],
-  today: Date,
-): string | null {
-  for (const item of dataset.seriesCases) {
-    if (
-      matchesFilter(
-        dataset,
-        {
-          field: item.field,
-          operator: item.operator,
-          value: item.value,
-          valueMode: item.valueMode,
-          valueLabel: item.valueLabel,
-        },
-        cells,
-        today,
-      )
-    ) {
-      return item.label.trim();
-    }
-  }
-  return null;
-}
-
 function groupedText(value: string, byMonth: boolean): string {
-  const text = value || '（空）';
-  return byMonth ? monthGroup(text) : text;
+  const text = value.trim() || '（空）';
+  if (byMonth) return monthGroup(text);
+  const iso =
+    /^(\d{4}-\d{2}-\d{2})[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?$/.exec(
+      text,
+    );
+  return iso ? iso[1] : text;
 }
-
-function filterExpected(
-  dataset: Dataset,
-  filter: Filter,
-  cells: unknown[],
-): string | null {
-  if ((filter.valueMode ?? 'literal') === 'field') {
-    const column = filterColumn(dataset, filter.value);
-    return column >= 0 ? cellText(cells[column]) : null;
-  }
-  return filter.value.trim();
+interface Bucket {
+  values: Map<string, number>;
+  bySeries: Map<string, Set<string>>;
+  bills: Set<string>;
 }
 
 export function aggregate(
@@ -672,79 +709,191 @@ export function aggregate(
   dataset: Dataset,
   today: Date = new Date(),
 ): AggregateResult {
-  const grouped = new Map<string, Map<string, number>>();
+  const grouped = new Map<string, Bucket>();
   const detail: DetailRow[] = [];
-  let skipped = 0;
-  const keys = fieldKeys(dataset)
-    .split(',')
-    .filter((key) => key.length > 0);
-  const dimensionIndex = dataset.dimension.field.trim()
-    ? keys.indexOf(queryKey(dataset.dimension))
-    : -1;
-  const seriesIndex = dataset.series?.field.trim()
-    ? keys.indexOf(queryKey(dataset.series))
-    : -1;
+  const keys = fieldKeys(dataset).split(',');
+  const index = (ref: FieldRef) =>
+    ref.field.trim() ? keys.indexOf(queryKey(ref)) : -1;
+  const dimensionIndex = index(dataset.dimension);
+  const histogram =
+    !dataset.columns.length && dataset.chartType === 'histogram';
+  const samples: AggregatedRow[] | undefined =
+    !dataset.columns.length &&
+    dataset.chartType === 'boxplot' &&
+    dataset.aggregation === 'sum'
+      ? []
+      : undefined;
+  const seriesIndex = dataset.series ? index(dataset.series) : -1;
   const measureIndex =
-    dataset.aggregation === 'sum' && dataset.measure.field.trim()
-      ? keys.indexOf(queryKey(dataset.measure))
-      : -1;
-
+    dataset.aggregation === 'sum' ? index(dataset.measure) : -1;
+  const byBill = dataset.aggregation === 'billCount';
+  const fid = keys.findIndex((k) => k.toUpperCase() === 'FID');
+  const numericField = histogram
+    ? dataset.dimension.field
+    : measureIndex >= 0
+      ? dataset.measure.field
+      : '';
+  const headerAmount = isBillAmount(numericField) && fid >= 0;
+  const bills = new Set<string>();
+  const source = sourceFor(dataset.formId);
+  const supplierKey = supplierDimension(dataset);
+  const supplierNames = new Map<string, string>();
+  const codeIndex = keys.indexOf('FSupplierId.FNumber');
+  const orgIndex = source ? keys.indexOf(source.purchase) : -1;
+  const unitField = measureUnit(dataset, numericField);
+  const unitIndex = unitField ? keys.indexOf(unitField) : -1;
+  const units = new Set<string>();
+  const columns = dataset.columns.map(index);
+  const unitColumns = dataset.columns.map((c) =>
+    c.sum ? keys.indexOf(measureUnit(dataset, c.field) ?? '') : -1,
+  );
+  const hasUnits = unitColumns.some((i) => i >= 0);
+  let skipped = 0,
+    matched = 0;
+  let problem = aggregationProblem(dataset);
+  const empty = (): AggregateResult => ({
+    rows: [],
+    detail,
+    skipped,
+    truncated: false,
+    problem,
+  });
+  if (problem) return empty();
   for (const raw of rawRows) {
-    const cells = Array.isArray(raw) ? raw : null;
-    if (!cells) {
-      skipped += 1;
+    if (!Array.isArray(raw)) {
+      skipped++;
       continue;
     }
-    const matched = dataset.filters.every((filter) =>
-      matchesFilter(dataset, filter, cells, today),
-    );
-    if (!matched) {
+    if (!dataset.filters.every((f) => matchesFilter(keys, f, raw, today)))
       continue;
-    }
+    matched++;
     if (dataset.columns.length > 0) {
       detail.push({
-        cells: dataset.columns.map((column) => {
-          const index = keys.indexOf(queryKey(column));
-          return index >= 0 ? cellText(cells[index]) : '';
-        }),
+        cells: columns.map((i) => (i < 0 ? '' : cellText(raw[i]))),
+        ...(hasUnits
+          ? {
+              units: unitColumns.map((i) =>
+                i < 0 ? null : cellText(raw[i]).trim(),
+              ),
+            }
+          : {}),
       });
     }
-    const contribution = measureIndex < 0 ? 1 : cellNumber(cells[measureIndex]);
-    if (contribution == null) {
-      skipped += 1;
+    const sample = histogram ? cellNumber(raw[dimensionIndex]) : null;
+    const contribution =
+      histogram || measureIndex < 0 ? 1 : cellNumber(raw[measureIndex]);
+    const bill = fid >= 0 ? cellText(raw[fid]).trim() : '';
+    if (
+      (histogram && sample == null) ||
+      contribution == null ||
+      ((byBill || headerAmount) && (!bill || bill === '0'))
+    ) {
+      skipped++;
       continue;
     }
-    const dimension =
-      dimensionIndex < 0
-        ? '合计'
-        : groupedText(
-            cellText(cells[dimensionIndex]),
-            dataset.dimension.groupByMonth === true,
-          );
+    if (headerAmount && bills.has(bill)) {
+      problem = '单头金额出现重复单据，已暂停合计。请改用分录金额或单头维度。';
+      return empty();
+    }
+    if (byBill || headerAmount) bills.add(bill);
+    if (unitIndex >= 0) {
+      const unit = cellText(raw[unitIndex]).trim();
+      if (!unit) {
+        skipped++;
+        continue;
+      }
+      units.add(unit);
+    }
+    let dimension =
+      sample != null
+        ? String(sample)
+        : dimensionIndex < 0
+          ? '合计'
+          : groupedText(
+              cellText(raw[dimensionIndex]),
+              dataset.dimension.groupByMonth === true,
+            );
+    if (supplierKey) {
+      const supplier = cellText(raw[codeIndex]).trim(),
+        org = cellText(raw[orgIndex]).trim();
+      if (!supplier || !org) {
+        skipped++;
+        continue;
+      }
+      const key = JSON.stringify([supplier, org]);
+      if (!supplierNames.has(key))
+        supplierNames.set(
+          key,
+          (dimension || '未命名供应商') + ' · ' + supplier + ' / ' + org,
+        );
+      dimension = supplierNames.get(key)!;
+    }
     const seriesName = dataset.seriesCases.length
-      ? (matchedCase(dataset, cells, today) ?? '其他')
+      ? (dataset.seriesCases
+          .find((item) => matchesFilter(keys, item, raw, today))
+          ?.label.trim() ?? '其他')
       : seriesIndex < 0
         ? ''
         : groupedText(
-            cellText(cells[seriesIndex]),
+            cellText(raw[seriesIndex]),
             dataset.series?.groupByMonth === true,
           );
-    const bucket = grouped.get(dimension) ?? new Map<string, number>();
-    bucket.set(seriesName, (bucket.get(seriesName) ?? 0) + contribution);
-    grouped.set(dimension, bucket);
-  }
-
-  const rows = [...grouped.entries()]
-    .map(([dimension, bucket]) => ({
+    samples?.push({
       dimension,
-      value: [...bucket.values()].reduce((sum, item) => sum + item, 0),
-      series: Object.fromEntries(bucket),
-    }))
-    .sort((a, b) => b.value - a.value);
+      value: contribution,
+      series: { [seriesName]: contribution },
+    });
+    let bucket = grouped.get(dimension);
+    if (!bucket) {
+      bucket = { values: new Map(), bills: new Set(), bySeries: new Map() };
+      grouped.set(dimension, bucket);
+    }
+    if (byBill) {
+      let seriesBills = bucket.bySeries.get(seriesName);
+      if (!seriesBills) {
+        seriesBills = new Set();
+        bucket.bySeries.set(seriesName, seriesBills);
+      }
+      seriesBills.add(bill);
+      bucket.bills.add(bill);
+      bucket.values.set(seriesName, seriesBills.size);
+    } else
+      bucket.values.set(
+        seriesName,
+        (bucket.values.get(seriesName) ?? 0) + contribution,
+      );
+  }
+  if (!dataset.columns.length && (skipped > 0 || units.size > 1)) {
+    problem =
+      units.size > 1
+        ? '同一指标含多个币别或计量单位，请先按币别或单位筛选。'
+        : '有 ' +
+          skipped +
+          ' 行缺少有效数值、单位或单据标识，已暂停合计与排名。';
+    return empty();
+  }
+  const rows = [...grouped.entries()].map(([dimension, bucket]) => ({
+    dimension,
+    series: Object.fromEntries(bucket.values),
+    value: byBill
+      ? bucket.bills.size
+      : [...bucket.values.values()].reduce((s, n) => s + n, 0),
+  }));
+  const chronological = rows.every((r) =>
+    /^\d{4}-\d{2}(?:-\d{2})?$/.test(r.dimension),
+  );
+  rows.sort(
+    chronological
+      ? (a, b) => a.dimension.localeCompare(b.dimension)
+      : (a, b) => b.value - a.value,
+  );
   return {
     rows,
     detail,
     skipped,
     truncated: false,
+    ...(samples ? { samples } : {}),
+    ...(byBill ? { billTotal: bills.size, matched } : {}),
+    ...(units.size === 1 ? { unit: [...units][0] } : {}),
   };
 }

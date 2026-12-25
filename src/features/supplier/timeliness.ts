@@ -1,4 +1,19 @@
-export interface PurchaseLine {
+import { billKey } from './instockLedger';
+import { pendingQuantity, type Replenishment } from './replenishment';
+import type { SupplierIdentity } from './sourceFields';
+import { assignReceipts, type ReceiptAllocation } from './receiptAllocation';
+const names = new Intl.Collator('zh');
+export interface PurchaseLine extends SupplierIdentity {
+  billId?: string;
+  currency?: string;
+  specification?: string;
+  /** 冻结、终止单独标记，历史金额仍包含正常关闭订单。 */
+  halted?: boolean;
+  stockInQty?: number;
+  remainingStockQty?: number;
+  remainingReceiveQty?: number;
+  mrbQty?: number;
+  unit?: string;
   supplier: string;
   billNo: string;
   entryId: string;
@@ -15,7 +30,21 @@ export interface PurchaseLine {
   receivedQty?: number;
 }
 
-export interface ArrivalReceipt {
+export interface ArrivalReceipt extends SupplierIdentity {
+  supplier?: string;
+  billId?: string;
+  currency?: string;
+  sourceType?: string;
+  purchaseQty?: number;
+  purchaseUnit?: string;
+  inspectionRequired?: boolean;
+  inspectedQty?: number;
+  /** 补料事件只冲减对应交付数量，不调整入库原单金额。 */
+  replenishment?: boolean;
+  receiptNo?: string;
+  receiptEntry?: string;
+  unit?: string;
+  match?: string;
   entryId: string;
   billNo: string;
   materialNumber: string;
@@ -28,6 +57,11 @@ export interface ArrivalReceipt {
 export type ArrivalSource = 'receive' | 'instock';
 
 export interface TimelinessDetail {
+  mature: boolean;
+  match?: string;
+  receiptNo?: string;
+  receiptEntry?: string;
+  unit?: string;
   supplier: string;
   billNo: string;
   entryId: string;
@@ -48,6 +82,10 @@ export interface TimelinessDetail {
 export interface SupplierTimeliness {
   supplier: string;
   dueQty: number;
+  matureQty: number;
+  matureOnTimeQty: number;
+  matureLines: number;
+  progress: number | null;
   onTimeQty: number;
   lateQty: number;
   pendingQty: number;
@@ -85,6 +123,12 @@ export interface MonthBar {
 }
 
 export interface OverdueLine {
+  basis?: string;
+  billId?: string;
+  currency?: string;
+  unit?: string;
+  entryId: string;
+  amount: number | null;
   supplier: string;
   billNo: string;
   materialNumber: string;
@@ -97,6 +141,7 @@ export interface OverdueLine {
 }
 
 export interface TimelinessEvaluation {
+  allocation: ReceiptAllocation;
   suppliers: SupplierTimeliness[];
   monthRates: SupplierMonthRate[];
   details: TimelinessDetail[];
@@ -108,6 +153,7 @@ export interface TimelinessEvaluation {
 const DAY = 86_400_000;
 
 interface AllocatedLine {
+  mature: boolean;
   line: PurchaseLine;
   month: string;
   onTimeQty: number;
@@ -189,43 +235,9 @@ function inScope(line: PurchaseLine, supplier: string, month: string): boolean {
   if (month && monthOf(line.deliveryDate) !== month) {
     return false;
   }
-  return monthOf(line.deliveryDate) != null && line.orderQty > 0;
-}
-
-export function matchesLine(
-  line: PurchaseLine,
-  receipt: ArrivalReceipt,
-): boolean {
-  if (line.entryId && receipt.entryId === line.entryId) {
-    return true;
-  }
-  // 收料通知单、采购入库单上的「采购订单分录内码」经常是空的，
-  // 这时按订单编号 + 物料编码回退，和金蝶到货及时率报表的关联口径一致。
   return (
-    !receipt.entryId &&
-    line.billNo !== '' &&
-    receipt.billNo === line.billNo &&
-    line.materialNumber !== '' &&
-    receipt.materialNumber === line.materialNumber
+    !line.halted && monthOf(line.deliveryDate) != null && line.orderQty > 0
   );
-}
-
-function matchingReceipts(
-  line: PurchaseLine,
-  receipts: ArrivalReceipt[],
-  today: string,
-): ArrivalReceipt[] {
-  return receipts
-    .filter((receipt) => {
-      if (receipt.qty <= 0 || parseDay(receipt.date) == null) {
-        return false;
-      }
-      if (receipt.date > today) {
-        return false;
-      }
-      return matchesLine(line, receipt);
-    })
-    .sort((left, right) => left.date.localeCompare(right.date));
 }
 
 function allocate(
@@ -245,6 +257,7 @@ function allocate(
   let delayWeight = 0;
   const details: TimelinessDetail[] = [];
   const base = {
+    mature: today > deadline,
     supplier: line.supplier,
     billNo: line.billNo,
     entryId: line.entryId,
@@ -252,9 +265,10 @@ function allocate(
     materialName: line.materialName,
     orderQty: line.orderQty,
     deliveryDate: line.deliveryDate,
+    unit: line.unit,
     month,
   };
-  for (const receipt of matchingReceipts(line, receipts, today)) {
+  for (const receipt of receipts) {
     if (remaining <= 0) {
       break;
     }
@@ -267,6 +281,9 @@ function allocate(
       details.push({
         ...base,
         actualDate: receipt.date,
+        match: receipt.match,
+        receiptNo: receipt.receiptNo,
+        receiptEntry: receipt.receiptEntry,
         onTimeQty: take,
         lateQty: 0,
         pendingQty: 0,
@@ -281,6 +298,9 @@ function allocate(
       details.push({
         ...base,
         actualDate: receipt.date,
+        match: receipt.match,
+        receiptNo: receipt.receiptNo,
+        receiptEntry: receipt.receiptEntry,
         onTimeQty: 0,
         lateQty: take,
         pendingQty: 0,
@@ -307,6 +327,9 @@ function allocate(
     details.push({
       ...base,
       actualDate: '',
+      ...(line.closed || line.excluded
+        ? { match: line.closed ? '已关单，历史未交' : '业务关闭，历史未交' }
+        : {}),
       onTimeQty: 0,
       lateQty: 0,
       pendingQty,
@@ -316,6 +339,7 @@ function allocate(
     });
   }
   return {
+    mature: today > deadline,
     line,
     month,
     onTimeQty,
@@ -337,7 +361,7 @@ function compareSuppliers(
   if (left.undeliveredQty !== right.undeliveredQty) {
     return right.undeliveredQty - left.undeliveredQty;
   }
-  return left.supplier.localeCompare(right.supplier, 'zh');
+  return names.compare(left.supplier, right.supplier);
 }
 
 function compareDetails(
@@ -359,7 +383,7 @@ function compareDetails(
   if (left.overdueQty !== right.overdueQty) {
     return right.overdueQty - left.overdueQty;
   }
-  const bySupplier = left.supplier.localeCompare(right.supplier, 'zh');
+  const bySupplier = names.compare(left.supplier, right.supplier);
   if (bySupplier !== 0) {
     return bySupplier;
   }
@@ -371,8 +395,10 @@ function compareDetails(
 }
 
 export function formatQty(value: number): string {
-  const rounded = Math.round(value * 100) / 100;
-  return String(rounded);
+  if (!Number.isFinite(value)) return '—';
+  if (value && Math.abs(value) < 1e-9)
+    return value > 0 ? '<0.000000001' : '>-0.000000001';
+  return String(Number(value.toFixed(9)));
 }
 
 export function formatDelay(days: number | null): string {
@@ -382,8 +408,63 @@ export function formatDelay(days: number | null): string {
   return days.toFixed(1);
 }
 
+/** 催办只取仍然有效且已过宽限的订单，和历史交付率分开判断。 */
+function currentShortage(
+  line: PurchaseLine,
+  source: ArrivalSource,
+  mature: boolean,
+  byEvents: number,
+) {
+  if (
+    !mature ||
+    line.closed ||
+    line.excluded ||
+    line.halted ||
+    !(line.orderQty > 0)
+  )
+    return;
+  const pending = pendingQuantity(line, source, byEvents);
+  if (pending.qty > 0) return pending;
+}
+
+export function followUpTotals(
+  lines: PurchaseLine[],
+  allocation: ReceiptAllocation,
+  source: ArrivalSource,
+  today: string,
+  graceDays: number,
+) {
+  const bills = new Set<string>();
+  const byUnit = new Map<string, number>();
+  let count = 0;
+  for (const line of lines) {
+    const deadline = addDays(line.deliveryDate, graceDaysOf(graceDays));
+    if (!deadline || today <= deadline) continue;
+    const delivered = (allocation.byLine.get(line) ?? []).reduce(
+      (sum, event) => sum + event.qty,
+      0,
+    );
+    const pending = currentShortage(
+      line,
+      source,
+      true,
+      line.orderQty - delivered,
+    );
+    if (!pending) continue;
+    const id = billKey(line, line.billNo);
+    if (id) bills.add(id);
+    count++;
+    const unit = line.unit || '单位未提供';
+    byUnit.set(unit, (byUnit.get(unit) ?? 0) + pending.qty);
+  }
+  return { bills: bills.size, lines: count, byUnit };
+}
+
 export function evaluateTimeliness(input: {
   lines: PurchaseLine[];
+  allocation?: ReceiptAllocation;
+  source?: ArrivalSource;
+  returns?: Replenishment[];
   receipts: ArrivalReceipt[];
   graceDays: number;
   today: string;
@@ -394,9 +475,23 @@ export function evaluateTimeliness(input: {
   const graceDays = graceDaysOf(input.graceDays);
   const supplier = input.supplier ?? '';
   const month = input.month ?? '';
+  const allocation =
+    input.allocation ??
+    assignReceipts(
+      input.lines,
+      input.receipts,
+      input.today,
+      input.source ?? 'instock',
+      input.returns,
+    );
   const scoped = input.lines.filter((line) => inScope(line, supplier, month));
   const allocated = scoped.flatMap((line) => {
-    const row = allocate(line, input.receipts, graceDays, input.today);
+    const row = allocate(
+      line,
+      allocation.byLine.get(line) ?? [],
+      graceDays,
+      input.today,
+    );
     return row ? [row] : [];
   });
 
@@ -409,6 +504,12 @@ export function evaluateTimeliness(input: {
   const suppliers = [...bySupplier.entries()]
     .map(([name, rows]) => {
       const dueQty = rows.reduce((sum, row) => sum + row.line.orderQty, 0);
+      const mature = rows.filter((row) => row.mature);
+      const matureQty = mature.reduce((sum, row) => sum + row.line.orderQty, 0);
+      const matureOnTimeQty = mature.reduce(
+        (sum, row) => sum + row.onTimeQty,
+        0,
+      );
       const onTimeQty = rows.reduce((sum, row) => sum + row.onTimeQty, 0);
       const lateQty = rows.reduce((sum, row) => sum + row.lateQty, 0);
       const pendingQty = rows.reduce((sum, row) => sum + row.pendingQty, 0);
@@ -423,7 +524,11 @@ export function evaluateTimeliness(input: {
         pendingQty,
         overdueQty,
         undeliveredQty: pendingQty + overdueQty,
-        rate: ratio(onTimeQty, dueQty),
+        matureQty,
+        matureOnTimeQty,
+        matureLines: mature.length,
+        progress: ratio(onTimeQty, dueQty),
+        rate: ratio(matureOnTimeQty, matureQty),
         averageDelayDays: delayedQty === 0 ? null : delayWeight / delayedQty,
       };
     })
@@ -435,7 +540,7 @@ export function evaluateTimeliness(input: {
     supplier: row.supplier,
     months: months.map((item) => {
       const rows = (bySupplier.get(row.supplier) ?? []).filter(
-        (allocatedRow) => allocatedRow.month === item,
+        (allocatedRow) => allocatedRow.mature && allocatedRow.month === item,
       );
       const dueQty = rows.reduce(
         (sum, allocatedRow) => sum + allocatedRow.line.orderQty,
@@ -451,10 +556,29 @@ export function evaluateTimeliness(input: {
 
   const details = allocated.flatMap((row) => row.details).sort(compareDetails);
   const overdue = allocated
-    .filter((row) => row.overdueQty > 0 && !row.line.closed)
+    .flatMap((row) => {
+      const pending = currentShortage(
+        row.line,
+        input.source ?? 'instock',
+        row.mature,
+        row.overdueQty,
+      );
+      return pending
+        ? [{ ...row, overdueQty: pending.qty, basis: pending.basis }]
+        : [];
+    })
     .map((row) => ({
+      basis: row.basis,
+      billId: row.line.billId,
+      currency: row.line.currency,
       supplier: row.line.supplier,
       billNo: row.line.billNo,
+      entryId: row.line.entryId,
+      unit: row.line.unit,
+      amount:
+        row.line.amount != null && row.line.orderQty > 0
+          ? (row.line.amount * row.overdueQty) / row.line.orderQty
+          : null,
       materialNumber: row.line.materialNumber,
       materialName: row.line.materialName,
       deliveryDate: row.line.deliveryDate,
@@ -468,7 +592,7 @@ export function evaluateTimeliness(input: {
       if (byDate !== 0) {
         return byDate;
       }
-      const bySupplier = left.supplier.localeCompare(right.supplier, 'zh');
+      const bySupplier = names.compare(left.supplier, right.supplier);
       if (bySupplier !== 0) {
         return bySupplier;
       }
@@ -476,6 +600,7 @@ export function evaluateTimeliness(input: {
     });
 
   return {
+    allocation,
     suppliers,
     monthRates,
     details,

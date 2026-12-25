@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useDecision } from './useDecision';
+import { pendingWork } from '@/lib/usePendingWork';
+import { useBusinessDay } from '@/lib/useBusinessDay';
+import { useEffect, useState } from 'react';
 import { Cloud, LogOut, Settings } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -13,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { LicenseImportPage } from '@/features/license/LicenseImportPage';
 import { useLicense } from '@/features/license/LicenseContext';
 import { useToast } from '@/hooks/use-toast';
-import { useKingdeeStore } from '@/store/useKingdeeStore';
+import { useKingdeeStore, loadConnection } from '@/store/useKingdeeStore';
 
 export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -22,13 +25,25 @@ export function Header() {
   const sessionId = useKingdeeStore((state) => state.sessionId);
   const clearSession = useKingdeeStore((state) => state.clearSession);
   const license = useLicense();
-  const canConnect = useKingdeeStore((state) =>
-    Boolean(
-      state.serverUrl && state.acctName && state.username && state.password,
-    ),
-  );
+  const decision = useDecision();
+  const day = useBusinessDay();
+  const expiry = license?.status.expiresAt;
+  const expiring =
+    !!expiry && Date.parse(expiry) - Date.parse(day) <= 30 * 86400000;
+  const canConnect = useKingdeeStore((state) => state.hasSettings());
+  const { orgId, orgName, acctName, userName, username, serverUrl } =
+    useKingdeeStore();
   const { toast } = useToast();
 
+  useEffect(() => {
+    void loadConnection().catch(() =>
+      toast({
+        title: '读取登录配置失败',
+        description: '请打开设置重试',
+        variant: 'destructive',
+      }),
+    );
+  }, [toast]);
   const connected = Boolean(sessionId);
 
   const handleConnect = async () => {
@@ -41,6 +56,15 @@ export function Header() {
       return;
     }
 
+    if (
+      pendingWork() &&
+      !(await decision.confirm(
+        '连接后将切换到账号专属数据。当前页已读取的离线下单文件可恢复，需重新勾选。其他临时内容会清空。' +
+          pendingWork() +
+          '。继续连接？',
+      ))
+    )
+      return;
     setConnecting(true);
     try {
       const result = await loginByPassword();
@@ -58,14 +82,24 @@ export function Header() {
     }
   };
 
-  const handleDisconnect = () => {
+  const handleDisconnect = async () => {
+    if (
+      pendingWork() &&
+      !(await decision.confirm(
+        pendingWork() +
+          '。断开将清除当前身份的未保存内容，已发出的操作请在重新连接后核实。确认断开？',
+        '断开金蝶连接',
+      ))
+    )
+      return;
     clearSession();
     toast({ title: '已退出登录' });
   };
 
   return (
     <header className="buzz-chrome pointer-events-auto sticky top-0 z-30">
-      <div className="flex h-24 items-center justify-between px-6">
+      {decision.dialog}
+      <div className="flex h-16 items-center justify-between gap-2 px-3 xl:px-6">
         <Link
           to="/"
           className="flex items-center gap-2 text-[15px] font-semibold tracking-tight"
@@ -73,22 +107,42 @@ export function Header() {
           <LogoMark />
           咻咻小火箭
         </Link>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1">
-            {license?.status.expiresAt ? (
-              <span className="text-sm text-zinc-500">
-                授权至 {license.status.expiresAt}
-              </span>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-8 rounded-lg px-2.5 font-normal text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-              onClick={() => setChangeLicenseOpen(true)}
-            >
-              变更授权
-            </Button>
+        {connected && (
+          <div
+            className="min-w-0 flex-1 truncate px-2 text-xs"
+            title={
+              serverUrl +
+              ' · ' +
+              acctName +
+              ' · ' +
+              (orgName || orgId || '组织未知') +
+              ' · ' +
+              (userName || username)
+            }
+          >
+            <span className="hidden xl:inline">{serverUrl} · </span>
+            {acctName} / {orgName || orgId || '组织待核实'} /{' '}
+            {userName || username}
           </div>
+        )}
+        <div className="flex shrink-0 items-center gap-1 xl:gap-3">
+          {expiring ? (
+            <div className="hidden items-center gap-1 xl:flex">
+              {license?.status.expiresAt ? (
+                <span className="text-sm text-zinc-500">
+                  授权至 {license.status.expiresAt}
+                </span>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-8 rounded-lg px-2.5 font-normal text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                onClick={() => setChangeLicenseOpen(true)}
+              >
+                变更授权
+              </Button>
+            </div>
+          ) : null}
           <span
             className={
               connected ? 'text-sm text-emerald-600' : 'text-sm text-red-500'
@@ -132,7 +186,14 @@ export function Header() {
           </Button>
         </div>
       </div>
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        onLicense={() => {
+          setSettingsOpen(false);
+          setChangeLicenseOpen(true);
+        }}
+      />
       {changeLicenseOpen ? (
         <div className="fixed inset-0 z-50">
           <LicenseImportPage

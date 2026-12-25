@@ -110,10 +110,7 @@ function toNewsRows(value: unknown): Array<[string, string]> {
 /** 多市场自选：A股/ETF/指数走腾讯，港股/美股走腾讯+东财，交易时段 5 秒刷新。 */
 export function StockView({ active }: { active: boolean }) {
   const { watchlist, update } = useStockWatchlist();
-  const { quotes, loading, error, updatedAt, refresh } = useStockQuotes(
-    active,
-    watchlist,
-  );
+  const { quotes, loading, error, updatedAt, refresh } = useStockQuotes();
   const reorder = useReorder((from, to) =>
     update(moveItem(watchlist, from, to)),
   );

@@ -137,9 +137,7 @@ fn script_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn spawn_server(app: &AppHandle) -> Result<Child, String> {
     let script = script_path(app)?;
-    let node = crate::runtime::node_binary(app)
-        .or_else(crate::runtime::system_node)
-        .unwrap_or_else(|| PathBuf::from("node"));
+    let node = crate::runtime::node_binary(app).ok_or(crate::runtime::MISSING_NODE)?;
     let mut command = Command::new(node);
     command
         .arg(&script)
@@ -310,6 +308,9 @@ pub fn voice_stop(state: State<'_, VoiceState>) -> VoiceStatus {
 fn stop_child(state: &VoiceState) {
     if let Ok(mut guard) = state.child.lock() {
         if let Some(mut child) = guard.take() {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
             #[cfg(windows)]
             let pid = child.id();
             #[cfg(windows)]
@@ -322,10 +323,7 @@ fn stop_child(state: &VoiceState) {
                     .stderr(Stdio::null())
                     .status();
             }
-            #[cfg(not(windows))]
-            {
-                let _ = child.kill();
-            }
+            let _ = child.kill();
             let _ = child.wait();
         }
     }

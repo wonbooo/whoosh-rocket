@@ -14,24 +14,24 @@ interface StackPoint {
   value: number;
 }
 
-const LATE_SERIES = ['逾期已交货', '逾期未交货', '准时未交货'] as const;
+const LATE_SERIES = ['逾期已交货', '逾期未交货', '未到期未交货'] as const;
 const MONTH_SERIES = [
   '准时已交货',
   '逾期已交货',
-  '准时未交货',
+  '未到期未交货',
   '逾期未交货',
 ] as const;
 const DARK_SERIES_COLOR: Record<string, string> = {
   准时已交货: '#16A34A',
   逾期已交货: '#EA580C',
-  准时未交货: '#0284C7',
+  未到期未交货: '#0284C7',
   逾期未交货: '#E11D48',
 };
 
 const LIGHT_SERIES_COLOR: Record<string, string> = {
   准时已交货: '#087F79',
   逾期已交货: '#C4A574',
-  准时未交货: '#3AA89A',
+  未到期未交货: '#3AA89A',
   逾期未交货: '#8C6B45',
 };
 
@@ -39,7 +39,7 @@ function lateChartLabel(bars: LateBar[]): string {
   const body = bars
     .map(
       (bar) =>
-        `${bar.name} 逾期已交货 ${formatQty(bar.lateQty)}、逾期未交货 ${formatQty(bar.overdueQty)}、准时未交货 ${formatQty(bar.pendingQty)}`,
+        `${bar.name} 逾期已交货 ${formatQty(bar.lateQty)}、逾期未交货 ${formatQty(bar.overdueQty)}、未到期未交货 ${formatQty(bar.pendingQty)}`,
     )
     .join('、');
   return `逾期与未交货：${body}`;
@@ -49,7 +49,7 @@ function monthChartLabel(bars: MonthBar[]): string {
   const body = bars
     .map(
       (bar) =>
-        `${bar.month} 准时已交货 ${formatQty(bar.onTimeQty)}、逾期已交货 ${formatQty(bar.lateQty)}、准时未交货 ${formatQty(bar.pendingQty)}、逾期未交货 ${formatQty(bar.overdueQty)}`,
+        `${bar.month} 准时已交货 ${formatQty(bar.onTimeQty)}、逾期已交货 ${formatQty(bar.lateQty)}、未到期未交货 ${formatQty(bar.pendingQty)}、逾期未交货 ${formatQty(bar.overdueQty)}`,
     )
     .join('、');
   return `月度到货结构：${body}`;
@@ -80,7 +80,7 @@ function monthPoints(bars: MonthBar[]): StackPoint[] {
           ? bar.onTimeQty
           : series === '逾期已交货'
             ? bar.lateQty
-            : series === '准时未交货'
+            : series === '未到期未交货'
               ? bar.pendingQty
               : bar.overdueQty,
     })),

@@ -2,9 +2,10 @@ import {
   execute,
   executeData,
   executeForm,
-  loginByAppSecret,
+  loginByPassword,
 } from '@/apis/kingdee/client';
 import {
+  responseStatuses,
   buildDateFilter,
   buildIdsPayload,
   iterDateChunks,
@@ -25,6 +26,14 @@ import type {
   ViewBillParams,
 } from '@/types/kingdee';
 
+import { noteQuery, noteIssue } from '@/store/useDiagnostics';
+import {
+  collectPages,
+  queryGuard,
+  stableOrder,
+  uniqueEntry,
+  IncompleteQueryError,
+} from './pagination';
 const PROBE_LIMIT = 5000;
 
 function queryPayload(params: BillQueryParams) {
@@ -48,20 +57,38 @@ function queryPayload(params: BillQueryParams) {
 }
 
 function asRowList<T>(data: unknown): T[] {
-  if (!Array.isArray(data)) {
-    throw new Error('金蝶查询未返回列表数据');
+  try {
+    for (const status of responseStatuses(data)) {
+      if (status.IsSuccess !== true || status.Errors?.length)
+        throw new Error(
+          status.Errors?.map((e) => e.Message)
+            .filter(Boolean)
+            .join('，') || '金蝶查询失败',
+        );
+    }
+    if (!Array.isArray(data)) {
+      throw new Error('金蝶查询未返回列表数据');
+    }
+    noteQuery();
+    return data as T[];
+  } catch (error) {
+    noteIssue('金蝶查询', '解析', '请检查权限和返回结果');
+    throw error;
   }
-  return data as T[];
 }
 
 export const kingdeeApi = {
-  login: loginByAppSecret,
+  login: loginByPassword,
 
   async queryBill<T = unknown[]>(
     params: BillQueryParams,
   ): Promise<BillQueryPage<T>> {
     const { payload, topCount, startRow, limit } = queryPayload(params);
-    const data = await executeData<unknown>('ExecuteBillQuery', payload);
+    const data = await executeData<unknown>(
+      'ExecuteBillQuery',
+      payload,
+      params.signal,
+    );
     return wrapQueryResult(asRowList<T>(data), topCount, limit, startRow);
   },
 
@@ -69,7 +96,11 @@ export const kingdeeApi = {
     params: BillQueryParams,
   ): Promise<BillQueryPage<T>> {
     const { payload, topCount, startRow, limit } = queryPayload(params);
-    const data = await executeData<unknown>('BillQuery', payload);
+    const data = await executeData<unknown>(
+      'BillQuery',
+      payload,
+      params.signal,
+    );
     return wrapQueryResult(asRowList<T>(data), topCount, limit, startRow);
   },
 
@@ -109,10 +140,11 @@ export const kingdeeApi = {
         FormId: params.formId,
         FieldKeys: params.fieldKeys,
         FilterString: params.filterString ?? '',
-        OrderString: params.orderString ?? '',
+        OrderString: params.orderString || stableOrder(params.fieldKeys),
       },
       pageSize,
       maxRows,
+      params.signal,
     );
 
     return {
@@ -139,7 +171,10 @@ export const kingdeeApi = {
     const pageSize = params.pageSize ?? 2000;
     const rows: T[] = [];
 
+    const check = queryGuard(params.signal);
+    let completed = 0;
     for (const [from, to] of chunks) {
+      check();
       const page = await paginateBill<T>(
         {
           FormId: params.formId,
@@ -150,12 +185,23 @@ export const kingdeeApi = {
             to,
             params.extraFilter,
           ),
-          OrderString: '',
+          OrderString: stableOrder(params.fieldKeys),
         },
         pageSize,
         20_000,
+        params.signal,
       );
       rows.push(...page.rows);
+      if (!page.exhausted)
+        return {
+          rows,
+          rowCount: rows.length,
+          exhausted: false,
+          nextStartRow: page.nextStartRow,
+          chunks: completed + 1,
+          hint: from + ' 至 ' + to + ' 数据不完整，请缩小范围',
+        };
+      completed++;
     }
 
     return {
@@ -171,6 +217,8 @@ export const kingdeeApi = {
       ...params,
       maxRows: 100_000,
     });
+    if (!result.exhausted)
+      throw new IncompleteQueryError(result.rowCount, params.formId);
     const fields = params.fieldKeys
       .split(',')
       .map((item) => item.trim())
@@ -193,8 +241,8 @@ export const kingdeeApi = {
     });
   },
 
-  queryMetadata(formId: string) {
-    return executeData('QueryBusinessInfo', { FormId: formId });
+  queryMetadata(formId: string, signal?: AbortSignal) {
+    return executeData('QueryBusinessInfo', { FormId: formId }, signal);
   },
 
   queryGroupInfo(groupFieldKey: string) {
@@ -319,38 +367,31 @@ async function paginateBill<T>(
   },
   pageSize: number,
   maxRows: number,
+  signal?: AbortSignal,
 ): Promise<{ rows: T[]; exhausted: boolean; nextStartRow: number }> {
-  const rows: T[] = [];
-  let currentStart = 0;
-
-  while (true) {
-    const data = await executeData<unknown>('BillQuery', {
-      ...params,
-      StartRow: currentStart,
-      TopRowCount: currentStart + pageSize,
-      Limit: pageSize,
-    });
-    const page = asRowList<T>(data);
-    rows.push(...page);
-
-    if (rows.length >= maxRows) {
-      return {
-        rows: rows.slice(0, maxRows),
-        exhausted: false,
-        nextStartRow: maxRows,
-      };
-    }
-
-    if (page.length < pageSize) {
-      return {
-        rows,
-        exhausted: true,
-        nextStartRow: rows.length,
-      };
-    }
-
-    currentStart += pageSize;
-  }
+  return collectPages<T>(
+    async (start, limit) => {
+      const data = await executeData<unknown>(
+        'BillQuery',
+        {
+          ...params,
+          StartRow: start,
+          TopRowCount: start + limit,
+          Limit: limit,
+        },
+        signal,
+      );
+      const rows = asRowList<T>(data);
+      return { rows, truncated: rows.length >= limit };
+    },
+    {
+      pageSize,
+      maxRows,
+      source: params.FormId,
+      identity: uniqueEntry(params.FieldKeys),
+      check: queryGuard(signal),
+    },
+  );
 }
 
 function csvCell(value: unknown): string {

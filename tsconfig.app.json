@@ -24,6 +24,5 @@
     "noUncheckedSideEffectImports": true,
     "types": ["vitest/globals", "@testing-library/jest-dom"]
   },
-  "include": ["src"],
-  "exclude": ["src/deskling"]
+  "include": ["src"]
 }

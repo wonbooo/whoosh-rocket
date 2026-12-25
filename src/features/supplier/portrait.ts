@@ -6,15 +6,21 @@ import {
 } from '@/features/supplier/aggregate';
 import {
   evaluateTimeliness,
-  matchesLine,
   type ArrivalReceipt,
   type ArrivalSource,
   type PurchaseLine,
 } from '@/features/supplier/timeliness';
 
+import { billKey, instockLedger, ledgerAmount } from './instockLedger';
+import { supplierDirectory } from './sourceFields';
+import { comparePrices } from './purchasePrice';
+import type { Replenishment } from './replenishment';
+import { assignReceipts, type ReceiptAllocation } from './receiptAllocation';
 export interface MonthRatePoint {
   month: string;
   rate: number | null;
+  /** 月末交期也已过宽限，允许用于连续延误判断。 */
+  settled?: boolean;
 }
 
 export interface SupplierPortrait {
@@ -29,10 +35,30 @@ export interface SupplierPortrait {
   instockOrderCount: number | null;
   deliveryDays: number | null;
   overdueLines: number;
-  overdueQty: number;
+  overdueQty: number | null;
+  overdueByUnit?: { unit: string; qty: number }[];
   overdueAmount: number | null;
   monthTimeliness: MonthRatePoint[];
   priceChange: number | null;
+  priceItems?: number;
+  priceCoverage?: number | null;
+  priceMonth?: string;
+  progress?: number | null;
+  currency?: string;
+  purchaseCurrency?: string;
+  mixedCurrencies?: boolean;
+  directOnlyLines?: number;
+  unqualifiedEvents?: number;
+  balanceDifferences?: number;
+  matureSamples?: number;
+  missingAmounts?: number;
+  missingPreviousAmounts?: number;
+  missingSource?: boolean;
+  inspectionSamples?: number;
+  orderSamples?: number;
+  mixedUnits?: boolean;
+  unmatched?: number;
+  traces?: ReturnType<typeof evaluateTimeliness>['details'];
 }
 
 const DAY = 86_400_000;
@@ -79,21 +105,6 @@ function shiftYear(month: string): string | null {
   return `${Number(match[1]) - 1}-${match[2]}`;
 }
 
-function amountOf(value: number | null | undefined): number | null {
-  if (value == null || !Number.isFinite(value)) {
-    return null;
-  }
-  return value;
-}
-
-function sumAmounts(values: Array<number | null>): number | null {
-  const known = values.filter((value): value is number => value != null);
-  if (known.length === 0) {
-    return null;
-  }
-  return known.reduce((sum, value) => sum + value, 0);
-}
-
 function topName(pairs: Array<{ name: string; qty: number }>): string | null {
   const totals = new Map<string, number>();
   for (const pair of pairs) {
@@ -112,70 +123,19 @@ function topName(pairs: Array<{ name: string; qty: number }>): string | null {
   return ranked[0]?.[0] ?? null;
 }
 
-function priceChangeFor(lines: PurchaseLine[]): number | null {
-  const byMonth = new Map<string, { amount: number; qty: number }>();
-  for (const line of lines) {
-    if (line.excluded || !(line.orderQty > 0)) {
-      continue;
-    }
-    const amount = amountOf(line.amount);
-    const month = monthOf(line.deliveryDate);
-    if (amount == null || !month) {
-      continue;
-    }
-    const current = byMonth.get(month) ?? { amount: 0, qty: 0 };
-    current.amount += amount;
-    current.qty += line.orderQty;
-    byMonth.set(month, current);
-  }
-  const months = [...byMonth.keys()].sort();
-  if (months.length < 2) {
-    return null;
-  }
-  const latestMonth = months[months.length - 1] ?? '';
-  const latest = byMonth.get(latestMonth);
-  if (!latest || !(latest.qty > 0)) {
-    return null;
-  }
-  let earlierAmount = 0;
-  let earlierQty = 0;
-  for (const month of months.slice(0, -1)) {
-    const row = byMonth.get(month);
-    if (!row) {
-      continue;
-    }
-    earlierAmount += row.amount;
-    earlierQty += row.qty;
-  }
-  if (!(earlierQty > 0) || earlierAmount === 0) {
-    return null;
-  }
-  const latestUnit = latest.amount / latest.qty;
-  const earlierUnit = earlierAmount / earlierQty;
-  return (latestUnit - earlierUnit) / earlierUnit;
-}
-
 function leadDays(
   lines: PurchaseLine[],
-  receipts: ArrivalReceipt[],
-  today: string,
+  allocation: ReceiptAllocation,
 ): number | null {
   let weighted = 0;
   let weight = 0;
   for (const line of lines) {
     const orderDate = line.orderDate?.trim() ?? '';
-    if (line.excluded || !orderDate || !(line.orderQty > 0)) {
+    if (line.halted || !orderDate || !(line.orderQty > 0)) {
       continue;
     }
     let remaining = line.orderQty;
-    const matched = receipts
-      .filter(
-        (receipt) =>
-          receipt.qty > 0 &&
-          receipt.date <= today &&
-          matchesLine(line, receipt),
-      )
-      .sort((left, right) => left.date.localeCompare(right.date));
+    const matched = allocation.byLine.get(line) ?? [];
     for (const receipt of matched) {
       const take = Math.min(receipt.qty, remaining);
       if (!(take > 0)) {
@@ -197,9 +157,50 @@ function leadDays(
   return weighted / weight;
 }
 
+export function prepareArrivalData(input: {
+  lines: PurchaseLine[];
+  referenceLines?: PurchaseLine[];
+  returns?: Replenishment[];
+  receipts: ArrivalReceipt[];
+  instock: ArrivalReceipt[];
+  today: string;
+}) {
+  const align = supplierDirectory(
+    input.lines,
+    input.instock,
+    input.receipts,
+    input.referenceLines ?? [],
+  );
+  const purchase = input.lines.map(align);
+  const stockRows = input.instock.map(align);
+  const receipts = input.receipts.map(align);
+  const lines = [...purchase, ...(input.referenceLines ?? []).map(align)];
+  const instock = assignReceipts(
+    lines,
+    stockRows,
+    input.today,
+    'instock',
+    input.returns,
+  );
+  const receive = assignReceipts(
+    lines,
+    receipts,
+    input.today,
+    'receive',
+    input.returns,
+  );
+  const ledger = instockLedger(stockRows, instock, input.today);
+  return { instock, receive, ledger, align, purchase, receipts, stockRows };
+}
+
 export function buildPortraits(input: {
+  prepared?: ReturnType<typeof prepareArrivalData>;
   inspect: InspectLine[];
   lines: PurchaseLine[];
+  referenceLines?: PurchaseLine[];
+  priceLines?: PurchaseLine[];
+  returns?: Replenishment[];
+  missingSource?: boolean;
   receipts: ArrivalReceipt[];
   instock: ArrivalReceipt[];
   timelinessSource?: ArrivalSource;
@@ -219,6 +220,16 @@ export function buildPortraits(input: {
     monthInRange(month, monthFrom, monthTo),
   );
   const periodSet = new Set(period);
+  const grace = Number.isFinite(input.graceDays)
+    ? Math.max(0, Math.floor(input.graceDays))
+    : 0;
+  const today = parseDay(input.today);
+  const settled = new Set(
+    period.filter((month) => {
+      const [year, number] = month.split('-').map(Number);
+      return today != null && today >= Date.UTC(year, number, 1 + grace);
+    }),
+  );
   const previousSet = new Set(
     period.flatMap((month) => {
       const shifted = shiftYear(month);
@@ -227,15 +238,30 @@ export function buildPortraits(input: {
   );
   const inSupplier = (name: string) =>
     matchSupplier(name, supplier, supplierOp);
-  const purchase = input.lines.filter((line) => inSupplier(line.supplier));
+  const {
+    instock: instockAllocation,
+    receive: receiveAllocation,
+    ledger,
+    align,
+    purchase: ordersById,
+  } = input.prepared ?? prepareArrivalData(input);
+  const purchase = ordersById.filter((line) => inSupplier(line.supplier));
   const scoped = purchase.filter((line) => {
     const month = monthOf(line.deliveryDate);
-    return month != null && periodSet.has(month);
+    return (
+      !line.halted && line.orderQty > 0 && month != null && periodSet.has(month)
+    );
   });
-  const inspect = input.inspect.filter((line) => {
+  const inspect = input.inspect.map(align).filter((line) => {
     return inSupplier(line.supplier) && periodSet.has(line.month);
   });
+  const allocation =
+    input.timelinessSource === 'instock'
+      ? instockAllocation
+      : receiveAllocation;
   const evaluation = evaluateTimeliness({
+    allocation,
+    source: input.timelinessSource ?? 'receive',
     lines: scoped,
     receipts:
       input.timelinessSource === 'instock' ? input.instock : input.receipts,
@@ -243,13 +269,36 @@ export function buildPortraits(input: {
     today: input.today,
     months: period,
   });
-  const supplierOfEntry = new Map<string, string>();
-  for (const line of purchase) {
-    if (line.entryId && line.supplier) {
-      supplierOfEntry.set(line.entryId, line.supplier);
-    }
-  }
   const names = new Set<string>();
+  function index<T extends { supplier: string }>(rows: T[]) {
+    const map = new Map<string, T[]>();
+    for (const row of rows) {
+      const list = map.get(row.supplier);
+      if (list) list.push(row);
+      else map.set(row.supplier, [row]);
+    }
+    return map;
+  }
+  const priced = index(
+    (input.priceLines ?? ordersById)
+      .map(align)
+      .filter(
+        (l) =>
+          l.orderDate &&
+          l.orderDate <= input.today &&
+          periodSet.has(l.orderDate.slice(0, 7)),
+      ),
+  );
+  const orders = index(scoped),
+    inspections = index(inspect),
+    unfulfilled = index(evaluation.overdue),
+    traces = index(evaluation.details);
+  const timedRows = new Map(
+    evaluation.suppliers.map((row) => [row.supplier, row]),
+  );
+  const monthly = new Map(
+    evaluation.monthRates.map((row) => [row.supplier, row]),
+  );
   for (const line of scoped) {
     if (line.supplier) {
       names.add(line.supplier);
@@ -260,92 +309,116 @@ export function buildPortraits(input: {
       names.add(line.supplier);
     }
   }
+  for (const [name, rows] of ledger.bySupplier) {
+    if (inSupplier(name) && rows.some((r) => periodSet.has(r.date.slice(0, 7))))
+      names.add(name);
+  }
+  const differences = new Set(
+    [...instockAllocation.differences, ...receiveAllocation.differences].map(
+      (d) => d.line,
+    ),
+  );
+  const unassigned = ledger.unassigned.some(
+    (r) => periodSet.has(r.date.slice(0, 7)) && r.amount !== 0,
+  );
   const instockKnown = input.instock.length > 0;
   const portraits = [...names].map((name) => {
-    const ownLines = scoped.filter((line) => line.supplier === name);
-    const activeLines = ownLines.filter((line) => !line.excluded);
-    const ownInspect = inspect.filter((line) => line.supplier === name);
+    const ownLines = orders.get(name) ?? [];
+    const ownInspect = inspections.get(name) ?? [];
     const qualified = ownInspect.reduce(
       (sum, line) => sum + line.qualifiedQty,
       0,
     );
     const arrival = ownInspect.reduce((sum, line) => sum + line.arrivalQty, 0);
-    const timed = evaluation.suppliers.find((row) => row.supplier === name);
-    const monthRow = evaluation.monthRates.find((row) => row.supplier === name);
-    const purchaseAmount = sumAmounts(
-      activeLines.map((line) => amountOf(line.amount)),
-    );
+    const timed = timedRows.get(name);
+    const monthRow = monthly.get(name);
+    const purchaseAmount = ledgerAmount(ownLines);
     const bills = new Set(
-      activeLines
-        .filter((line) => line.orderQty > 0 && line.billNo)
-        .map((line) => line.billNo),
+      ownLines.map((l) => billKey(l, l.billNo)).filter(Boolean),
     );
-    const ownInstock = input.instock.filter((receipt) => {
-      const owner = receipt.entryId ? supplierOfEntry.get(receipt.entryId) : '';
-      const month = monthOf(receipt.date);
-      return owner === name && month != null && periodSet.has(month);
-    });
-    const previousInstock = input.instock.filter((receipt) => {
-      const owner = receipt.entryId ? supplierOfEntry.get(receipt.entryId) : '';
-      const month = monthOf(receipt.date);
-      return owner === name && month != null && previousSet.has(month);
-    });
+    const received = ledger.bySupplier.get(name) ?? [];
+    const ownInstock = received.filter((r) =>
+      periodSet.has(r.date.slice(0, 7)),
+    );
+    const previousInstock = received.filter((r) =>
+      previousSet.has(r.date.slice(0, 7)),
+    );
     const instockBills = new Set(
-      ownInstock
-        .filter((receipt) => receipt.billNo)
-        .map((receipt) => receipt.billNo),
+      ownInstock.map((r) => billKey(r, r.receiptNo)),
     );
-    const overdue = evaluation.overdue.filter((row) => row.supplier === name);
-    let overdueAmount = 0;
-    let overdueComplete = overdue.length > 0;
-    for (const row of overdue) {
-      const line = ownLines.find(
-        (item) =>
-          item.billNo === row.billNo &&
-          item.materialNumber === row.materialNumber &&
-          item.deliveryDate === row.deliveryDate,
-      );
-      const amount = amountOf(line?.amount);
-      if (amount == null || !(line && line.orderQty > 0)) {
-        overdueComplete = false;
-        continue;
-      }
-      overdueAmount += amount * (row.undeliveredQty / line.orderQty);
+    const currencies = new Set(
+      [...ownLines, ...ownInstock, ...previousInstock].map((l) => l.currency),
+    );
+    const mixedCurrencies = currencies.size > 1 || currencies.has('');
+    const overdue = unfulfilled.get(name) ?? [];
+    const mixedUnits = new Set(ownLines.map((l) => l.unit || '')).size > 1;
+    const overdueUnits = new Map<string, number>();
+    for (const r of overdue) {
+      const unit = r.unit || '单位未提供';
+      overdueUnits.set(unit, (overdueUnits.get(unit) ?? 0) + r.undeliveredQty);
     }
+    const mixedKinds =
+      new Set([...ownLines, ...ownInspect].map((r) => r.unit || '')).size > 1;
+    const mixedInspections =
+      new Set(ownInspect.map((l) => l.unit || '')).size > 1;
     return {
       supplier: name,
-      category: topName([
-        ...activeLines.map((line) => ({
-          name: line.materialName,
-          qty: line.orderQty,
-        })),
-        ...ownInspect.map((line) => ({
-          name: line.materialName,
-          qty: line.arrivalQty,
-        })),
-      ]),
-      timeliness: timed?.rate ?? null,
-      quality: arrival > 0 ? qualified / arrival : null,
+      progress: mixedUnits ? null : (timed?.progress ?? null),
+      currency: mixedCurrencies ? undefined : [...currencies][0],
+      mixedCurrencies,
+      unqualifiedEvents: ownInspect.filter((l) => l.arrivalQty > l.qualifiedQty)
+        .length,
+      balanceDifferences: ownLines.filter((l) => differences.has(l)).length,
+      directOnlyLines: ownInstock.filter((l) => ledger.directOnly.has(l))
+        .length,
+      matureSamples: timed?.matureLines ?? 0,
+      missingAmounts: ownInstock.filter((r) => r.amount == null).length,
+      missingPreviousAmounts: previousInstock.filter((r) => r.amount == null)
+        .length,
+      missingSource: unassigned || !!input.missingSource,
+      inspectionSamples: ownInspect.filter((l) => l.arrivalQty > 0).length,
+      orderSamples: ownLines.filter((l) => l.orderQty > 0).length,
+      traces: traces.get(name) ?? [],
+      mixedUnits: mixedUnits || mixedInspections,
+      unmatched:
+        (receiveAllocation.conflicts.get(name) ?? 0) +
+        (instockAllocation.conflicts.get(name) ?? 0),
+      category: mixedKinds
+        ? null
+        : topName([
+            ...ownLines.map((line) => ({
+              name: line.materialName,
+              qty: line.orderQty,
+            })),
+            ...ownInspect.map((line) => ({
+              name: line.materialName,
+              qty: line.arrivalQty,
+            })),
+          ]),
+      timeliness: mixedUnits ? null : (timed?.rate ?? null),
+      quality: !mixedInspections && arrival > 0 ? qualified / arrival : null,
       purchaseAmount,
-      instockAmount: sumAmounts(
-        ownInstock.map((receipt) => amountOf(receipt.amount)),
-      ),
-      previousInstockAmount: sumAmounts(
-        previousInstock.map((receipt) => amountOf(receipt.amount)),
-      ),
-      purchaseOrderCount: activeLines.length > 0 ? bills.size : null,
-      instockOrderCount: instockKnown ? instockBills.size : null,
-      deliveryDays: leadDays(activeLines, input.receipts, input.today),
+      purchaseCurrency:
+        purchaseAmount == null ? undefined : ownLines[0].currency,
+      instockAmount: ledgerAmount(ownInstock),
+      previousInstockAmount: ledgerAmount(previousInstock),
+      purchaseOrderCount: ownLines.length > 0 ? bills.size : null,
+      instockOrderCount:
+        instockKnown && !instockBills.has(undefined) ? instockBills.size : null,
+      deliveryDays: mixedUnits ? null : leadDays(ownLines, receiveAllocation),
       overdueLines: overdue.length,
-      overdueQty: overdue.reduce((sum, row) => sum + row.undeliveredQty, 0),
-      overdueAmount: overdueComplete ? overdueAmount : null,
-      monthTimeliness:
-        monthRow?.months ??
-        period.map((month) => ({
-          month,
-          rate: null,
-        })),
-      priceChange: priceChangeFor(activeLines),
+      overdueQty:
+        overdueUnits.size > 1
+          ? null
+          : overdue.reduce((sum, row) => sum + row.undeliveredQty, 0),
+      overdueByUnit: Array.from(overdueUnits, ([unit, qty]) => ({ unit, qty })),
+      overdueAmount: ledgerAmount(overdue),
+      monthTimeliness: period.map((month, i) => ({
+        month,
+        rate: mixedUnits ? null : (monthRow?.months[i]?.rate ?? null),
+        settled: settled.has(month),
+      })),
+      ...comparePrices(priced.get(name) ?? []),
     };
   });
   portraits.sort((left, right) =>
