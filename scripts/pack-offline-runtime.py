@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -51,7 +52,20 @@ def add_tree(zf: zipfile.ZipFile, source: Path, prefix: str) -> None:
             zf.write(path, arcname)
 
 
+def use_utf8_stdio() -> None:
+    """输出含中文，避免在非 UTF-8 控制台（如 CI 的 cp1252）上抛 UnicodeEncodeError。"""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
+
 def main() -> None:
+    use_utf8_stdio()
     missing = [
         path
         for path in [
