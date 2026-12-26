@@ -1,6 +1,14 @@
 name: macOS universal
 on:
   workflow_dispatch:
+    inputs:
+      host:
+        description: 构建机架构（两种都生成 Apple 芯片和 Intel 通用包）
+        type: choice
+        default: Intel
+        options:
+          - Intel
+          - Apple Silicon
   pull_request:
   push:
     branches: ['**']
@@ -15,7 +23,9 @@ concurrency:
 jobs:
   universal:
     name: Build and verify macOS (Apple Silicon + Intel)
-    runs-on: macos-latest
+    # Use the standard Intel pool on push. Manual runs can switch pools when
+    # hosted capacity is limited. Never accept an arbitrary runner label.
+    runs-on: ${{ inputs.host == 'Apple Silicon' && 'macos-latest' || 'macos-26-intel' }}
     timeout-minutes: 90
     env:
       HUSKY: '0'
@@ -41,9 +51,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: universal-v1
+          shared-key: universal-v1-${{ runner.arch }}
       - name: Build and verify the app, Swift helper and DMG
         run: |
+          uname -m
           xcodebuild -version
           bash scripts/build-unix.sh
           git diff --exit-code -- bun.lock voice/bun.lock src-tauri/Cargo.lock

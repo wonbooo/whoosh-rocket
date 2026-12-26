@@ -14,7 +14,11 @@ import {
   initialMapping,
 } from '@/features/analysis/studioData';
 import { SheetSwitch } from '@/features/sheets/SheetSwitch';
-import { sheetConfig } from '@/features/sheets/sheetModel';
+import {
+  pivotColumnWidth,
+  pivotText,
+  sheetConfig,
+} from '@/features/sheets/sheetModel';
 
 describe('页面使用引导与图表选择', () => {
   it('每个导航入口有专用内容，路径携带的批次号不会变成指导文字', () => {
@@ -162,6 +166,27 @@ describe('S2 数据与降级显示', () => {
       { rowId: '1', colId: '2', metric: '—' },
     ]);
     expect(config.fields.values).toEqual(['metric']);
+  });
+  it('预算使用率与普通表格保持同样的显示精度，保留原始比率、预警和缺失值', () => {
+    const headers = ['供应商', '2026-09 · 预算使用率 (%)'];
+    const ratio = (24900 / 25200) * 100;
+    const config = sheetConfig({
+      headers,
+      rows: [['合计', ratio]],
+      pivot: true,
+    });
+    expect(config.data).toEqual([{ rowId: '0', colId: '1', metric: ratio }]);
+    const format = config.meta?.find(
+      (meta) => meta.field === 'metric',
+    )?.formatter;
+    expect(format).toBe(pivotText);
+    expect(format?.(ratio)).toBe('98.8095');
+    expect(format?.('⚑ 102.381')).toBe('⚑ 102.381');
+    expect(format?.('—')).toBe('—');
+    expect(format?.(0)).toBe('0');
+    expect(pivotColumnWidth(headers)).toBeGreaterThan(170);
+    expect(pivotColumnWidth(['行', '数量'])).toBe(136);
+    expect(pivotColumnWidth(['行', '很长的指标'.repeat(100)])).toBe(300);
   });
   it('S2 模式不创建隐藏的普通表格节点，用户仍可随时切换', () => {
     const plain = vi.fn(() => <table aria-label="替代明细表" />);

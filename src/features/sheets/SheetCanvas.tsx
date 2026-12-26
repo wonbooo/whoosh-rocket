@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { S2Options, SpreadSheet } from '@antv/s2';
-import { sheetConfig, type SheetModel } from './sheetModel';
+import { pivotColumnWidth, sheetConfig, type SheetModel } from './sheetModel';
 import { useAppearance } from '@/theme/appearance';
 
 export function SheetCanvas({
@@ -72,7 +72,7 @@ export function SheetCanvas({
               layoutWidthType: 'adaptive',
               dataCell: { height: compact ? 29 : 34 },
               colCell: {
-                width: 136,
+                width: pivot ? pivotColumnWidth(model.headers) : 136,
                 widthByField: pivot ? undefined : { rowId: 56 },
                 hideValue: pivot,
               },

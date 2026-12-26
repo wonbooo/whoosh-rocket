@@ -16,6 +16,34 @@ export const showCell = (value: Cell) =>
         : '否'
       : value;
 
+// Match PivotDisplay's four decimal places. Keep numbers in the data set so
+// formatting never changes the exported values, source rows or aggregates.
+const pivotNumber = new Intl.NumberFormat('zh-CN', {
+  maximumFractionDigits: 4,
+});
+export function pivotText(value: unknown) {
+  return typeof value === 'number'
+    ? Number.isFinite(value)
+      ? pivotNumber.format(value)
+      : '—'
+    : String(value ?? '—');
+}
+
+export function pivotColumnWidth(headers: string[]) {
+  // Reserve space for both the period and the metric, including its unit.
+  // Only the column headings take part, even on a large pivot.
+  let width = 136;
+  for (const header of headers.slice(1)) {
+    let pixels = 28;
+    for (const ch of header) {
+      pixels += ch.charCodeAt(0) < 128 ? 7 : 13;
+      if (pixels >= 300) return 300;
+    }
+    width = Math.max(width, pixels);
+  }
+  return width;
+}
+
 // Always use stable positional keys. Raw field labels may be duplicated, contain
 // dots, or equal object prototype names. They must never be interpreted as IDs.
 export function sheetConfig(model: SheetModel): S2DataConfig {
@@ -41,7 +69,7 @@ export function sheetConfig(model: SheetModel): S2DataConfig {
           name: '指标',
           formatter: (n) => headers[Number(n)] ?? '',
         },
-        { field: 'metric', name: '结果' },
+        { field: 'metric', name: '结果', formatter: pivotText },
       ],
       data: rows.flatMap((r, i) =>
         headers.slice(1).map((_, c) => ({
