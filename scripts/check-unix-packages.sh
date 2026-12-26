@@ -13,7 +13,9 @@ case "$(uname -s)" in
     exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist")
     for binary in "$app/Contents/MacOS/$exe" "$app/Contents/Resources/runtime/hevc-alpha";do
       test -x "$binary"
-      xcrun lipo -verify_arch arm64 x86_64 "$binary"
+      # -verify_arch consumes all remaining arguments as architectures.
+      xcrun lipo "$binary" -info
+      xcrun lipo "$binary" -verify_arch arm64 x86_64
     done
     codesign --verify --strict --verbose=2 "$app"
     test -s "$app/Contents/Resources/voice/server.mjs"

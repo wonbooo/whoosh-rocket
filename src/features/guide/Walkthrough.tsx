@@ -51,17 +51,44 @@ export default function Walkthrough({
   const [heading, body, anchor] = steps[i];
   const last = i === steps.length - 1;
   useEffect(() => {
-    const esc = (event: KeyboardEvent) => {
+    const onKey = (event: KeyboardEvent) => {
       if (
-        event.key === 'Escape' &&
-        !event.defaultPrevented &&
-        !document.querySelector('[role="dialog"]')
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        document.querySelector('[role="dialog"], [role="alertdialog"]')
       )
+        return;
+      if (event.key === 'Escape') {
         closeLatest.current();
+        return;
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      // Let text fields, charts, sliders and keyboard-controlled widgets keep their keys.
+      const node = event.target;
+      if (
+        node instanceof Element &&
+        node !== document.body &&
+        !node.closest('[aria-label="分步引导"],[aria-label="本页引导"]')
+      )
+        return;
+      event.preventDefault();
+      move((current) =>
+        Math.max(
+          0,
+          Math.min(
+            steps.length - 1,
+            current + (event.key === 'ArrowRight' ? 1 : -1),
+          ),
+        ),
+      );
     };
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, []);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [steps.length]);
   useEffect(() => {
     if (!anchor) return;
     let element: HTMLElement | null | undefined, timer: number | undefined;
@@ -95,6 +122,7 @@ export default function Walkthrough({
         (left ? 'left-4' : 'right-4')
       }
       aria-label="分步引导"
+      aria-keyshortcuts="ArrowLeft ArrowRight Escape"
       data-no-export=""
     >
       <div className="flex items-center gap-2 text-xs font-medium text-primary">

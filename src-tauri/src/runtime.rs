@@ -295,7 +295,27 @@ fn supported_node(version: &str) -> bool {
 
 #[cfg(test)]
 mod node_tests {
-    use super::supported_node;
+    use super::{supported_node, valid_helper};
+
+    #[test]
+    fn rejects_empty_and_non_executable_media_helpers() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("hevc-alpha");
+        assert!(!valid_helper(dir.path()));
+        assert!(!valid_helper(&helper));
+        std::fs::write(&helper, []).unwrap();
+        assert!(!valid_helper(&helper));
+        std::fs::write(&helper, b"test").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(!valid_helper(&helper));
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert!(valid_helper(&helper));
+    }
+
     #[test]
     fn checks_compatible_versions() {
         for v in ["", "none", "v20.8.0", "v22.12.5"] {
@@ -363,9 +383,6 @@ fn valid_helper(path: &Path) -> bool {
     let Ok(meta) = path.metadata() else {
         return false;
     };
-    if !meta.is_file() || meta.len() == 0 {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -373,7 +390,7 @@ fn valid_helper(path: &Path) -> bool {
             return false;
         }
     }
-    true
+    meta.is_file() && meta.len() > 0
 }
 
 /// 设置页/首启引导用的运行时状态。

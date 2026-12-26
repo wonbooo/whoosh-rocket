@@ -17,7 +17,11 @@ import { openCell, singleColumn } from './boardLayout';
 import { AddChart } from './AddChart';
 import { useDecision } from '@/components/shared/useDecision';
 import { usePendingWork } from '@/lib/usePendingWork';
-import { validateDependencies, verifyFilters } from './validation';
+import {
+  DatasetConfigurationError,
+  validateDependencies,
+  verifyFilters,
+} from './validation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Settings, Trash2 } from 'lucide-react';
 import GridLayout, { getCompactor, useContainerWidth } from 'react-grid-layout';
@@ -38,7 +42,10 @@ import type { FieldCatalog } from '@/features/analysis/catalog';
 import { readCatalogCache } from '@/features/analysis/catalogCache';
 import { RELATIVE_DATES } from '@/features/analysis/model';
 import { beginCatalogLoad } from '@/features/analysis/query';
-import { useAnalysisStore } from '@/features/analysis/store';
+import {
+  afterWorkspaceWrite,
+  useAnalysisStore,
+} from '@/features/analysis/store';
 import type { BoardTheme } from '@/features/analysis/themes';
 import {
   groupOverlaps,
@@ -164,7 +171,19 @@ export function DashboardView({
     previousView?.personalFilters ?? null,
   );
   const [filterError, setFilterError] = useState('');
-  const [layoutError, setLayoutError] = useState('');
+  const [layoutError, setLayoutError] = useState<{
+    message: string;
+    datasetId?: string;
+  } | null>(null);
+  const incomplete = layoutError?.datasetId
+    ? datasets.find(
+        (d) =>
+          d.id === layoutError.datasetId &&
+          dashboard.widgets.some(
+            (w) => w.datasetId === d.id || w.sources.includes(d.id),
+          ),
+      )
+    : undefined;
   const effectiveFilters = personalFilters ?? dashboard.filters;
   const shownFilters = draftFilters ?? effectiveFilters;
   const beginEdit = () => useAnalysisStore.getState().startDraft(dashboard.id);
@@ -187,9 +206,26 @@ export function DashboardView({
         throw new Error('还有未应用的筛选条件，请应用或重置后再保存。');
       validateDependencies(datasets, dashboard.widgets, dashboard.filters);
       useAnalysisStore.getState().finish();
-      setLayoutError('');
+      setLayoutError(null);
+      if (!connected)
+        toast({
+          title: '布局已应用到离线工作区',
+          description: '仅本次使用。需要保留时，请返回看板列表导出配置。',
+        });
+      else
+        void afterWorkspaceWrite().then((saved) => {
+          if (saved)
+            toast({ title: '看板布局已保存', description: dashboard.name });
+        });
     } catch (error) {
-      setLayoutError(error instanceof Error ? error.message : '请补全图表配置');
+      setLayoutError(
+        error instanceof DatasetConfigurationError
+          ? error
+          : {
+              message:
+                error instanceof Error ? error.message : '请补全图表配置',
+            },
+      );
     }
   };
   usePendingWork('看板筛选草稿', draftFilters !== null);
@@ -637,7 +673,10 @@ export function DashboardView({
                   variant="outline"
                   size="sm"
                   disabled={!undoCount}
-                  onClick={() => useAnalysisStore.getState().undo()}
+                  onClick={() => {
+                    setLayoutError(null);
+                    useAnalysisStore.getState().undo();
+                  }}
                 >
                   撤销
                 </Button>
@@ -646,7 +685,7 @@ export function DashboardView({
                   size="sm"
                   onClick={() => {
                     useAnalysisStore.getState().discard();
-                    setLayoutError('');
+                    setLayoutError(null);
                     setDraftFilters(null);
                     setFilterError('');
                     setPersonalFilters(null);
@@ -726,9 +765,31 @@ export function DashboardView({
             }
           />
         )}
-        {layoutError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {layoutError}
+        {layoutError && (!layoutError.datasetId || incomplete) ? (
+          <p
+            role="alert"
+            className="flex flex-wrap items-center gap-2 text-sm text-destructive"
+          >
+            {layoutError.message}
+            {incomplete && (
+              <button
+                type="button"
+                className="rounded-md border border-current px-2 py-1 text-xs"
+                onClick={() => {
+                  if (draftFilters) {
+                    setFilterError('请先应用或重置当前筛选草稿。');
+                    return;
+                  }
+                  onEditDataset(incomplete, {
+                    dashboardId: dashboard.id,
+                    scope,
+                    personalFilters,
+                  });
+                }}
+              >
+                继续配置
+              </button>
+            )}
           </p>
         ) : null}
         {(!(dashboard.insight || dashboard.pivot) ||

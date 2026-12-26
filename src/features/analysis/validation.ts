@@ -152,6 +152,19 @@ export function verifyTemplate(raw: unknown) {
 export function verifyFilters(items: Filter[]) {
   return parsed(filters.safeParse(items));
 }
+export class DatasetConfigurationError extends Error {
+  readonly datasetId: string;
+  constructor(dataset: Dataset, reason: string) {
+    super(
+      '「' +
+        dataset.name +
+        '」还没有配置完成。' +
+        (!dataset.formId.trim() ? '请先选择表单，再按提示选择字段。' : reason),
+    );
+    this.datasetId = dataset.id;
+  }
+}
+
 export function validateDependencies(
   items: Dataset[],
   widgets: Widget[],
@@ -161,13 +174,12 @@ export function validateDependencies(
   references(widgets, ids, 'widgets');
   verifyFilters(active);
   const used = new Set(widgets.flatMap((w) => [w.datasetId, ...w.sources]));
-  items.forEach((d, i) => {
+  items.forEach((d) => {
     if (!used.has(d.id)) return;
     const result = validateDataset({
       ...d,
       filters: [...d.filters, ...active],
     });
-    if (!result.valid)
-      throw new Error('datasets.' + i + ' ' + d.name + ' · ' + result.message);
+    if (!result.valid) throw new DatasetConfigurationError(d, result.message);
   });
 }

@@ -125,6 +125,35 @@ it('主动断开即清空私有看板和金额，查询失败也不会跨账号�
   expect(await screen.findByRole('alert')).toHaveTextContent('乙数据源错误');
   expect(screen.queryByText('9,876')).toBeNull();
 });
+it('仅更换图表样式时不丢失查询结果，也不再次访问数据源', async () => {
+  await open();
+  expect(queries.runQuery).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    useAnalysisStore
+      .getState()
+      .saveDataset({
+        ...dataset,
+        chartStyle: { palette: 'ink', finish: 'classic', grid: false },
+      }),
+  );
+  expect(screen.getByText('9,876')).toBeInTheDocument();
+  expect(queries.runQuery).toHaveBeenCalledTimes(1);
+});
+it('保存不完整的布局时直接引导回对应数据集，保留未保存草稿', async () => {
+  useAnalysisStore.setState({ datasets: [{ ...dataset, formId: '' }] });
+  render(<AnalysisPage />);
+  fireEvent.click(screen.getByText(board.name));
+  fireEvent.click(screen.getByRole('button', { name: '编辑布局' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存布局' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('「采购金额」');
+  expect(alert).toHaveTextContent('请先选择表单');
+  expect(alert).not.toHaveTextContent('datasets.');
+  fireEvent.click(screen.getByRole('button', { name: '继续配置' }));
+  expect(await screen.findByLabelText('数据集名称')).toHaveValue(dataset.name);
+  expect(useAnalysisStore.getState().draftId).toBe(board.id);
+  expect(queries.runQuery).not.toHaveBeenCalled();
+});
 it('只改变次来源也会重查，主来源数据不会沿用', async () => {
   useAnalysisStore.setState({
     dashboards: [

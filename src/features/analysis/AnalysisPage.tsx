@@ -246,7 +246,7 @@ function BoardWorkspace({
                   dashboard.filters,
                 );
               } catch (e) {
-                setImportError(String(e));
+                setImportError(e instanceof Error ? e.message : String(e));
                 return;
               }
               saveBoardTemplate({
@@ -308,7 +308,10 @@ function BoardWorkspace({
                 dashboard.filters,
               );
             } catch (e) {
-              setImportError('导出前请补全配置 · ' + String(e));
+              setImportError(
+                '导出前请补全配置 · ' +
+                  (e instanceof Error ? e.message : String(e)),
+              );
               return;
             }
             setImportError('');

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import Walkthrough from '@/features/guide/Walkthrough';
 import { navigation } from '@/features/office/routes';
 import { pageGuide, routesWithHelp } from '@/features/guide/topics';
 import { ChartView } from '@/features/analysis/ChartView';
@@ -31,6 +33,33 @@ describe('页面使用引导与图表选择', () => {
       pageGuide('/work/trace'),
     );
     expect(pageGuide('/orders').steps.flat().join('')).toContain('写入');
+  });
+  it('方向键按步骤前后切换，输入框和模态对话框保留键盘操作', () => {
+    const close = vi.fn();
+    const { container } = render(
+      <MemoryRouter>
+        <input aria-label="试填字段" />
+        <Walkthrough path="/work/charts" close={close} />
+      </MemoryRouter>,
+    );
+    const guide = screen.getByLabelText('分步引导');
+    expect(guide).toHaveTextContent('第 1 / 4 步');
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    expect(guide).toHaveTextContent('第 2 / 4 步');
+    fireEvent.keyDown(screen.getByLabelText('试填字段'), { key: 'ArrowRight' });
+    expect(guide).toHaveTextContent('第 2 / 4 步');
+    fireEvent.keyDown(screen.getByRole('button', { name: '上一步' }), {
+      key: 'ArrowLeft',
+    });
+    expect(guide).toHaveTextContent('第 1 / 4 步');
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    container.append(modal);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(close).not.toHaveBeenCalled();
+    modal.remove();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(close).toHaveBeenCalledOnce();
   });
   it('可以从常用入口搜索完整图形列表，再按用途筛选', () => {
     const choose = vi.fn();
