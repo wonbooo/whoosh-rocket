@@ -75,6 +75,7 @@ function normalizeWidget(widget: Widget): Widget {
 
 export interface BoardExport {
   pivot?: Dashboard['pivot'];
+  scenario?: Dashboard['scenario'];
   insight?: Dashboard['insight'];
   review?: Dashboard['review'];
   kind: 'whoosh-board';
@@ -104,6 +105,9 @@ export function boardExport(
     version: 1,
     name: dashboard.name,
     ...(dashboard.pivot ? { pivot: structuredClone(dashboard.pivot) } : {}),
+    ...(dashboard.scenario
+      ? { scenario: structuredClone(dashboard.scenario) }
+      : {}),
     ...(dashboard.insight ? { insight: { ...dashboard.insight } } : {}),
     ...(dashboard.review ? { review: dashboard.review } : {}),
     filters: dashboard.filters.map((filter) => ({ ...filter })),

@@ -1,4 +1,9 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState, useMemo } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
+import { sceneById } from '../scenarios/registry';
+import { scenarioPath, sections } from '../scenarios/sections';
+import { sources } from '../scenarios/sources';
+const ScenarioPreview = lazy(() => import('../scenarios/ScenarioPreview'));
 import { ArrowUpRight, Bookmark, Eye } from 'lucide-react';
 import {
   Dialog,
@@ -14,6 +19,16 @@ import { catalog, insightId } from './registry';
 import { Sample } from './InsightBoard';
 type Card = { id: string; name: string; description?: string };
 function details(id: string) {
+  const scene = sceneById(id);
+  if (scene)
+    return {
+      category: sections[scene.section][0],
+      role: sections[scene.section][2],
+      source: scene.sources
+        .map((k) => sources[k].label + '（' + sources[k].form + '）')
+        .join('、'),
+      rule: scene.purpose,
+    };
   const subject = insightId(id);
   if (subject) return catalog[subject];
   const supplier = id === 'supplier-performance';
@@ -110,19 +125,25 @@ export function TemplateCenter({
   items: Card[];
   start: (t: Card) => void;
 }) {
+  const inRouter = useInRouterContext();
+  const [page, flip] = useState(0);
   const [query, search] = useState(''),
     [section, set] = useState('全部'),
     [preview, view] = useState<Card>();
   const { templates, updated } = useOffice((s) => s.book);
+  const cards = useMemo(
+    () => items.map((t) => ({ ...t, meta: details(t.id) })),
+    [items],
+  );
   const categories = [
     '全部',
     '已收藏',
-    ...new Set(items.map((i) => details(i.id).category)),
+    ...new Set(cards.map((i) => i.meta.category)),
   ];
-  const visible = items.filter((t) => {
-    const d = details(t.id);
+  const visible = cards.filter((t) => {
+    const d = t.meta;
     return (
-      [t.name, t.description, d.source, d.role]
+      [t.name, t.description, d.source, d.role, d.category, d.rule]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()) &&
@@ -132,31 +153,78 @@ export function TemplateCenter({
           : d.category === section))
     );
   });
+  const size = 24;
+  const pages = Math.ceil(visible.length / size);
+  const current = Math.max(0, Math.min(page, pages - 1));
+  const scene = sceneById(preview?.id);
   const selected = insightId(preview?.id ?? '');
   return (
     <div className="wo-stack">
       <div className="wo-row spread">
         <div className="wo-row">
-          {categories.map((name) => (
+          {categories.slice(0, 2).map((name) => (
             <button
               key={name}
               className="wo-btn sm"
               aria-pressed={name === section}
-              onClick={() => set(name)}
+              onClick={() => {
+                set(name);
+                flip(0);
+              }}
             >
               {name}
             </button>
           ))}
+          <select
+            className="wo-field"
+            aria-label="模板业务分类"
+            value={section === '已收藏' ? '全部' : section}
+            onChange={(e) => {
+              set(e.target.value);
+              flip(0);
+            }}
+          >
+            <option value="全部">全部业务分类</option>
+            {categories.slice(2).map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+          <span className="wo-sub">{visible.length} 个模板</span>
+          {inRouter && (
+            <Link className="wo-btn link sm" to="/work/scenes">
+              按业务找场景
+            </Link>
+          )}
         </div>
         <SearchBox
           placeholder="搜索模板、表单或岗位"
           value={query}
-          onChange={search}
+          onChange={(s) => {
+            search(s);
+            flip(0);
+          }}
         />
       </div>
+      {pages > 1 && (
+        <div className="wo-row" aria-label="模板分页">
+          {Array.from({ length: pages }, (_, i) => (
+            <button
+              key={i}
+              type="button"
+              className="wo-btn sm"
+              aria-label={'模板第 ' + (i + 1) + ' 页'}
+              aria-pressed={current === i}
+              onClick={() => flip(i)}
+            >
+              {i + 1}
+            </button>
+          ))}
+          <span className="wo-sub">每页最多 {size} 个</span>
+        </div>
+      )}
       <div className="wo-grid">
-        {visible.map((t, index) => {
-          const meta = details(t.id),
+        {visible.slice(current * size, (current + 1) * size).map((t, index) => {
+          const meta = t.meta,
             starred = templates.includes(t.id);
           return (
             <article className="wo-selectable flex flex-col" key={t.id}>
@@ -196,6 +264,15 @@ export function TemplateCenter({
                       fill={starred ? 'currentColor' : 'none'}
                     />
                   </button>
+                  {inRouter && sceneById(t.id) && (
+                    <Link
+                      className="wo-btn sm link"
+                      to={scenarioPath(sceneById(t.id)!)}
+                      aria-label={'查看场景 ' + t.name}
+                    >
+                      查看
+                    </Link>
+                  )}
                   <button
                     className="wo-btn sm"
                     onClick={() => view(t)}
@@ -237,7 +314,11 @@ export function TemplateCenter({
                 使用此模板
                 <ArrowUpRight size={14} />
               </button>
-              {selected ? (
+              {scene ? (
+                <Suspense fallback={<p>正在生成虚构示例…</p>}>
+                  <ScenarioPreview id={scene.id} />
+                </Suspense>
+              ) : selected ? (
                 <Sample id={selected} />
               ) : (
                 <>

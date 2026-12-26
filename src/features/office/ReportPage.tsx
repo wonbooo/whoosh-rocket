@@ -1,3 +1,4 @@
+import BusinessBrief from '../scenarios/BusinessBrief';
 import { useEffect, useState, useRef } from 'react';
 import { ShareButton } from './ShareButton';
 import { Link } from 'react-router-dom';
@@ -198,6 +199,7 @@ export default function ReportPage() {
       }
     >
       {decision.dialog}
+      <BusinessBrief mode="report" />
       <Card title="选择报告" sub={contents[name]}>
         <fieldset className="wo-stack" disabled={!!busy}>
           <div className="wo-row">

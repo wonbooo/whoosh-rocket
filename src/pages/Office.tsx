@@ -10,6 +10,10 @@ import {
   insightTitle,
 } from '@/features/insights/registry';
 import { family, operationId } from '@/features/operations/catalog';
+const Business = lazy(() => import('@/features/scenarios/BusinessPage'));
+const ScenarioCatalog = lazy(
+  () => import('@/features/scenarios/ScenarioCatalog'),
+);
 const Operations = lazy(() => import('@/features/operations/OperationsPage'));
 const Guide = lazy(() => import('@/features/guide/GuidePage'));
 const Studio = lazy(() => import('@/features/analysis/ChartStudio'));
@@ -67,7 +71,8 @@ function Module({ tool, id }: { tool: string; id?: string }) {
   const sub = insightId(id ?? '');
   const ready = useOffice((s) => s.ready),
     prefs = useOffice((s) => s.book.prefs);
-  const params = new URLSearchParams(useLocation().search);
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
   if (tool === 'insight' && sub) {
     const options = defaultSettings(sub);
     const due = params.get('due');
@@ -119,6 +124,8 @@ function Module({ tool, id }: { tool: string; id?: string }) {
       </Page>
     );
   }
+  if (tool === 'business') return <Business id={id} />;
+  if (tool === 'scenes') return <ScenarioCatalog />;
   if (tool === 'guide') return <Guide />;
   if (tool === 'charts') return <Studio />;
   if (tool === 'templates') return <Templates templatesFirst />;
@@ -132,7 +139,10 @@ function Module({ tool, id }: { tool: string; id?: string }) {
   if (tool === 'ask') return <Ask />;
   if (tool === 'appearance') return <Appearance />;
   if (tool === 'screen') return <Screen />;
-  if (tool === 'pivot') return <Pivot />;
+  if (tool === 'pivot')
+    return (
+      <Pivot scene={params.get('scene')} requested={location.state?.scenario} />
+    );
   if (tool === 'find') return <Find />;
   if (['price', 'supplier', 'material'].includes(tool))
     return <Portrait tool={tool} />;

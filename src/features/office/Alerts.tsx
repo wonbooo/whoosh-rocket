@@ -1,3 +1,4 @@
+import BusinessBrief from '../scenarios/BusinessBrief';
 import { useMemo, useState } from 'react';
 import { ShareButton } from './ShareButton';
 import { Link } from 'react-router-dom';
@@ -182,6 +183,7 @@ export default function AlertsPage() {
       <Card>
         <SyncStatus />
       </Card>
+      <BusinessBrief mode="alerts" />
       <Preferences />
       <Card
         title={items.length + ' 条提醒'}
@@ -307,6 +309,7 @@ export function CalendarPage() {
       <Card>
         <SyncStatus />
       </Card>
+      <BusinessBrief key={start} mode="calendar" month={start} />
       <Card
         title={start.slice(0, 7) + ' · ' + month.length + ' 项'}
         action={

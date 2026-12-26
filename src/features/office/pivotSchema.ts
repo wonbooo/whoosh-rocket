@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { scenarioSchema } from '../scenarios/settings';
 import { insightSchema } from '../insights/registry';
 const field = z.string().min(1).max(220);
 export const calculations = {
@@ -15,6 +16,7 @@ export const calculations = {
 };
 const Source = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('excel') }),
+  z.object({ kind: z.literal('scenario'), options: scenarioSchema }),
   z.object({ kind: z.literal('live'), options: insightSchema }),
 ]);
 const measure = z.object({

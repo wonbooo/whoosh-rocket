@@ -1246,7 +1246,7 @@ describe('form options', () => {
   it('filters by chinese name or identifier', () => {
     expect(
       filterFormOptions(FORM_OPTIONS, '出库').map((option) => option.id),
-    ).toEqual(['SAL_OUTSTOCK', 'STK_MisDelivery']);
+    ).toEqual(['SAL_OUTSTOCK', 'STK_MisDelivery', 'STK_OutStockApply']);
     expect(
       filterFormOptions(FORM_OPTIONS, 'pur_req').map((option) => option.id),
     ).toEqual(['PUR_Requisition']);

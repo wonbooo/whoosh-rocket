@@ -22,6 +22,11 @@ import {
 import { ChartView } from '../analysis/ChartView';
 import { boardPalette, columnHeaders } from '../analysis/chartPresentation';
 import { SupplierReview } from '../analysis/SupplierReview';
+import { SearchBox } from './Common';
+import { SceneResults } from '../scenarios/SceneResults';
+import { readScenario } from '../scenarios/run';
+import { demoRun } from '../scenarios/demo';
+import { sceneById, searchable } from '../scenarios/registry';
 import { sampleData } from '../insights/sample';
 import { Results } from '../insights/InsightBoard';
 import { readData } from '../insights/read';
@@ -46,6 +51,11 @@ type WidgetData = {
 };
 async function getSlide(s: Slide, day: string, signal: AbortSignal) {
   const { dashboard, datasets, demo } = s;
+  const scenario = dashboard.scenario
+    ? demo
+      ? demoRun(dashboard.scenario, day)
+      : await readScenario(dashboard.scenario, signal)
+    : undefined;
   const info = dashboard.insight;
   const summary = info
     ? demo
@@ -84,7 +94,7 @@ async function getSlide(s: Slide, day: string, signal: AbortSignal) {
     widgets.push({ widget, dataset, result });
   }
   signal.throwIfAborted();
-  return { summary, widgets, at: Date.now(), pivot };
+  return { summary, widgets, at: Date.now(), pivot, scenario };
 }
 function Viewer({
   slide,
@@ -241,6 +251,15 @@ function Viewer({
         {!state && busy && <p className="wo-empty">正在读取本屏的全部数据…</p>}
         {state && (
           <>
+            {state.scenario && d.scenario && (
+              <SceneResults
+                key={state.at}
+                scene={sceneById(d.scenario.id)!}
+                run={state.scenario}
+                view={d.scenario}
+                compact
+              />
+            )}
             {state.summary && d.insight && (
               <Results
                 key={state.at}
@@ -311,6 +330,8 @@ function Configure() {
     datasets = useAnalysisStore((s) => s.datasets);
   const pref = useOffice((s) => s.book.screen),
     [opts, change] = useState(pref ?? defaults);
+  const [search, find] = useState(''),
+    [selectedOnly, filter] = useState(false);
   const [hidden, set] = useState(document.hidden),
     [playlist, start] = useState<Slide[]>([]),
     [i, choose] = useState(0),
@@ -337,7 +358,11 @@ function Configure() {
   );
   const selected = opts.ids.flatMap((id) => slides.filter((s) => s.id === id));
   const demo = selected
-    .filter((s) => s.dashboard.insight && s.id.startsWith('builtin-'))
+    .filter(
+      (s) =>
+        (s.dashboard.insight || s.dashboard.scenario) &&
+        s.id.startsWith('builtin-'),
+    )
     .map((s) => ({ ...s, demo: true }));
   const active = playlist.length > 0;
   const move = useCallback(
@@ -481,55 +506,83 @@ function Configure() {
       </Card>
       <Card
         title={'已选 ' + selected.length + ' 块看板'}
-        sub="需要现场上传 Excel 的透视表无法自动刷新，请在透视表页面打开。演示模式仅播放勾选的 12 种业务分析模板。"
+        sub="需要现场上传 Excel 的透视表无法自动刷新，请在透视表页面打开。演示模式只播放勾选的内置业务分析和场景示例。"
         action={
-          <button
-            className="wo-btn"
-            onClick={() => change({ ...opts, ids: [] })}
-          >
-            清空选择
-          </button>
+          <div className="wo-row">
+            <SearchBox
+              placeholder="看板、场景或表单"
+              value={search}
+              onChange={find}
+            />
+            <button
+              className="wo-btn"
+              aria-pressed={selectedOnly}
+              onClick={() => filter(!selectedOnly)}
+            >
+              只看已选
+            </button>
+            <button
+              className="wo-btn"
+              onClick={() => change({ ...opts, ids: [] })}
+            >
+              清空选择
+            </button>
+          </div>
         }
       >
         <div className="wo-grid">
-          {slides.map((s) => {
-            const d = s.dashboard,
-              local =
-                d.pivot &&
-                (d.pivot.left.kind === 'excel' ||
-                  d.pivot.right?.kind === 'excel'),
-              empty = !d.widgets.length && !d.insight && !d.review && !d.pivot;
-            return (
-              <label key={s.id} className="wo-kpi wo-row cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={!!local || empty}
-                  checked={opts.ids.includes(s.id)}
-                  onChange={() =>
-                    change({
-                      ...opts,
-                      ids: toggle(opts.ids.slice().reverse(), s.id).reverse(),
-                    })
-                  }
-                />
-                <span className="flex-1">
-                  {d.name}{' '}
-                  <small className="wo-sub">
-                    {local
-                      ? '需选文件'
-                      : empty
-                        ? '空看板'
-                        : s.id.startsWith('builtin-')
-                          ? '内置'
-                          : '我的'}
-                  </small>
-                </span>
-                {opts.ids.includes(s.id) && (
-                  <span className="wo-badge">{selected.indexOf(s) + 1}</span>
-                )}
-              </label>
-            );
-          })}
+          {slides
+            .filter((s) => {
+              if (selectedOnly && !opts.ids.includes(s.id)) return false;
+              const text = search.trim().toLowerCase();
+              if (!text || s.dashboard.name.toLowerCase().includes(text))
+                return true;
+              const spec = sceneById(s.dashboard.scenario?.id);
+              return spec && searchable(spec).includes(text);
+            })
+            .map((s) => {
+              const d = s.dashboard,
+                local =
+                  d.pivot &&
+                  (d.pivot.left.kind === 'excel' ||
+                    d.pivot.right?.kind === 'excel'),
+                empty =
+                  !d.widgets.length &&
+                  !d.insight &&
+                  !d.scenario &&
+                  !d.review &&
+                  !d.pivot;
+              return (
+                <label key={s.id} className="wo-kpi wo-row cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!!local || empty}
+                    checked={opts.ids.includes(s.id)}
+                    onChange={() =>
+                      change({
+                        ...opts,
+                        ids: toggle(opts.ids.slice().reverse(), s.id).reverse(),
+                      })
+                    }
+                  />
+                  <span className="flex-1">
+                    {d.name}{' '}
+                    <small className="wo-sub">
+                      {local
+                        ? '需选文件'
+                        : empty
+                          ? '空看板'
+                          : s.id.startsWith('builtin-')
+                            ? '内置'
+                            : '我的'}
+                    </small>
+                  </span>
+                  {opts.ids.includes(s.id) && (
+                    <span className="wo-badge">{selected.indexOf(s) + 1}</span>
+                  )}
+                </label>
+              );
+            })}
         </div>
       </Card>
     </Page>

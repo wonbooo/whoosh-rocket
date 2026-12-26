@@ -1,9 +1,13 @@
+import { sceneGrid } from '../scenarios/pivot';
+import { readScenario } from '../scenarios/run';
 import type { Grid } from './workbooks';
 import type { Pivot, SourceSpec } from './pivotSchema';
 import { readData } from '../insights/read';
 import { dataGrid, joinGrids, makePivot } from './pivot';
 export async function readGrid(source: SourceSpec, signal: AbortSignal) {
   if (source.kind === 'excel') throw new Error('需手动选择 Excel');
+  if (source.kind === 'scenario')
+    return sceneGrid(await readScenario(source.options, signal));
   const data = await readData(source.options, signal);
   return {
     grid: dataGrid(data),

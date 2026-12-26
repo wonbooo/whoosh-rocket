@@ -101,6 +101,7 @@ export interface Widget {
 
 export interface Dashboard {
   pivot?: import('../office/pivotSchema').Pivot;
+  scenario?: import('../scenarios/settings').ScenarioSettings;
   insight?: import('../insights/registry').InsightSettings;
   review?: 'supplier';
   id: string;
@@ -111,6 +112,7 @@ export interface Dashboard {
 
 export interface SavedBoardTemplate {
   pivot?: Dashboard['pivot'];
+  scenario?: Dashboard['scenario'];
   insight?: Dashboard['insight'];
   review?: 'supplier';
   id: string;

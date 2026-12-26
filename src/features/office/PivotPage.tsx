@@ -1,3 +1,6 @@
+import { scenePivot } from '../scenarios/pivot';
+import { sceneById } from '../scenarios/registry';
+import { scenarioSchema } from '../scenarios/settings';
 import { SheetSwitch } from '../sheets/SheetSwitch';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -371,11 +374,31 @@ const initial: Pivot = {
     },
   ],
 };
-export default function PivotPage({ dashboard }: { dashboard?: Dashboard }) {
-  const [o, set] = useState(dashboard?.pivot ?? blankPivot()),
+export default function PivotPage({
+  dashboard,
+  scene,
+  requested,
+}: {
+  dashboard?: Dashboard;
+  scene?: string | null;
+  requested?: unknown;
+}) {
+  const focus = sceneById(scene);
+  const [o, set] = useState(() => {
+      if (dashboard?.pivot) return dashboard.pivot;
+      if (!focus) return blankPivot();
+      const opts = scenarioSchema.safeParse(requested);
+      return scenePivot(
+        opts.success && opts.data.id === focus.id
+          ? opts.data
+          : { id: focus.id },
+      );
+    }),
     [a, left] = useState<Grid>(),
     [b, right] = useState<Grid>();
-  const [name, rename] = useState(dashboard?.name ?? '我的数据透视表'),
+  const [name, rename] = useState(
+      dashboard?.name ?? (focus ? focus.name + '透视表' : '我的数据透视表'),
+    ),
     [saved, store] = useState(''),
     [baseline, remember] = useState(JSON.stringify(o));
   const [minimized, hide] = useState(false);
@@ -408,6 +431,7 @@ export default function PivotPage({ dashboard }: { dashboard?: Dashboard }) {
   const [notice, warn] = useState('');
   const allLive =
     dashboard?.pivot?.left.kind === 'live' &&
+    dashboard.pivot.right?.kind !== 'scenario' &&
     dashboard.pivot.right?.kind !== 'excel';
   useEffect(() => {
     if (!dashboard?.pivot || !allLive) return;
@@ -472,7 +496,7 @@ export default function PivotPage({ dashboard }: { dashboard?: Dashboard }) {
           )}
         </div>
         <div className="wo-row">
-          {!a && !dashboard && (
+          {!a && !dashboard && o.left.kind !== 'scenario' && (
             <button
               className="wo-btn"
               onClick={() => {
@@ -507,6 +531,11 @@ export default function PivotPage({ dashboard }: { dashboard?: Dashboard }) {
       </div>
       <Notice>{error}</Notice>
       <Notice tone="info">{notice}</Notice>
+      {grid?.demo && (
+        <Notice tone="info">
+          当前使用虚构场景数据，仅用于试算。看板只保存配置，不保存示例行。
+        </Notice>
+      )}
       {a === sample && (
         <Notice tone="info">
           当前使用虚构采购数据。只保存配置，不会将示例当成实际数据。
@@ -520,7 +549,22 @@ export default function PivotPage({ dashboard }: { dashboard?: Dashboard }) {
               grid={a}
               spec={o.left}
               load={left}
-              change={(v) => edit({ left: v })}
+              change={(v) => {
+                if (
+                  v.kind === 'scenario' &&
+                  !o.right &&
+                  (o.left.kind !== 'scenario' ||
+                    o.left.options.id !== v.options.id)
+                )
+                  edit(scenePivot(v.options));
+                else if (
+                  v.kind !== 'scenario' &&
+                  o.left.kind === 'scenario' &&
+                  !o.right
+                )
+                  edit({ ...blankPivot(), left: v });
+                else edit({ left: v });
+              }}
             />
             {o.right && (
               <Source
@@ -579,7 +623,7 @@ export default function PivotPage({ dashboard }: { dashboard?: Dashboard }) {
       <Notice>{merged?.error || content?.error}</Notice>
       {grid && content?.matrix && (
         <PivotDisplay
-          title={dashboard?.name ?? name}
+          title={(grid.demo ? '虚构示例 · ' : '') + (dashboard?.name ?? name)}
           o={o}
           edit={edit}
           grid={grid}

@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect } from 'react';
+import { findScenes } from '../scenarios/find';
+import { scenarioPath } from '../scenarios/sections';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Sparkles, ArrowRight } from 'lucide-react';
 import { useBusinessDay } from '@/lib/useBusinessDay';
@@ -61,6 +63,7 @@ export default function AskPage() {
   const online = useKingdeeStore((s) => !!s.sessionId),
     day = useBusinessDay(),
     plans = useOffice((s) => s.book.plans);
+  const suggestions = useMemo(() => findScenes(q), [q]);
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => controller.current?.abort(), []);
   function reset() {
@@ -80,7 +83,15 @@ export default function AskPage() {
     type(query);
     reset();
     set(undefined);
-    void run('识别', () => plan(planQuestion(query, day), '本地识别'));
+    void run('识别', () => {
+      const matches = findScenes(query);
+      if (matches[0] && query.includes(matches[0].name)) return;
+      try {
+        plan(planQuestion(query, day), '本地识别');
+      } catch (e) {
+        if (!matches.length) throw e;
+      }
+    });
   }
   async function execute(demo = false) {
     if (!o) return;
@@ -192,6 +203,26 @@ export default function AskPage() {
             </div>
           </details>
         </form>
+        {!!suggestions.length && (
+          <div className="wo-stack mt-3 sc-divider">
+            <div className="wo-sub">
+              本机匹配的业务场景 · 点击后确认查询范围，问题内容不会随链接传递。
+            </div>
+            <div className="wo-row">
+              {suggestions.map((s) => (
+                <Link
+                  key={s.id}
+                  className="wo-btn sm"
+                  to={scenarioPath(s)}
+                  title={s.purpose}
+                >
+                  {s.name}
+                  <ArrowRight size={13} />
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
       </Card>
       <Notice>{error}</Notice>
       {o && (

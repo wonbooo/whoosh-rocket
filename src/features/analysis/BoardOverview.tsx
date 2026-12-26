@@ -1,5 +1,7 @@
 import { Link, useInRouterContext } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense } from 'react';
+import { sceneById } from '../scenarios/registry';
 import { TemplateCenter } from '../insights/TemplateCenter';
 import { Precheck } from '../insights/MappingPanel';
 import { editOffice, toggle, useOffice, touch } from '../office/book';
@@ -29,6 +31,11 @@ function readFileText(file: Blob): Promise<string> {
   });
 }
 
+const ScenarioCheck = lazy(() =>
+  import('../scenarios/ScenarioPreview').then((m) => ({
+    default: m.ScenarioCheck,
+  })),
+);
 export function Overview({
   templatesFirst,
   dashboards,
@@ -260,17 +267,23 @@ export function Overview({
                   >
                     <div className="text-sm font-medium">{dashboard.name}</div>
                     <div className="text-xs" style={muted}>
-                      {dashboard.insight
-                        ? '业务分析'
-                        : dashboard.pivot
-                          ? '数据透视表'
-                          : ''}
-                      {(dashboard.insight || dashboard.pivot) &&
+                      {dashboard.scenario
+                        ? '业务场景'
+                        : dashboard.insight
+                          ? '业务分析'
+                          : dashboard.pivot
+                            ? '数据透视表'
+                            : ''}
+                      {(dashboard.scenario ||
+                        dashboard.insight ||
+                        dashboard.pivot) &&
                       dashboard.widgets.length > 0
                         ? ' · '
                         : ''}
                       {dashboard.widgets.length ||
-                      (!dashboard.insight && !dashboard.pivot)
+                      (!dashboard.scenario &&
+                        !dashboard.insight &&
+                        !dashboard.pivot)
                         ? dashboard.widgets.length + ' 个图表'
                         : ''}
                     </div>
@@ -380,7 +393,17 @@ export function Overview({
               为「{pendingTemplate?.name ?? ''}」填写一个看板名称
             </DialogDescription>
           </DialogHeader>
-          {pendingTemplate && <Precheck id={pendingTemplate.id} />}
+          {pendingTemplate &&
+            (sceneById(pendingTemplate.id) ? (
+              <Suspense fallback={null}>
+                <ScenarioCheck
+                  key={pendingTemplate.id}
+                  id={pendingTemplate.id}
+                />
+              </Suspense>
+            ) : (
+              <Precheck id={pendingTemplate.id} />
+            ))}
           <label className="flex flex-col gap-1.5 text-sm">
             看板名称
             <Input

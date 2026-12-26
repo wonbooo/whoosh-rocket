@@ -4,15 +4,15 @@ import { assertGeneration, useKingdeeStore } from '@/store/useKingdeeStore';
 import { verifyTemplate } from '../analysis/validation';
 export async function saveBoard(
   name: string,
-  extra: Pick<Dashboard, 'insight' | 'pivot'>,
+  extra: Pick<Dashboard, 'insight' | 'pivot' | 'scenario'>,
   old?: Dashboard,
 ) {
   const state = useAnalysisStore.getState();
   const { generation, sessionId } = useKingdeeStore.getState();
   if (['loading', 'damaged', 'failed'].includes(state.status) || state.draft)
     throw new Error('看板处于编辑、加载或异常状态，请先在数据分析中处理');
-  if (!name.trim() || name.length > 80)
-    throw new Error('请填写 1 至 80 字的看板名称');
+  if (!name.trim() || name.trim().length > (old ? 256 : 150))
+    throw new Error('请填写 1 至 ' + (old ? 256 : 150) + ' 字的看板名称');
   if (
     state.dashboards.some(
       (b) =>

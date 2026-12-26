@@ -90,6 +90,8 @@ export function compareBoards(old: BoardExport, next: BoardExport) {
         ' 项',
     );
   if (!equivalent(old.pivot, next.pivot)) changes.push('透视表配置变化');
+  if (!equivalent(old.scenario, next.scenario))
+    changes.push('业务场景、分组或查询范围变化');
   if (!equivalent(old.insight, next.insight))
     changes.push('业务分析范围或阈值变化');
   if (old.review !== next.review) changes.push('供应商评价设置变化');

@@ -1,3 +1,4 @@
+import { scenarios } from '../scenarios/registry';
 import { templates as insightTemplates } from '../insights/registry';
 import { approved, openOrder } from './sourceRules';
 import type {
@@ -29,6 +30,7 @@ interface DatasetSpec {
   sources?: string[];
 }
 export interface BoardTemplate {
+  scenario?: Dashboard['scenario'];
   insight?: Dashboard['insight'];
   id: string;
   name: string;
@@ -323,6 +325,13 @@ export const BOARD_TEMPLATES: BoardTemplate[] = [
 export const ALL_TEMPLATES: BoardTemplate[] = [
   ...BOARD_TEMPLATES,
   ...insightTemplates,
+  ...scenarios.map(({ id, name, purpose }) => ({
+    id,
+    name,
+    description: purpose,
+    scenario: { id },
+    build: () => ({ datasets: [] }),
+  })),
 ];
 export function templateSpans(templateId: string) {
   return (specs.get(templateId) ?? []).map((s) => s.span ?? 6);
@@ -367,6 +376,9 @@ export function instantiateTemplate(
   return {
     datasets: copies,
     dashboard: {
+      ...(template.scenario
+        ? { scenario: structuredClone(template.scenario) }
+        : {}),
       ...(template.insight ? { insight: { ...template.insight } } : {}),
       ...(template.id === 'supplier-performance'
         ? { review: 'supplier' as const }
@@ -421,6 +433,7 @@ function instantiateBoard(
     dashboard: {
       id: dashboardId,
       ...(board.pivot ? { pivot: structuredClone(board.pivot) } : {}),
+      ...(board.scenario ? { scenario: structuredClone(board.scenario) } : {}),
       ...(board.insight ? { insight: { ...board.insight } } : {}),
       ...(board.review ? { review: board.review } : {}),
       name,

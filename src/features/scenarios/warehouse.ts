@@ -1,0 +1,177 @@
+import {
+  auxiliary,
+  bill,
+  businessType,
+  code,
+  day,
+  goods,
+  material,
+  num,
+  ref,
+  shop,
+  stock,
+  syncJst,
+  syncWms,
+  text,
+  transaction,
+} from './source';
+const org = 'FStockOrgId';
+const bridge = { ...syncJst, ...syncWms };
+const flow = {
+  ...bridge,
+  ...transaction,
+  shop,
+  source: text('FSrcBillNo', '源单编号'),
+  businessType,
+};
+const route = {
+  ...goods,
+  origin: ref('FSrcStockID', '调出仓库'),
+  destination: ref('FDestStockID', '调入仓库'),
+  source: text('FSrcBillNo', '源单编号'),
+  lot: code('FLot', '调出批号'),
+  until: day('FExpiryDate', '有效期至'),
+};
+const tally = {
+  ...transaction,
+  book: num('FAcctQty', '账存数量'),
+  actual: num('FCountQty', '盘点数量'),
+};
+const gain = num('FGainQty', '盘盈数量'),
+  loss = num('FLossQty', '盘亏数量');
+const change = {
+  ...transaction,
+  qty: num('FConvertQty', '转换数量'),
+  state: ref('FStockStatus', '库存状态'),
+};
+export const warehouse = {
+  stock: bill(
+    'STK_Inventory',
+    '即时库存',
+    org,
+    undefined,
+    {
+      ...transaction,
+      owner: code('FOwnerId', '货主'),
+      state: ref('FStockStatusId', '库存状态'),
+      unit: code('FBaseUnitId', '基本单位'),
+      qty: num('FBaseQty', '基本库存'),
+      locked: num('FBaseLockQty', '基本预留量'),
+      available: num('FBaseAVBQty', '来源可用量'),
+      made: day('FProduceDate', '生产日期'),
+      until: day('FExpiryDate', '有效期至'),
+    },
+    { mode: 'inventory', date: undefined, dateLabel: undefined },
+  ),
+  miscOut: bill('STK_MisDelivery', '其他出库单', org, 'FEntity', {
+    ...flow,
+    qty: num('FQty', '实发数量'),
+    reason: auxiliary('@出库原因', '出库原因', 'FBillHead'),
+  }),
+  miscIn: bill('STK_MISCELLANEOUS', '其他入库单', org, 'FEntity', {
+    ...flow,
+    qty: num('FQty', '实收数量'),
+    due: day('@预计入库日期', '预计入库日期', 'FEntity'),
+  }),
+  moveRequest: bill('STK_TRANSFERAPPLY', '调拨申请单', 'FAppOrgID', 'FEntity', {
+    ...goods,
+    warehouse: stock,
+    qty: num('FQty', '申请数量'),
+  }),
+  direct: bill('STK_TransferDirect', '直接调拨单', org, 'FBillEntry', {
+    ...route,
+    ...syncJst,
+    shop,
+    qty: num('FQty', '调拨数量'),
+    outOrg: ref('FStockOutOrgId', '调出组织'),
+  }),
+  moveIn: bill('STK_TRANSFERIN', '分步式调入单', org, 'FSTKTRSINENTRY', {
+    ...route,
+    ...bridge,
+    qty: num('FQty', '调入数量'),
+    loss: num('FPathLossQty', '途损数量'),
+  }),
+  moveOut: bill('STK_TRANSFEROUT', '分步式调出单', org, 'FSTKTRSOUTENTRY', {
+    ...route,
+    ...bridge,
+    qty: num('FQty', '调出数量'),
+    joined: num('FReceiveQty', '调入关联数量'),
+    loss: num('FJoinPathLossQty', '途损关联数量'),
+  }),
+  count: bill(
+    'STK_StockCountInput',
+    '盘点作业',
+    org,
+    'FBillEntry',
+    {
+      ...tally,
+      gain,
+      loss,
+      state: ref('FStockStatusId', '库存状态'),
+      plan: text('FSchemeNo', '盘点来源编码'),
+    },
+    { mode: 'register' },
+  ),
+  gain: bill('STK_StockCountGain', '盘盈单', org, 'FBillEntry', {
+    ...tally,
+    gain,
+    qty: gain,
+  }),
+  loss: bill('STK_StockCountLoss', '盘亏单', org, 'FBillEntry', {
+    ...tally,
+    loss,
+    qty: loss,
+  }),
+  assemble: bill('STK_AssembledApp', '组装拆卸单', org, 'FEntity', {
+    ...transaction,
+    ...bridge,
+    businessType,
+    qty: num('FQty', '主件数量'),
+  }),
+  component: bill(
+    'STK_AssembledApp',
+    '组装拆卸单 · 子件',
+    org,
+    'FSubEntity',
+    {
+      parent: material,
+      item: ref('FMaterialIDSETY', '子件'),
+      unit: code('FUnitIDSETY', '子件单位'),
+      qty: num('FQtySETY', '子件数量'),
+      warehouse: ref('FStockIDSETY', '子件仓库'),
+      businessType,
+    },
+    { detail: true },
+  ),
+  stockChange: bill('STK_StockConvert', '形态转换单', org, 'FEntity', change),
+  statusChange: bill(
+    'STK_StatusConvert',
+    '库存状态转换单',
+    org,
+    'FEntity',
+    change,
+  ),
+  locked: bill(
+    'STK_LockStock',
+    '锁库记录',
+    org,
+    undefined,
+    { ...transaction, qty: num('FLockQty', '锁库数量') },
+    { mode: 'lock', date: undefined, dateLabel: undefined },
+  ),
+  issueRequest: bill(
+    'STK_OutStockApply',
+    '出库申请单',
+    org,
+    'FEntity',
+    {
+      ...transaction,
+      shop,
+      unit: code('FBaseUnitId', '基本单位'),
+      qty: num('FBaseQty', '申请数量（基本）'),
+      out: num('FTotalBaseQty', '累计出库（基本）'),
+      closed: text('FCloseStatus', '关闭状态'),
+    },
+    { dateLabel: '申请日期' },
+  ),
+};

@@ -123,9 +123,14 @@ export default function ReviewPage() {
       title="账套核对"
       sub="按登录组织抽查模板字段、重复分录和关键数量。结果只在当前页保留，抽查不能代表整本账套。"
       action={
-        <Link className="wo-btn" to="/work/templates">
-          打开模板中心
-        </Link>
+        <div className="wo-row">
+          <Link className="wo-btn" to="/work/scenes?tab=coverage">
+            核对场景表单
+          </Link>
+          <Link className="wo-btn" to="/work/templates">
+            打开模板中心
+          </Link>
+        </div>
       }
     >
       <ReadOnlyCard />

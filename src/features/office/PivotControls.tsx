@@ -9,6 +9,18 @@ import {
   catalog,
   type Subject,
 } from '../insights/registry';
+import { businessSections, sceneById } from '../scenarios/registry';
+import { demoRun } from '../scenarios/demo';
+import { sceneGrid } from '../scenarios/pivot';
+import {
+  dated,
+  periods,
+  scenarioSchema,
+  scopeText,
+  type ScenarioSettings,
+} from '../scenarios/settings';
+import { businessDay } from '@/lib/businessDate';
+import { move } from '../insights/dates';
 import { readGrid } from './pivotLive';
 import type { Grid } from './workbooks';
 import {
@@ -42,6 +54,12 @@ export function Source({
     setError('');
     change(s);
   };
+  const scene =
+    spec.kind === 'scenario' ? sceneById(spec.options.id) : undefined;
+  const changeScene = (patch: Partial<ScenarioSettings>) => {
+    if (spec.kind === 'scenario')
+      edit({ kind: 'scenario', options: { ...spec.options, ...patch } });
+  };
   return (
     <Card
       title={side === 'left' ? '主表' : '关联表'}
@@ -67,10 +85,12 @@ export function Source({
             edit(
               e.target.value === 'excel'
                 ? { kind: 'excel' }
-                : {
-                    kind: 'live',
-                    options: defaultSettings(e.target.value as Subject),
-                  },
+                : sceneById(e.target.value)
+                  ? { kind: 'scenario', options: { id: e.target.value } }
+                  : {
+                      kind: 'live',
+                      options: defaultSettings(e.target.value as Subject),
+                    },
             )
           }
         >
@@ -79,6 +99,15 @@ export function Source({
             <option value={id} key={id}>
               {catalog[id].name} · {catalog[id].source}
             </option>
+          ))}
+          {businessSections.map((group) => (
+            <optgroup key={group.id} label={group.title}>
+              {group.scenes.map((x) => (
+                <option value={x.id} key={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
         {spec.kind === 'excel' ? (
@@ -93,6 +122,11 @@ export function Source({
                 set('');
                 const c = new AbortController();
                 controller.current = c;
+                if (
+                  spec.kind === 'scenario' &&
+                  !scenarioSchema.safeParse(spec.options).success
+                )
+                  throw new Error('请核对业务日期范围，单次最多 366 天');
                 const data = await readGrid(spec, c.signal);
                 c.signal.throwIfAborted();
                 load(data.grid);
@@ -104,6 +138,97 @@ export function Source({
           </button>
         )}
       </div>
+      {spec.kind === 'scenario' && scene && (
+        <div className="wo-stack">
+          <div className="wo-row">
+            {dated(scene) && (
+              <label className="wo-label">
+                日期范围
+                <select
+                  className="wo-field"
+                  value={spec.options.period ?? 'last30'}
+                  onChange={(e) => {
+                    const period = e.target.value as ScenarioSettings['period'];
+                    const today = businessDay();
+                    changeScene({
+                      period,
+                      start: period === 'custom' ? move(today, -29) : undefined,
+                      end: period === 'custom' ? today : undefined,
+                    });
+                  }}
+                >
+                  {Object.entries(periods).map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {dated(scene) && spec.options.period === 'custom' && (
+              <>
+                <input
+                  type="date"
+                  aria-label="开始日期"
+                  className="wo-field"
+                  value={spec.options.start ?? ''}
+                  onChange={(e) => changeScene({ start: e.target.value })}
+                />
+                <input
+                  type="date"
+                  aria-label="结束日期"
+                  className="wo-field"
+                  value={spec.options.end ?? ''}
+                  onChange={(e) => changeScene({ end: e.target.value })}
+                />
+              </>
+            )}
+            {scene.check?.calculated?.includes('天') && (
+              <label className="wo-label">
+                观察天数
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={spec.options.horizon ?? 30}
+                  className="wo-field"
+                  onChange={(e) =>
+                    changeScene({ horizon: Number(e.target.value) })
+                  }
+                />
+              </label>
+            )}
+            <button
+              className="wo-btn sm"
+              aria-pressed={!!spec.options.only}
+              onClick={() => changeScene({ only: !spec.options.only })}
+            >
+              只看关注
+            </button>
+            <button
+              className="wo-btn sm"
+              disabled={!!busy}
+              onClick={() =>
+                run('示例', () => {
+                  load();
+                  set('');
+                  const parsed = scenarioSchema.safeParse(spec.options);
+                  if (!parsed.success)
+                    throw new Error(parsed.error.issues[0].message);
+                  const result = sceneGrid(demoRun(parsed.data));
+                  load(result.grid);
+                  set(result.notes);
+                })
+              }
+            >
+              试用场景示例
+            </button>
+          </div>
+          <p className="wo-sub">
+            {scopeText(scene)} · {scene.purpose}
+          </p>
+        </div>
+      )}
       {spec.kind === 'live' && (
         <SettingsFields
           value={spec.options}

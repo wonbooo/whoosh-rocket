@@ -1,3 +1,4 @@
+import { sections, sectionIds, sectionPath } from '../scenarios/sections';
 import { navigation } from '../office/routes';
 import { shortcuts } from '@/lib/platform';
 
@@ -54,6 +55,59 @@ const lookup = (title: string, text: string) =>
     details,
   );
 const topics: Record<string, Topic> = {
+  '/work/scenes': intro(
+    '按业务主题找场景，或逐张核对当前组织能读取的来源。',
+    [
+      '查找业务',
+      '搜索单据名、岗位和表单编码。书签收藏与模板中心共用。',
+      '@fields',
+    ],
+    [
+      '按流程查找',
+      '从任一步进入，按业务顺序跨菜单定位下一张单据。每一步分别查询。',
+      '按流程查找',
+    ],
+    [
+      '检查表单覆盖',
+      '连接后切到「表单覆盖」，手动核对全部或筛选结果。未见记录和查询失败会分开显示。',
+      '表单覆盖',
+    ],
+    [
+      '核对取数口径',
+      '有样本不等于满足日期和审核条件。打开对应场景后再查看原单。',
+      '浏览场景',
+    ],
+  ),
+  ...Object.fromEntries(
+    sectionIds.map((id) => [
+      sectionPath(id),
+      intro(
+        sections[id][1],
+        [
+          '选择核对任务',
+          '切换同一主题下的场景，用虚构示例熟悉分组、指标和字段。',
+          '查看示例',
+        ],
+        [
+          '只读查询当前组织',
+          '确认日期范围和所选组织。查询失败时先进入表单覆盖核对权限和字段。',
+          '查询当前组织',
+        ],
+        [
+          '从分组回到明细',
+          '点图表或右侧分组查看原单。分开统计不同单位和币别，可将需跟进的行转成本机待办草稿。',
+          '@result',
+        ],
+        [
+          '保存场景',
+          '另存为看板只保存设置。需要当前明细时请导出 Excel。',
+          '另存为看板',
+        ],
+        output,
+      ),
+    ]),
+  ),
+
   '/': intro(
     '找到常用功能，完成第一次离线练习。',
     [

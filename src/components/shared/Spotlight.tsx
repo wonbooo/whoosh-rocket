@@ -39,10 +39,46 @@ export function Spotlight({ close }: { close: () => void }) {
       unsub?.();
     };
   }, [scope]);
+  const [sceneLinks, fill] = useState<string[][]>([]);
+  useEffect(() => {
+    let live = true;
+    void Promise.all([
+      import('@/features/scenarios/registry'),
+      import('@/features/scenarios/sections'),
+      import('@/features/scenarios/flows'),
+    ])
+      .then(
+        ([
+          { scenarios, searchable },
+          { scenarioPath, sections },
+          { workflows, workflowLink },
+        ]) => {
+          if (live)
+            fill([
+              ...workflows.map((x) => [
+                x.title,
+                workflowLink(x),
+                '流程 · ' + x.team,
+              ]),
+              ...scenarios.map((x) => [
+                x.name,
+                scenarioPath(x),
+                '场景 · ' + sections[x.section][0],
+                searchable(x),
+              ]),
+            ]);
+        },
+      )
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const term = q.trim().toLowerCase();
   const rows = [
     ...navigation.map((i) => [i.label, i.to, '功能']),
     ...subjects.map((s) => [catalog[s].name, '/work/insight/' + s, '内置分析']),
+    ...sceneLinks,
     ...boards.map((b) => [
       b.name,
       '/analysis/board?board=' + encodeURIComponent(b.id),
@@ -75,6 +111,15 @@ export function Spotlight({ close }: { close: () => void }) {
     }
   const matches = rows
     .filter((r) => r.join(' ').toLowerCase().includes(term))
+    .sort((a, b) => {
+      const score = (label: string) =>
+        label.toLowerCase() === term
+          ? 0
+          : label.toLowerCase().includes(term)
+            ? 1
+            : 2;
+      return score(a[0]) - score(b[0]);
+    })
     .slice(0, 36);
   if (term)
     matches.unshift([

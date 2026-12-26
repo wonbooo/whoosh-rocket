@@ -38,13 +38,36 @@ import {
   ShieldAlert,
   ChartCandlestick,
   Network,
+  BookOpenCheck,
+  LandPlot,
+  FolderCheck,
+  Tags,
+  ShoppingBag,
+  Truck,
+  Store,
+  ArrowLeftRight,
+  PackageCheck,
+  ClipboardCheck,
+  Factory,
+  FlaskConical,
+  Component,
+  ReceiptText,
+  Wallet,
+  Coins,
+  BookMarked,
+  Link2,
+  LibraryBig,
+  PanelsTopLeft,
   type LucideIcon,
 } from 'lucide-react';
+import { sections, sectionPath, type Section } from '../scenarios/sections';
 import { operations } from '../operations/catalog';
 export type RouteItem = { to: string; label: string; icon: LucideIcon };
 function item(to: string, label: string, icon: LucideIcon) {
   return { to, label, icon };
 }
+const business = (id: Section, icon: LucideIcon) =>
+  item(sectionPath(id), sections[id][0], icon);
 export const groups: { name: string; links: RouteItem[] }[] = [
   { name: '', links: [item('/', '工作台', Rocket)] },
   {
@@ -55,6 +78,8 @@ export const groups: { name: string; links: RouteItem[] }[] = [
       item('/work/follow', '采购跟单', CalendarClock),
       item('/work/quotes', '询价比价', Handshake),
       item('/work/price', '历史价格', CircleDollarSign),
+      business('buying', BookOpenCheck),
+      business('pricing', LandPlot),
     ],
   },
   {
@@ -62,8 +87,18 @@ export const groups: { name: string; links: RouteItem[] }[] = [
     links: [
       item('/analysis/supplier', '供应商评价', ChartNoAxesCombined),
       item('/work/supplier', '供应商画像', HeartHandshake),
+      business('partners', FolderCheck),
       item('/work/material', '物料画像', PackageSearch),
       item('/aftersale', '售后月表', CalendarDays),
+    ],
+  },
+  {
+    name: '销售与渠道',
+    links: [
+      business('goods', Tags),
+      business('sales', ShoppingBag),
+      business('dispatch', Truck),
+      business('channels', Store),
     ],
   },
   {
@@ -73,6 +108,26 @@ export const groups: { name: string; links: RouteItem[] }[] = [
       item('/work/replenishment', operations.replenishment[0], Boxes),
       item('/work/aging', operations.aging[0], History),
       item('/work/warehouse', operations.warehouse[0], Warehouse),
+      business('movement', PackageCheck),
+      business('transfer', ArrowLeftRight),
+      business('counting', ClipboardCheck),
+    ],
+  },
+  {
+    name: '委外与质量',
+    links: [
+      business('outsourcing', Factory),
+      business('inspection', FlaskConical),
+      business('production', Component),
+    ],
+  },
+  {
+    name: '财务与资金',
+    links: [
+      business('receivables', ReceiptText),
+      business('payables', Wallet),
+      business('cash', Coins),
+      business('vouchers', BookMarked),
     ],
   },
   {
@@ -88,6 +143,7 @@ export const groups: { name: string; links: RouteItem[] }[] = [
     name: '数据与报表',
     links: [
       item('/analysis/board', '数据分析', BarChart3),
+      item('/work/scenes', '业务场景总览', PanelsTopLeft),
       item('/work/charts', '图表实验室', ChartPie),
       item('/work/templates', '模板中心', GalleryVerticalEnd),
       item('/work/pivot', '数据透视表', Calculator),
@@ -114,6 +170,8 @@ export const groups: { name: string; links: RouteItem[] }[] = [
       item('/work/text', '文本处理', NotepadText),
       item('/work/trace', '单据追踪', Workflow),
       item('/work/find', '金蝶检索', FileSearch),
+      business('sync', Link2),
+      business('directories', LibraryBig),
     ],
   },
   {

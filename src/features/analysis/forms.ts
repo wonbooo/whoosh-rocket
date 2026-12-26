@@ -1,3 +1,4 @@
+import { sources, sourceIds } from '../scenarios/sources';
 export interface FormOption {
   id: string;
   name: string;
@@ -30,6 +31,13 @@ export const FORM_OPTIONS: FormOption[] = [
   { id: 'BD_Empinfo', name: '员工' },
 ];
 
+for (const key of sourceIds) {
+  const source = sources[key];
+  if (
+    !FORM_OPTIONS.some((o) => o.id.toLowerCase() === source.form.toLowerCase())
+  )
+    FORM_OPTIONS.push({ id: source.form, name: source.label.split(' · ')[0] });
+}
 export function formLabel(option: FormOption): string {
   return `${option.name}（${option.id}）`;
 }

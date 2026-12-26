@@ -34,6 +34,7 @@ function idx(g: Grid, k: string) {
   return n;
 }
 export function joinGrids(a: Grid, b: Grid, keys: Pivot['keys']) {
+  if (!!a.demo !== !!b.demo) throw new Error('虚构示例只能和虚构示例关联');
   if (!keys.length) throw new Error('请指定关联键');
   const left = keys.map((k) => idx(a, k.left)),
     right = keys.map((k) => idx(b, k.right));
@@ -76,7 +77,29 @@ export function joinGrids(a: Grid, b: Grid, keys: Pivot['keys']) {
     return [...r, ...(other ?? empty)];
   });
   return {
-    grid: { title: a.title + ' × ' + b.title, headers, rows },
+    grid: {
+      title: a.title + ' × ' + b.title,
+      headers,
+      rows,
+      ...(a.guards || b.guards
+        ? {
+            guards: {
+              ...a.guards,
+              ...Object.fromEntries(
+                Object.entries(b.guards ?? {}).map(([k, v]) => [
+                  prefix + k,
+                  v.map((label) => prefix + label),
+                ]),
+              ),
+            },
+            protectedFields: [
+              ...(a.protectedFields ?? []),
+              ...(b.protectedFields ?? []).map((label) => prefix + label),
+            ],
+          }
+        : {}),
+      ...(a.demo ? { demo: true } : {}),
+    },
     unmatched,
     repeated,
     unused: b.rows.length - used.size,
@@ -114,6 +137,17 @@ function datePart(v: string, grain: Pivot['grain']) {
   return day;
 }
 function distinctUnit(g: Grid, items: Row[], field: string) {
+  if (g.guards && Object.hasOwn(g.guards, field)) {
+    return g.guards[field].some((label) => {
+      const i = idx(g, label);
+      const first = items[0]?.[i];
+      return (
+        first == null ||
+        String(first).trim() === '' ||
+        items.some((row) => row[i] !== first)
+      );
+    });
+  }
   const p = field.startsWith(prefix) ? prefix : '';
   const unitFields = [
     p + '组织',
@@ -145,6 +179,11 @@ function inspect(
   if (v.operation === 'distinct')
     return { value: new Set(values.map(String)).size };
   if (!values.length) return { note: '无数值' };
+  if (
+    !['min', 'max', 'avg'].includes(v.operation) &&
+    [v.field, v.other].some((k) => k && g.protectedFields?.includes(k))
+  )
+    return { note: '参数或单价不可直接合计' };
   if (v.operation !== 'share' && distinctUnit(g, items, v.field))
     return { note: '跨组织、币别或单位，不合计' };
   function numbers(rows: Row[], j: number) {
@@ -195,6 +234,19 @@ function inspect(
     v.other
   ) {
     if (!v.other) throw new Error('请选择第二个计算字段');
+    if (
+      g.guards &&
+      Object.hasOwn(g.guards, v.field) &&
+      Object.hasOwn(g.guards, v.other)
+    ) {
+      const units = (field: string) =>
+        g.guards![field].map((k) => [
+          k.replace(/^关联 · /, ''),
+          items[0][idx(g, k)],
+        ]);
+      if (JSON.stringify(units(v.field)) !== JSON.stringify(units(v.other)))
+        return { note: '两个计算字段的计量口径不一致' };
+    }
     const b = numbers(items, idx(g, v.other));
     if (b.length !== items.length || distinctUnit(g, items, v.other))
       return { note: '对照列缺值或单位不一致' };

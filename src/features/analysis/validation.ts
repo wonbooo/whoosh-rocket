@@ -1,5 +1,6 @@
 import { chartStyleSchema } from './chartStyles';
 import { pivotSchema } from '../office/pivotSchema';
+import { scenarioSchema } from '../scenarios/settings';
 import { insightSchema } from '../insights/registry';
 import { z } from 'zod';
 import { CHART_TYPES } from './chartSpec';
@@ -86,6 +87,7 @@ const widget = z.object({
 });
 const dashboard = z.object({
   insight: insightSchema.optional(),
+  scenario: scenarioSchema.optional(),
   pivot: pivotSchema.optional(),
   review: z.literal('supplier').optional(),
   id,

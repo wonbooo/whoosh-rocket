@@ -73,6 +73,10 @@ export default function HomeSummary({ pending }: { pending: number }) {
             </Link>
           )}
         </div>
+        <Link className="wo-btn sm" to="/work/scenes">
+          <Layers3 size={13} />
+          业务场景总览
+        </Link>
         {online && (
           <button
             className="wo-btn sm"

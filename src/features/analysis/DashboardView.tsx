@@ -122,6 +122,7 @@ function gridCell(
   };
 }
 
+const ScenarioPanel = lazy(() => import('../scenarios/ScenarioPanel'));
 function blankDataset(): Dataset {
   return {
     id: newId(),
@@ -755,6 +756,15 @@ export function DashboardView({
             <PivotPage dashboard={dashboard} />
           </Suspense>
         )}
+        {dashboard.scenario && !editing && (
+          <Suspense fallback={<p>正在加载业务场景…</p>}>
+            <ScenarioPanel
+              key={dashboard.id + dashboard.scenario.id}
+              initial={dashboard.scenario}
+              dashboard={dashboard}
+            />
+          </Suspense>
+        )}
         {dashboard.insight && !editing && (
           <InsightBoard
             initial={dashboard.insight}
@@ -792,11 +802,11 @@ export function DashboardView({
             )}
           </p>
         ) : null}
-        {(!(dashboard.insight || dashboard.pivot) ||
+        {(!(dashboard.scenario || dashboard.insight || dashboard.pivot) ||
           dashboard.widgets.length > 0 ||
           editing) && (
           <div className="rounded-xl border p-4" style={panelStyle(theme)}>
-            {(dashboard.insight || dashboard.pivot) && (
+            {(dashboard.scenario || dashboard.insight || dashboard.pivot) && (
               <p className="wo-sub mb-2">以下条件只对追加的自定义图表生效</p>
             )}
             {canScope && (

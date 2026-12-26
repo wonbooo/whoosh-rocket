@@ -10,6 +10,7 @@ import {
   defaultSettings,
   subjects,
 } from '@/features/insights/registry';
+import { scenarios } from '@/features/scenarios/registry';
 import { sampleData } from '@/features/insights/sample';
 import { analyze, priceGroups, streak } from '@/features/insights/stats';
 import {
@@ -24,8 +25,10 @@ import { drafts, addTickets } from '@/features/office/follow';
 import { emptyOffice } from '@/features/office/book';
 const day = '2026-12-26';
 describe('业务模板', () => {
-  it('三张已有模板与十八张业务看板共存', () =>
-    expect(new Set(ALL_TEMPLATES.map((i) => i.id)).size).toBe(21));
+  it('保留原有二十一张模板并接入全部业务场景', () =>
+    expect(new Set(ALL_TEMPLATES.map((i) => i.id)).size).toBe(
+      21 + scenarios.length,
+    ));
   it.each(subjects)('%s 配置导出不含业务记录，复制后独立', (id) => {
     const t = ALL_TEMPLATES.find((t) => t.id === id)!;
     const { dashboard, datasets } = instantiateTemplate(t);

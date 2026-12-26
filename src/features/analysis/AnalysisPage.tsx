@@ -253,6 +253,9 @@ function BoardWorkspace({
                 ...(dashboard.pivot
                   ? { pivot: structuredClone(dashboard.pivot) }
                   : {}),
+                ...(dashboard.scenario
+                  ? { scenario: structuredClone(dashboard.scenario) }
+                  : {}),
                 ...(dashboard.insight
                   ? { insight: { ...dashboard.insight } }
                   : {}),

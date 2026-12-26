@@ -4,6 +4,9 @@ import { MAX_FILE_BYTES } from '@/lib/excelLimits';
 import { numberValue, key, group } from '../insights/lines';
 import { cleanName, type Sheet, type Cell } from './files';
 export interface Grid {
+  guards?: Record<string, string[]>;
+  protectedFields?: string[];
+  demo?: boolean;
   title: string;
   headers: string[];
   rows: (string | number)[][];
