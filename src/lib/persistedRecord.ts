@@ -1,5 +1,5 @@
 import { noteIssue } from '@/store/useDiagnostics';
-import { db } from '@/lib/db';
+import { db, type Replacement } from '@/lib/db';
 
 export interface PersistedRecord {
   get(key: string): string | null;
@@ -71,6 +71,54 @@ function trackWrite<T>(namespace: string, write: () => Promise<T>): Promise<T> {
 
 export function whenPersisted(namespace: string) {
   return pendingWrites.get(namespace) ?? Promise.resolve();
+}
+
+// Keep writes ordered with regular saves. Desktop uses one SQLite transaction.
+export async function restoreOfficePair(
+  identity: string,
+  workspace: Replacement,
+  office: Replacement,
+) {
+  if (!identity) throw new Error('请先连接账套');
+  const left = 'analysis@' + identity,
+    right = 'procurement-office@' + identity;
+  const a = 'workspace-v2',
+    b = 'office-v1';
+  if (!db.isAvailable()) {
+    const x = memoryRecord(left),
+      y = memoryRecord(right);
+    if (x.get(a) !== workspace.expected || y.get(b) !== office.expected)
+      return false;
+    x.set(a, workspace.value);
+    try {
+      y.set(b, office.value);
+    } catch (e) {
+      if (workspace.expected === null) x.remove(a);
+      else x.set(a, workspace.expected);
+      throw e;
+    }
+    return true;
+  }
+  return trackWrite(left, () =>
+    trackWrite(right, async () => {
+      await Promise.all([whenHydrated(left), whenHydrated(right)]);
+      const ok = await db.restoreOffice(identity, workspace, office);
+      if (ok) {
+        memoryNamespace(left).set(a, workspace.value);
+        memoryNamespace(right).set(b, office.value);
+      } else {
+        const values = await Promise.all([db.get(left, a), db.get(right, b)]);
+        for (const [ns, key, value] of [
+          [left, a, values[0]],
+          [right, b, values[1]],
+        ] as const) {
+          if (value === null) memoryNamespace(ns).delete(key);
+          else memoryNamespace(ns).set(key, value);
+        }
+      }
+      return ok;
+    }),
+  );
 }
 
 export function createRecord(namespace: string): PersistedRecord {

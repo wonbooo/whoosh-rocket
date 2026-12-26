@@ -22,7 +22,7 @@ export async function completeWithFreelm(
   input: {
     system: string;
     user: string;
-    purpose?: 'analysis-fields';
+    purpose?: 'analysis-fields' | 'office';
   },
   signal?: AbortSignal,
 ): Promise<string> {

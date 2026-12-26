@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { pageSheet } from './drill';
+import { ChartTools } from './ChartTools';
+import { saveSheets } from '../office/files';
+import { useAction } from '../office/useAction';
+import { Notice } from '../office/Common';
+import { LinkCharts, filtersFor, type Drill } from './drill';
+import { useEffect, useMemo, useState, useCallback, useContext } from 'react';
 import { formatKingdeeError } from '@/apis/kingdee/client';
 import { useBusinessDay } from '@/lib/useBusinessDay';
 import { connectionKey, useKingdeeStore } from '@/store/useKingdeeStore';
 import { withBoardFilters } from './boardScope';
-import { boardPalette, columnHeaders } from './chartPresentation';
+import { boardPalette, columnHeaders, queryFields } from './chartPresentation';
 import { readCatalogCache } from './catalogCache';
 import { ChartView, type ColumnHeader } from './ChartView';
 import { DETAIL_PAGE_SIZE } from './merge';
@@ -23,6 +29,7 @@ interface Props {
   filters: Filter[];
   theme: BoardTheme;
 }
+type Appearance = Pick<Dataset, 'chartStyle' | 'tableView'>;
 type Page = { page: number; pageSize: number };
 
 // 变更任一来源或身份即卸载旧结果。查询键不包含凭据和会话令牌。
@@ -36,7 +43,15 @@ export function WidgetChart({
   const connected = useKingdeeStore((s) => !!s.sessionId);
   const scope = useKingdeeStore(connectionKey);
   const day = useBusinessDay();
-  const spec = JSON.stringify({ dataset, chartType, sources, filters });
+  const { link } = useContext(LinkCharts);
+  const filtered = (d: Dataset) =>
+    queryFields(withBoardFilters(d, filtersFor(link, d)));
+  const spec = JSON.stringify({
+    dataset: filtered(dataset),
+    chartType,
+    sources: sources.map(filtered),
+    filters,
+  });
   if (!connected)
     return (
       <p className="text-sm" style={{ color: theme.textMuted }}>
@@ -47,11 +62,18 @@ export function WidgetChart({
     <PagedQuery
       key={JSON.stringify([scope, day, spec])}
       spec={spec}
+      chartStyle={dataset.chartStyle}
+      tableView={dataset.tableView}
       theme={theme}
     />
   );
 }
-function PagedQuery({ spec, theme }: { spec: string; theme: BoardTheme }) {
+function PagedQuery({
+  spec,
+  theme,
+  chartStyle,
+  tableView,
+}: { spec: string; theme: BoardTheme } & Appearance) {
   const options = useMemo(
     () => JSON.parse(spec) as Omit<Props, 'theme'>,
     [spec],
@@ -64,6 +86,8 @@ function PagedQuery({ spec, theme }: { spec: string; theme: BoardTheme }) {
     <QueryResult
       key={JSON.stringify(paging)}
       options={options}
+      chartStyle={chartStyle}
+      tableView={tableView}
       theme={theme}
       paging={paging}
       change={change}
@@ -72,6 +96,8 @@ function PagedQuery({ spec, theme }: { spec: string; theme: BoardTheme }) {
 }
 function QueryResult({
   options,
+  chartStyle,
+  tableView,
   theme,
   paging,
   change,
@@ -80,7 +106,7 @@ function QueryResult({
   theme: BoardTheme;
   paging: Page;
   change: (page: Page) => void;
-}) {
+} & Appearance) {
   const { dataset, sources, filters, chartType } = options;
   const { page, pageSize } = paging;
   const [result, setResult] = useState<QueryChartResult | null>(null);
@@ -89,6 +115,16 @@ function QueryResult({
   const [headers, setHeaders] = useState<ColumnHeader[]>();
   const palette = useMemo(() => boardPalette(theme), [theme]);
   const detail = !sources.length && dataset.columns.length > 0;
+  const [point, select] = useState<Drill>();
+  const onPoint = useCallback(
+    (dimension: string, series?: string) => select({ dimension, series }),
+    [],
+  );
+  const all = useMemo(
+    () => [dataset, ...sources].map((d) => withBoardFilters(d, filters)),
+    [dataset, sources, filters],
+  );
+  const { run, busy, error } = useAction();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -129,7 +165,7 @@ function QueryResult({
 
   if (failed)
     return (
-      <div className="space-y-2 text-sm" role="alert">
+      <div className="space-y-2 text-sm" role="alert" data-chart-state="failed">
         <p>查询失败。{failed}</p>
         <button className="underline" onClick={() => retry((n) => n + 1)}>
           重试查询
@@ -146,7 +182,11 @@ function QueryResult({
     );
   if (!result)
     return (
-      <p className="text-sm" style={{ color: theme.textMuted }}>
+      <p
+        data-chart-state="loading"
+        className="text-sm"
+        style={{ color: theme.textMuted }}
+      >
         查询中...
       </p>
     );
@@ -167,21 +207,65 @@ function QueryResult({
       </p>
     );
   return (
-    <ChartView
-      dataset={dataset}
-      chartType={chartType}
-      result={result}
-      headers={headers}
-      palette={palette}
-      dark={theme.dark}
-      page={page}
-      pageSize={pageSize}
-      hasNext={result.queryTruncated}
-      busy={false}
-      onPage={detail ? (value) => change({ page: value, pageSize }) : undefined}
-      onPageSize={
-        detail ? (size) => change({ page: 0, pageSize: size }) : undefined
-      }
-    />
+    <div className="wo-chart-host h-full">
+      {!result.problem && (detail || !result.queryTruncated) && (
+        <div
+          className="wo-chart-toolbar"
+          data-no-export=""
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {detail && (
+            <button
+              className="wo-btn sm"
+              disabled={!!busy}
+              onClick={() =>
+                run('导出', () =>
+                  saveSheets(dataset.name + '本页', [
+                    pageSheet(dataset, headers, result),
+                  ]),
+                )
+              }
+            >
+              本页 Excel
+            </button>
+          )}
+          <button
+            className="wo-btn sm"
+            onClick={() => select({ dimension: '' })}
+          >
+            {detail ? '全部明细' : '下钻 / 导出'}
+          </button>
+          <Notice>{error}</Notice>
+        </div>
+      )}
+      {point && (
+        <ChartTools
+          sources={all}
+          result={result}
+          select={point}
+          choose={select}
+          close={() => select(undefined)}
+        />
+      )}
+      <ChartView
+        onPoint={onPoint}
+        dataset={{ ...dataset, chartStyle, tableView }}
+        chartType={chartType}
+        result={result}
+        headers={headers}
+        palette={palette}
+        dark={theme.dark}
+        page={page}
+        pageSize={pageSize}
+        hasNext={result.queryTruncated}
+        busy={false}
+        onPage={
+          detail ? (value) => change({ page: value, pageSize }) : undefined
+        }
+        onPageSize={
+          detail ? (size) => change({ page: 0, pageSize: size }) : undefined
+        }
+      />
+    </div>
   );
 }

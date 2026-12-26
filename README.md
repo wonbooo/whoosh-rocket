@@ -1,8 +1,16 @@
 # 咻咻小火箭
 
-面向金蝶用户的采购工作台，使用 React、TypeScript、Vite、Tauri 和 Rust。Windows x64 是当前安装与发布目标。工作台提供 Excel 下单、批次核单、供应商评价、售后月表、自定义数据分析和本机诊断。桌宠、语音、视频导入、行情和 AI 均可按需开启。
+面向金蝶用户的采购工作台，使用 React、TypeScript、Vite、Tauri 和 Rust。提供 Windows x64 版、macOS 通用版构建和 Linux 桌面版。现有签名自动更新渠道面向 Windows。工作台提供 Excel 下单、采购跟单、询价比价、供应商评价、售后月表、数据分析、工作提醒和本机诊断。桌宠、语音、视频导入、行情和 AI 均可按需开启。
 
-[数据分析使用说明](docs/analysis.md) · [售后口径](docs/superpowers/specs/2026-10-18-after-sales-supplier-evaluation.md) · [CI](.github/workflows/ci.yml) · [发布工作流](.github/workflows/release.yml)
+**[从示例到第一张图](docs/charts.md)** 打开 **数据与报表 → 图表实验室**，用虚构数据或本机 Excel 试用 54 种图表、9 套配色和 9 种画笔。明细表、透视表和 Excel 预览可切换 AntV S2。按 F1 查看本页操作，或从 **使用指南** 按任务查找入口。
+
+**[工作台使用指南](docs/workbench.md)** 涵盖 21 个内置模板、12 类报表、账套核对、收付对照、透视表、大屏、问数、Excel 工具、配置备份和 48 套主题。可从模板中心预览虚构数据，在外观与主题中筛选“本次新增”的 30 个 Three.js 场景。
+
+**[库存与采购分析](docs/operations.md)** 新增库存可用量分析、智能补货建议、库龄与呆滞库存、3D 仓库、采购全链路、供应商异常诊断、采购价格异常和业务关系图谱。可从虚构示例、工作簿或当前组织只读查询开始，支持追溯分录和导出。
+
+**[桌面安装和本机构建](docs/desktop.md)** 点主窗口的关闭按钮最小化到任务栏或程序坞。可以从窗口列表、启用的托盘菜单或再次启动恢复。彻底退出请使用右上角电源按钮，macOS 也可按 ⌘ Q。只读核对前可在系统设置或账套核对页开启本次运行的金蝶只读保护。
+
+[数据分析使用说明](docs/analysis.md) · [售后口径](docs/superpowers/specs/2026-10-18-after-sales-supplier-evaluation.md) · [CI](.github/workflows/ci.yml) · [macOS 通用包](.github/workflows/macos.yml) · [发布工作流](.github/workflows/release.yml)
 
 ## 首次使用与旧版迁移
 
@@ -55,11 +63,11 @@
 - 默认仅办公，Windows 安装器不强制安装 Node。打开“本机诊断”可分别启用桌宠、行情、隐藏后暂停和桌宠 AI，或下载与导入所选资源。隐藏会保留设置，停用会关闭相关窗口。待办最多 200 条，达到上限后先清理已完成项。
 - 图表字段推荐、供应商 AI 和桌宠 AI 分开授权。售后关键词默认预览并处理未完成项，勾选“重新解析全部”才会包含已完成项。供应商 AI 需核对传递字段、服务和模型，再手动执行。默认网关为 `http://127.0.0.1:3001/v1`，模型为 `auto`。本机网关可能再连接外部上游。可由桌面进程环境指定 `FREELMAPI_BASE_URL`、`FREELMAPI_MODEL`、`FREELMAPI_API_KEY`。切换服务或模型后重新确认授权。不要把含敏感数据的原始描述交给未经批准的模型。
 - 本机控制服务默认关闭。需要使用时在桌面进程的环境设置至少 32 字符的 `DESKLING_CONTROL_TOKEN`，启用桌宠后仅供本机客户端使用，目标为 `127.0.0.1:17340`，认证使用 HTTP Bearer。禁止将令牌写进前端配置或提交到仓库。
-- 离线资源可在已准备好桌宠素材、FFmpeg、Node、Bun 和内置模型网关的 Windows 构建机上运行 `python scripts/pack-offline-runtime.py` 生成。输出位于下载目录，包含 ZIP 与同名 `.zip.sha256`。保留两者并在导入前与可信发放方核对摘要。离线资源含可执行文件，摘要一致只说明内容一致。
+- 离线资源可在已准备好桌宠素材、FFmpeg、Node、Bun 和内置模型网关的相同平台和架构构建机上运行 `python scripts/pack-offline-runtime.py` 生成。输出位于下载目录，包含 ZIP 与同名 `.zip.sha256`。保留两者并在导入前与可信发放方核对摘要。离线资源含可执行文件，摘要一致只说明内容一致。
 
 ## 本地开发
 
-建议使用 Windows、Node 24（含 npm）、Bun 1.4.1、Rust stable MSVC（最低 1.95）、Visual Studio C++ 构建工具、WebView2 和系统 tar。离线包脚本需 Python 3.12 或以上。首次开发与构建会准备内置模型网关、转换脚本和语音依赖，需要访问依赖源。
+macOS 和 Linux 安装依赖后可运行 `bash scripts/build-unix.sh`，详见[桌面开发与检查](docs/desktop.md)。Windows 开发环境建议使用 Node 24（含 npm）、Bun 1.4.1、Rust stable MSVC（最低 1.95）、Visual Studio C++ 构建工具、WebView2 和系统 tar。离线包脚本需 Python 3.12 或以上。首次开发与构建会准备内置模型网关、转换脚本和语音依赖，需要访问依赖源。
 
 ```powershell
 bun install --frozen-lockfile

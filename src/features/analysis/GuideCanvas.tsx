@@ -1,3 +1,4 @@
+import { numericDistribution } from './moreCharts';
 import type { ReactNode } from 'react';
 import { Database, MousePointer2, PencilLine } from 'lucide-react';
 import { ChartSketch } from './ChartSketch';
@@ -100,7 +101,10 @@ export function GuideCanvas({
   const detail = mode === 'detail';
   const cartesian =
     !detail &&
-    (shape === 'matrix' || shape === 'category' || shape === 'distribution') &&
+    (shape === 'matrix' ||
+      shape === 'category' ||
+      shape === 'sequence' ||
+      shape === 'distribution') &&
     type !== 'radar';
   const horizontal = type === 'bar-horizontal';
   const y = horizontal
@@ -201,7 +205,7 @@ export function GuideCanvas({
                       ? null
                       : pin('dimension')}
                   {shape === 'matrix' ? pin('measure') : null}
-                  {type === 'histogram' ? (
+                  {numericDistribution(type) ? (
                     <span
                       className="text-xs"
                       style={{ color: theme.textMuted }}

@@ -1,3 +1,6 @@
+import { useMemo } from 'react';
+import { useAppearance, themeValues } from '@/theme/appearance';
+import { styleFor } from '@/theme/gallery';
 import { LIGHT_SERIES } from '@/theme/palette';
 
 export interface BoardTheme {
@@ -71,4 +74,26 @@ export const DEFAULT_THEME_ID = 'default';
 
 export function findTheme(id: string): BoardTheme {
   return BOARD_THEMES.find((theme) => theme.id === id) ?? BOARD_THEMES[0]!;
+}
+export function useBoardTheme(): BoardTheme {
+  const style = useAppearance((s) => s.scene),
+    settings = useAppearance((s) => s.opts);
+  return useMemo(() => {
+    const s = styleFor(style.id);
+    const values = themeValues(s, settings);
+    return {
+      id: s.id,
+      name: s.name,
+      dark: s.dark,
+      background: 'transparent',
+      panel: values.glass,
+      panelAlt: s.tint,
+      border: s.border,
+      text: s.ink,
+      textMuted: s.muted,
+      accent: values.accent,
+      accentText: values.onAccent,
+      colors: values.colors,
+    };
+  }, [style, settings]);
 }

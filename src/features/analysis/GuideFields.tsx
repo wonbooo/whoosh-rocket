@@ -1,3 +1,4 @@
+import { numericDistribution } from './moreCharts';
 import { ArrowUp, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SuggestInput } from '@/components/shared/SuggestInput';
@@ -87,7 +88,7 @@ export function AxisField({
   update,
 }: Props & { step: 'dimension' | 'series' | 'measure' }) {
   const label = fieldLabels(draft.chartType)[step];
-  const numeric = step === 'measure' || draft.chartType === 'histogram';
+  const numeric = step === 'measure' || numericDistribution(draft.chartType);
   const ref = draft[step] ?? { field: '', display: 'name' };
   const change = (field: FieldRef) => update({ [step]: field });
   const samples = draft.chartType === 'boxplot';

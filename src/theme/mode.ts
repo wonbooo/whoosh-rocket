@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { chooseScene, useAppearance, initAppearance } from './appearance';
 
 export type ColorMode = 'light' | 'dark';
 
@@ -32,16 +33,23 @@ export function setColorMode(mode: ColorMode): void {
   } catch {
     /* private mode */
   }
-  applyColorMode(mode);
+  const { saved } = useAppearance.getState();
+  chooseScene(mode === 'dark' ? saved.night : saved.day);
+  emit();
 }
 
 export function initColorMode(): void {
-  applyColorMode(storedColorMode());
+  initAppearance();
+  emit();
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  const unsubscribe = useAppearance.subscribe(listener);
+  return () => {
+    unsubscribe();
+    listeners.delete(listener);
+  };
 }
 
 function currentMode(): ColorMode {

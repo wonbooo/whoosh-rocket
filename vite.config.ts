@@ -175,6 +175,7 @@ export default defineConfig(({ command, mode }) => {
       ? { drop: ['debugger'], legalComments: 'none' }
       : undefined,
     build: {
+      target: ['es2022', 'safari16.5', 'chrome110'],
       sourcemap: false,
       minify: true,
       cssMinify: true,

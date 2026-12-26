@@ -173,6 +173,7 @@ vite.config.ts.timestamp-*
 
 # Local audit snapshots and spreadsheets may contain private business data.
 /docs/audits/
+/docs/ledger-review.md
 /tmp-xlsx/*
 .claude/
 

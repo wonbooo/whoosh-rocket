@@ -1,112 +1,233 @@
+import { shortcuts } from '@/lib/platform';
+import { useEffect, useState } from 'react';
 import {
-  LifeBuoy,
-  BarChart3,
-  CalendarDays,
-  Rocket,
-  ListChecks,
-  ClipboardList,
-  ChartNoAxesCombined,
+  ChevronDown,
+  Search,
+  Sun,
+  Moon,
+  SlidersHorizontal,
+  Star,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import { useColorMode, setColorMode } from '@/theme/mode';
+import { editOffice, toggle, useOffice } from '@/features/office/book';
+import { groups, navigation, type RouteItem } from '@/features/office/routes';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
-import { setColorMode, useColorMode, type ColorMode } from '@/theme/mode';
-
-const items = [
-  { to: '/', label: '工作台', icon: Rocket, end: true },
-  { to: '/orders', label: '下单', icon: ClipboardList, end: false },
-  { to: '/batches', label: '批次记录', icon: ListChecks, end: false },
-  {
-    to: '/analysis/supplier',
-    label: '供应商评价',
-    icon: ChartNoAxesCombined,
-    end: true,
-  },
-  { to: '/analysis/board', label: '数据分析', icon: BarChart3, end: true },
-  { to: '/aftersale', label: '售后月表', icon: CalendarDays, end: true },
-  { to: '/diagnostics', label: '本机诊断', icon: LifeBuoy, end: true },
-] as const;
-
-function Links({ mobile = false }: { mobile?: boolean }) {
+import { Spotlight } from './Spotlight';
+function Entry({
+  item,
+  mobile = false,
+}: {
+  item: RouteItem;
+  mobile?: boolean;
+}) {
+  const Icon = item.icon;
   return (
-    <>
-      {items.map((item) => {
-        const Icon = item.icon;
-        return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            className={({ isActive }) =>
-              cn(
-                'flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm transition-colors',
-                mobile && 'shrink-0',
-                isActive
-                  ? 'bg-[var(--buzz-green)]/15 font-medium text-[var(--buzz-green)] shadow-[inset_0_0_0_1px_var(--buzz-green)]'
-                  : 'text-[var(--buzz-silver)] hover:bg-black/5 hover:text-[var(--buzz-white)] dark:hover:bg-white/5',
-              )
-            }
-          >
-            <Icon className="h-4 w-4 shrink-0" />
-            {item.label}
-          </NavLink>
-        );
-      })}
-    </>
+    <NavLink
+      to={item.to}
+      end={item.to !== '/batches'}
+      className={({ isActive }) =>
+        cn('wo-nav-link', mobile && 'shrink-0', isActive && 'active')
+      }
+    >
+      <Icon size={16} strokeWidth={1.75} />
+      <span>{item.label}</span>
+    </NavLink>
   );
 }
-
-function ThemeSwitch({ className }: { className?: string }) {
+function Mode({ className }: { className: string }) {
   const mode = useColorMode();
-  const options: { id: ColorMode; label: string }[] = [
-    { id: 'light', label: '浅色' },
-    { id: 'dark', label: '深色' },
-  ];
   return (
-    <div
-      role="group"
-      aria-label="配色"
-      className={cn(
-        'grid grid-cols-2 gap-1 rounded-lg bg-black/5 p-1 dark:bg-white/5',
-        className,
-      )}
-    >
-      {options.map((option) => (
+    <div className={className} role="group" aria-label="配色">
+      {(['light', 'dark'] as const).map((k) => (
         <button
-          key={option.id}
-          type="button"
-          aria-pressed={mode === option.id}
-          className={cn(
-            'rounded-md px-2 py-1.5 text-xs',
-            mode === option.id
-              ? 'bg-[var(--buzz-green)]/15 font-medium text-[var(--buzz-green)]'
-              : 'text-[var(--buzz-silver)]',
-          )}
-          onClick={() => setColorMode(option.id)}
+          key={k}
+          className="wo-btn sm flex-1"
+          aria-pressed={k === mode}
+          onClick={() => setColorMode(k)}
         >
-          {option.label}
+          {k === 'light' ? <Sun size={13} /> : <Moon size={13} />}
+          {k === 'light' ? '浅色' : '深色'}
         </button>
       ))}
     </div>
   );
 }
-
 export function SideNav() {
+  const { pinned, hidden } = useOffice((s) => s.book);
+  const [active, open] = useState(false),
+    [settings, manage] = useState(false);
+  const [folded, fold] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('wo-folded') || '[]');
+      return Array.isArray(raw) ? raw : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    const hotkey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        open(true);
+      }
+    };
+    window.addEventListener('keydown', hotkey);
+    return () => window.removeEventListener('keydown', hotkey);
+  }, []);
+  const visible = (item: RouteItem) =>
+    !hidden.includes(item.to) ||
+    item.to === '/' ||
+    item.to === '/work/settings';
+  const pins = navigation.filter((i) => pinned.includes(i.to) && visible(i));
   return (
     <>
       <nav
         aria-label="主导航"
-        className="buzz-chrome pointer-events-auto sticky top-16 hidden h-[calc(100vh-4rem)] w-48 shrink-0 flex-col gap-1 px-3 py-4 lg:flex"
+        className="buzz-chrome pointer-events-auto sticky top-16 hidden h-[calc(100vh-4rem)] w-[204px] shrink-0 flex-col gap-2 border-r px-3 py-3 lg:flex"
       >
-        <Links />
-        <ThemeSwitch className="mt-auto" />
+        <button
+          type="button"
+          aria-label="全局搜索"
+          className="wo-btn !justify-start"
+          onClick={() => open(true)}
+        >
+          <Search size={14} />
+          搜索
+          <kbd className="ml-auto text-[11px] opacity-70">
+            {shortcuts.search}
+          </kbd>
+        </button>
+        <div className="flex-1 overflow-y-auto pr-1 wo-scroll">
+          {pins.length > 0 && (
+            <div className="mb-2 border-b pb-2">
+              <span className="wo-nav-head">
+                <Star size={12} />
+                常用入口
+              </span>
+              {pins.map((item) => (
+                <Entry key={item.to} item={item} />
+              ))}
+            </div>
+          )}
+          {groups.map((g) => {
+            const links = g.links.filter(
+              (i) => visible(i) && (!pinned.includes(i.to) || !g.name),
+            );
+            if (!links.length) return null;
+            const closed = g.name && folded.includes(g.name);
+            return (
+              <div key={g.name}>
+                {g.name && (
+                  <button
+                    type="button"
+                    className="wo-nav-head"
+                    aria-expanded={!closed}
+                    onClick={() => {
+                      const next = toggle(folded, g.name);
+                      fold(next);
+                      try {
+                        localStorage.setItem('wo-folded', JSON.stringify(next));
+                      } catch {
+                        /* ephemeral */
+                      }
+                    }}
+                  >
+                    {g.name}
+                    <ChevronDown
+                      size={12}
+                      className={cn('ml-auto', closed && '-rotate-90')}
+                    />
+                  </button>
+                )}
+                {!closed &&
+                  links.map((item) => <Entry key={item.to} item={item} />)}
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex gap-1 border-t pt-2">
+          <Mode className="flex flex-1 gap-1" />
+          <button
+            className="wo-btn sm"
+            aria-label="自定义导航"
+            onClick={() => manage(true)}
+          >
+            <SlidersHorizontal size={14} />
+          </button>
+        </div>
       </nav>
       <nav
         aria-label="移动端主导航"
-        className="buzz-chrome pointer-events-auto flex gap-2 overflow-x-auto px-4 py-3 lg:hidden"
+        className="buzz-chrome pointer-events-auto flex gap-2 overflow-x-auto px-4 py-2 lg:hidden"
       >
-        <Links mobile />
-        <ThemeSwitch className="ml-auto shrink-0" />
+        <button
+          className="wo-btn sm"
+          aria-label="打开搜索"
+          onClick={() => open(true)}
+        >
+          <Search size={15} />
+        </button>
+        {[
+          ...pins,
+          ...navigation.filter((i) => visible(i) && !pinned.includes(i.to)),
+        ].map((i) => (
+          <Entry item={i} mobile key={i.to} />
+        ))}
+        <Mode className="ml-auto flex shrink-0 gap-1" />
+        <button className="wo-btn sm" onClick={() => manage(true)}>
+          自定义导航
+        </button>
       </nav>
+      {active && <Spotlight close={() => open(false)} />}
+      <Dialog open={settings} onOpenChange={manage}>
+        <DialogContent className="max-h-[84vh] overflow-auto">
+          <DialogHeader>
+            <DialogTitle>自定义导航</DialogTitle>
+            <DialogDescription>
+              将常用入口放在最上方。隐藏入口后，仍可在全局搜索找到。
+            </DialogDescription>
+          </DialogHeader>
+          {navigation
+            .filter((i) => i.to !== '/')
+            .map((i) => (
+              <div key={i.to} className="wo-row">
+                <span className="mr-auto text-sm">{i.label}</span>
+                <button
+                  className="wo-btn sm"
+                  aria-pressed={pinned.includes(i.to)}
+                  onClick={() =>
+                    editOffice((b) => {
+                      b.pinned = toggle(b.pinned, i.to);
+                      b.hidden = b.hidden.filter((h) => h !== i.to);
+                    })
+                  }
+                >
+                  置顶
+                </button>
+                <button
+                  className="wo-btn sm"
+                  disabled={i.to === '/work/settings'}
+                  aria-pressed={!visible(i)}
+                  onClick={() =>
+                    editOffice((b) => {
+                      b.hidden = toggle(b.hidden, i.to);
+                    })
+                  }
+                >
+                  隐藏
+                </button>
+              </div>
+            ))}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

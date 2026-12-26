@@ -57,16 +57,31 @@ const apply = (next: unknown, type: ChartType = 'bar', allowed = keys) =>
     allowed,
   );
 
-it('19 种图和明细表按需要生成引导步骤，条形图先定位分类所在的纵轴', () => {
+it('54 种图和明细表按需要生成引导步骤，条形图先定位分类所在的纵轴', () => {
   const types = orderedChartTypes();
-  expect(types).toHaveLength(19);
+  expect(types).toHaveLength(54);
   for (const { value } of types) {
     const steps = guideSteps(value, 'chart');
     const middle = ['gauge', 'liquid', 'kpi'].includes(value)
       ? ['measure']
-      : ['cell', 'heatmap'].includes(value)
+      : [
+            'cell',
+            'heatmap',
+            'percent-bar',
+            'percent-horizontal',
+            'percent-area',
+            'stacked-horizontal',
+            'ring-stack',
+            'sankey',
+            'chord',
+            'bubble-matrix',
+            'rank',
+            'range',
+            'dumbbell',
+            'sunburst',
+          ].includes(value)
         ? ['dimension', 'series', 'measure']
-        : value === 'histogram'
+        : ['histogram', 'frequency', 'ecdf'].includes(value)
           ? ['dimension']
           : ['dimension', 'measure'];
     expect(steps.map((step) => step.id)).toEqual([

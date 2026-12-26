@@ -19,7 +19,7 @@ const notify = () => subscribers.forEach((fn) => fn());
 const enabled = new Map<string, string>();
 const pending = new Set<string>();
 export function useAiConsent(
-  purpose: 'supplier' | 'analysis-fields' = 'supplier',
+  purpose: 'supplier' | 'analysis-fields' | 'office' = 'supplier',
 ) {
   const scope = useKingdeeStore(identityKey);
   const key = privateNamespace(`${purpose}-ai`);

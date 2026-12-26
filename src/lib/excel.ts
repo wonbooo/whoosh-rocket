@@ -25,6 +25,7 @@ export function readFirstSheet(data: ArrayBuffer | Uint8Array) {
       type: 'array',
       cellDates: false,
       cellText: true,
+      cellNF: true,
       sheetRows: MAX_ROWS + 1,
       sheets: 0,
       cellHTML: false,

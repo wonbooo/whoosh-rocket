@@ -349,14 +349,31 @@ pub fn hevc_helper(app: &AppHandle) -> Option<PathBuf> {
     }
     if let Ok(path) = std::env::var("DESKLING_HEVC_ALPHA") {
         let path = PathBuf::from(path);
-        if path.is_file() {
+        if valid_helper(&path) {
             return Some(path);
         }
     }
     roots(app)
         .into_iter()
         .map(|root| root.join("hevc-alpha"))
-        .find(|path| path.is_file())
+        .find(|path| valid_helper(path))
+}
+
+fn valid_helper(path: &Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+    }
+    true
 }
 
 /// 设置页/首启引导用的运行时状态。

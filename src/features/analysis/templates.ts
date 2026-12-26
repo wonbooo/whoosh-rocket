@@ -1,3 +1,4 @@
+import { templates as insightTemplates } from '../insights/registry';
 import { approved, openOrder } from './sourceRules';
 import type {
   ChartType,
@@ -28,6 +29,7 @@ interface DatasetSpec {
   sources?: string[];
 }
 export interface BoardTemplate {
+  insight?: Dashboard['insight'];
   id: string;
   name: string;
   description: string;
@@ -318,6 +320,10 @@ export const BOARD_TEMPLATES: BoardTemplate[] = [
     supplier,
   ),
 ];
+export const ALL_TEMPLATES: BoardTemplate[] = [
+  ...BOARD_TEMPLATES,
+  ...insightTemplates,
+];
 export function templateSpans(templateId: string) {
   return (specs.get(templateId) ?? []).map((s) => s.span ?? 6);
 }
@@ -361,6 +367,7 @@ export function instantiateTemplate(
   return {
     datasets: copies,
     dashboard: {
+      ...(template.insight ? { insight: { ...template.insight } } : {}),
       ...(template.id === 'supplier-performance'
         ? { review: 'supplier' as const }
         : {}),
@@ -413,6 +420,8 @@ function instantiateBoard(
     datasets,
     dashboard: {
       id: dashboardId,
+      ...(board.pivot ? { pivot: structuredClone(board.pivot) } : {}),
+      ...(board.insight ? { insight: { ...board.insight } } : {}),
       ...(board.review ? { review: board.review } : {}),
       name,
       filters: board.filters.map((filter) => ({ ...filter })),

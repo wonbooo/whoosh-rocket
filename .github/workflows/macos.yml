@@ -1,0 +1,86 @@
+name: macOS universal
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-artifact-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  universal:
+    name: Build and verify macOS (Apple Silicon + Intel)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      HUSKY: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MACOSX_DEPLOYMENT_TARGET: '13.5'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: universal-v1
+      - name: Build and verify the app, Swift helper and DMG
+        run: |
+          xcodebuild -version
+          bash scripts/build-unix.sh
+          git diff --exit-code -- bun.lock voice/bun.lock src-tauri/Cargo.lock
+      - name: Package the verified application, preserving links and executable flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="src-tauri/target/universal-apple-darwin/release/bundle"
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "$dir/macos/咻咻小火箭.app" out/whoosh-rocket-universal.app.zip
+          cp "$dir"/dmg/*.dmg out/whoosh-rocket-universal.dmg
+          cd out
+          unzip -tq whoosh-rocket-universal.app.zip
+          shasum -a 256 whoosh-rocket-universal.{app.zip,dmg} > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+          {
+            echo '### macOS 13.5+ · Apple Silicon / Intel'
+            echo '本地试用签名，未做 Apple 公证。安装包和应用压缩包位于页面下方的 Artifacts。'
+            echo '~~~'
+            cat SHA256SUMS.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload macOS installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whoosh-rocket-macos-universal-${{ github.run_number }}
+          path: |
+            out/whoosh-rocket-universal.app.zip
+            out/whoosh-rocket-universal.dmg
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Verify frontend behavior on macOS
+        run: |
+          bun run test --run --maxWorkers 4 --minWorkers 1 --testTimeout 25000
+          python3 -B -m unittest discover -s scripts -p 'test_pack_offline.py'
+      - name: Verify macOS native code
+        run: |
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets

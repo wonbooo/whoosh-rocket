@@ -119,6 +119,13 @@ describe('dataset presentation', () => {
       'donut',
       'rose',
       'radial',
+      'funnel',
+      'pyramid',
+      'semi-donut',
+      'treemap',
+      'pack',
+      'word-cloud',
+      'waffle',
     ]);
     expect(compatibleChartTypes('pie').map((item) => item.value)).not.toContain(
       'bar',

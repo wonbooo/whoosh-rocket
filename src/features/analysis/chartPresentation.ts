@@ -2,6 +2,13 @@ import type { FieldCatalog } from './catalog';
 import type { ColumnHeader } from './ChartView';
 import type { BoardTheme } from './themes';
 import type { Dataset } from './types';
+// Appearance changes should not cancel a query or reset detail pagination.
+export function queryFields(dataset: Dataset): Dataset {
+  const params = { ...dataset };
+  delete params.chartStyle;
+  delete params.tableView;
+  return params;
+}
 export function boardPalette(theme: BoardTheme) {
   return {
     colors: theme.colors,

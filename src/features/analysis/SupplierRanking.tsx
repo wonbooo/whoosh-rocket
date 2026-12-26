@@ -8,11 +8,13 @@ export function SupplierRanking({
   rows,
   unit,
   historical,
+  onPoint,
   palette,
 }: {
   rows: AggregatedRow[];
   unit: string;
   historical?: boolean;
+  onPoint?: (name: string) => void;
   palette?: ChartPalette;
 }) {
   const [search, setSearch] = useState('');
@@ -57,7 +59,16 @@ export function SupplierRanking({
                 {rank}
               </span>
               <span className="min-w-0 flex-1 break-words">
-                {row.dimension}
+                {onPoint ? (
+                  <button
+                    className="text-left hover:underline"
+                    onClick={() => onPoint(row.dimension)}
+                  >
+                    {row.dimension}
+                  </button>
+                ) : (
+                  row.dimension
+                )}
               </span>
               <span className="whitespace-nowrap font-medium tabular-nums">
                 {metric.format(row.value)} {unit}

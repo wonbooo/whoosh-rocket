@@ -1,3 +1,4 @@
+import { ChartSettings, TableSettings } from './ChartSettings';
 import { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, Eye, Sparkles } from 'lucide-react';
 import { useDecision } from '@/components/shared/useDecision';
@@ -258,7 +259,22 @@ export function DatasetEditor({
           ) : active === 'columns' ? (
             <DetailFields {...fieldProps} />
           ) : active === 'review' ? (
-            <GuideSummary {...common} />
+            <>
+              <GuideSummary {...common} />
+              {mode === 'detail' ? (
+                <TableSettings
+                  value={draft.tableView}
+                  choose={(tableView) => update({ tableView })}
+                />
+              ) : (
+                <ChartSettings
+                  type={draft.chartType}
+                  theme={theme}
+                  look={draft.chartStyle}
+                  choose={(chartStyle) => update({ chartStyle })}
+                />
+              )}
+            </>
           ) : (
             <AxisField {...fieldProps} step={active} />
           )}

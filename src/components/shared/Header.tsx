@@ -1,3 +1,6 @@
+import { GuideEntry } from '@/features/guide/GuideEntry';
+import { changeErpAccess, useErpAccess } from '@/apis/kingdee/access';
+import { ExitButton } from './ExitGuard';
 import { useDecision } from './useDecision';
 import { pendingWork } from '@/lib/usePendingWork';
 import { useBusinessDay } from '@/lib/useBusinessDay';
@@ -10,16 +13,30 @@ import {
   loginByPassword,
 } from '@/apis/kingdee/client';
 import { LogoMark } from '@/components/shared/LogoMark';
-import { SettingsDialog } from '@/components/shared/SettingsDialog';
+import { lazy, Suspense } from 'react';
 import { UpdateButton } from '@/components/shared/UpdateOffer';
 import { Button } from '@/components/ui/button';
 import { LicenseImportPage } from '@/features/license/LicenseImportPage';
 import { useLicense } from '@/features/license/LicenseContext';
-import { useToast } from '@/hooks/use-toast';
+import { toast } from '@/hooks/use-toast';
 import { useKingdeeStore, loadConnection } from '@/store/useKingdeeStore';
 
+const SettingsDialog = lazy(() =>
+  import('@/components/shared/SettingsDialog').then((m) => ({
+    default: m.SettingsDialog,
+  })),
+);
 export function Header() {
+  const access = useErpAccess();
+  useEffect(() => {
+    void changeErpAccess();
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setSettingsOpen(true);
+    window.addEventListener('whoosh-connection-settings', open);
+    return () => window.removeEventListener('whoosh-connection-settings', open);
+  }, []);
   const [changeLicenseOpen, setChangeLicenseOpen] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const sessionId = useKingdeeStore((state) => state.sessionId);
@@ -33,7 +50,6 @@ export function Header() {
   const canConnect = useKingdeeStore((state) => state.hasSettings());
   const { orgId, orgName, acctName, userName, username, serverUrl } =
     useKingdeeStore();
-  const { toast } = useToast();
 
   useEffect(() => {
     void loadConnection().catch(() =>
@@ -43,7 +59,7 @@ export function Header() {
         variant: 'destructive',
       }),
     );
-  }, [toast]);
+  }, []);
   const connected = Boolean(sessionId);
 
   const handleConnect = async () => {
@@ -126,6 +142,15 @@ export function Header() {
           </div>
         )}
         <div className="flex shrink-0 items-center gap-1 xl:gap-3">
+          {(access.locked || access.error) && (
+            <Link
+              to="/work/settings"
+              className="wo-btn sm"
+              title="在系统设置核对金蝶只读保护"
+            >
+              {access.error ? '暂停写入' : '只读保护'}
+            </Link>
+          )}
           {expiring ? (
             <div className="hidden items-center gap-1 xl:flex">
               {license?.status.expiresAt ? (
@@ -145,7 +170,9 @@ export function Header() {
           ) : null}
           <span
             className={
-              connected ? 'text-sm text-emerald-600' : 'text-sm text-red-500'
+              connected
+                ? 'wo-connected text-sm text-emerald-600'
+                : 'text-sm text-red-500'
             }
           >
             {connected ? '已连接金蝶' : '未连接金蝶'}
@@ -163,7 +190,7 @@ export function Header() {
           ) : (
             <Button
               type="button"
-              className="h-9 rounded-lg bg-[var(--buzz-green)] px-4 text-[var(--buzz-void)] shadow-none hover:bg-[var(--buzz-green)]/80"
+              className="h-9 rounded-lg bg-[var(--buzz-green)] px-4 text-[var(--wo-ink)] shadow-none hover:bg-[var(--buzz-green)]/80"
               disabled={connecting}
               onClick={() => {
                 void handleConnect();
@@ -174,6 +201,7 @@ export function Header() {
             </Button>
           )}
           <UpdateButton />
+          <GuideEntry />
           <Button
             type="button"
             variant="ghost"
@@ -184,16 +212,27 @@ export function Header() {
           >
             <Settings className="h-5 w-5" />
           </Button>
+          <ExitButton />
         </div>
       </div>
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        onLicense={() => {
-          setSettingsOpen(false);
-          setChangeLicenseOpen(true);
-        }}
-      />
+      {settingsOpen && (
+        <Suspense
+          fallback={
+            <span className="text-xs text-muted-foreground" role="status">
+              正在打开设置…
+            </span>
+          }
+        >
+          <SettingsDialog
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            onLicense={() => {
+              setSettingsOpen(false);
+              setChangeLicenseOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
       {changeLicenseOpen ? (
         <div className="fixed inset-0 z-50">
           <LicenseImportPage

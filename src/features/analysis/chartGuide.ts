@@ -1,3 +1,9 @@
+import {
+  extraCharts,
+  extraKeys,
+  type ExtraChart,
+  numericDistribution,
+} from './moreCharts';
 import { CHART_TYPES } from './chartSpec';
 import { isIdentifier } from './model';
 import {
@@ -23,6 +29,9 @@ export const chartName = (type: ChartType) =>
   CHART_TYPES.find((t) => t.value === type)!.label;
 
 export const chartExamples: Record<ChartType, string> = {
+  ...(Object.fromEntries(
+    extraKeys.map((type) => [type, extraCharts[type][2]]),
+  ) as Record<ExtraChart, string>),
   bar: '比较不同类别的高低，例如各供应商的采购金额。',
   'bar-horizontal': '横向比较各类别的大小，适合名称较长的项目。',
   'bar-stacked': '在每根柱子里分颜色显示组成，例如各月不同物料的采购金额。',
@@ -54,6 +63,11 @@ function groupingHint(type: ChartType, catalog?: FieldCatalog | null) {
     : '可以选择日期或业务分类。';
   if (shape === 'distribution')
     return '选择一个数值字段，图表会按区间显示频次。';
+  if (
+    shape === 'sequence' ||
+    (shape === 'matrix' && !['heatmap', 'cell'].includes(type))
+  )
+    return chartExamples[type];
   if (shape === 'matrix') return '选一个分类作为列，下一步再选每一行代表什么。';
   if (shape === 'share') return '每个类别占一份。' + example;
   if (type === 'bar-horizontal') return '每个类别显示为一条横条。' + example;
@@ -92,7 +106,7 @@ export function guideSteps(
         shape === 'distribution'
           ? '想观察哪个数值的分布？'
           : shape === 'matrix'
-            ? '每一列代表什么？'
+            ? labels.dimension + '代表什么？'
             : '按什么分组？',
       hint: groupingHint(type, catalog),
     });
@@ -100,8 +114,10 @@ export function guideSteps(
     steps.push({
       id: 'series',
       label: labels.series,
-      question: '每一行代表什么？',
-      hint: '选择另一种分类。每个格子会显示所在行和列交叉后的结果。',
+      question: labels.series + '代表什么？',
+      hint: ['heatmap', 'cell'].includes(type)
+        ? '选择另一种分类。每个格子会显示所在行和列交叉后的结果。'
+        : '选择与第一项不同的分类字段。' + chartExamples[type],
     });
   if (needs.measure)
     steps.push({
@@ -111,7 +127,7 @@ export function guideSteps(
         type === 'boxplot'
           ? '想看哪个数值的分布？'
           : shape === 'matrix'
-            ? '颜色深浅代表什么？'
+            ? labels.measure + '代表什么？'
             : shape === 'share'
               ? '每一份的大小代表什么？'
               : shape === 'single'
@@ -200,7 +216,7 @@ export function stepIssue(
       const f = catalog?.fields.find((x) => x.key === key);
       if (id === 'series' && key.trim() === d.dimension.field.trim())
         return '请选择与 X 轴不同的分类字段。';
-      if (d.chartType === 'histogram' && f && f.kind !== 'number')
+      if (numericDistribution(d.chartType) && f && f.kind !== 'number')
         return '分布字段需要选择数值。';
       return '';
     }

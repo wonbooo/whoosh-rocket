@@ -251,10 +251,9 @@ function resolveArrivalFields(
   const dateField = firstCaption(catalog, dates) ?? findByKey(catalog, 'FDate');
   // FMustQty 在部分账套为计划量，只在元数据明确为实收时才使用。
   const qtyField =
-    (catalog.formId.toUpperCase() === 'STK_INSTOCK'
-      ? findByKey(catalog, 'FRealQty')
-      : findByKey(catalog, 'FActReceiveQty')) ??
-    firstCaption(catalog, quantities);
+    catalog.formId.toUpperCase() === 'STK_INSTOCK'
+      ? (findByKey(catalog, 'FRealQty') ?? firstCaption(catalog, quantities))
+      : firstCaption(catalog, quantities);
   const billField =
     firstCaption(catalog, bills) ??
     findByKey(catalog, 'FOrderBillNo') ??
@@ -318,7 +317,7 @@ export function resolveReceiveFields(catalog: FieldCatalog): {
   return resolveArrivalFields(
     catalog,
     ['收料日期', '单据日期'],
-    ['实收数量', '实收数', '交货数量', '实到数量'],
+    ['实收数量', '实收数'],
     ['订单单号', '采购订单号', '源单编号'],
   );
 }

@@ -1,3 +1,4 @@
+import { useWriteBlocked } from '@/apis/kingdee/access';
 import { useDecision } from '@/components/shared/useDecision';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -47,6 +48,7 @@ export function BatchDetails({
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
   const busy = batchBusy(batch.id) || checking;
+  const writeBlocked = useWriteBlocked();
   const handle = async (fn: () => Promise<unknown>) => {
     if (busy) return;
     setChecking(true);
@@ -373,7 +375,7 @@ export function BatchDetails({
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={busy}
+                          disabled={busy || writeBlocked}
                           onClick={() =>
                             void handle(() => run('create', [item.id]))
                           }
@@ -490,11 +492,13 @@ export function BatchDetails({
       )}
       <footer className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t bg-background py-3">
         <span className="mr-auto text-xs text-muted-foreground">
-          仅操作状态已核实的回单，最终权限由金蝶校验
+          {writeBlocked
+            ? '当前仅可核对，已暂停金蝶写入'
+            : '仅操作状态已核实的回单，最终权限由金蝶校验'}
         </span>
         {pendingIds.length > 1 && (
           <Button
-            disabled={busy}
+            disabled={busy || writeBlocked}
             onClick={() => void handle(() => run('create', pendingIds))}
           >
             继续创建未发送的 {pendingIds.length} 组
@@ -502,7 +506,7 @@ export function BatchDetails({
         )}
         {failedIds.length > 1 && (
           <Button
-            disabled={busy}
+            disabled={busy || writeBlocked}
             onClick={() => void handle(() => run('create', failedIds))}
           >
             重试失败的 {failedIds.length} 组
@@ -515,6 +519,7 @@ export function BatchDetails({
               variant={action === 'submit' ? 'default' : 'outline'}
               disabled={
                 busy ||
+                writeBlocked ||
                 selected.length === 0 ||
                 ids.filter((id) => chosen.has(id)).length !== chosen.size
               }

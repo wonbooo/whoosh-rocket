@@ -4,13 +4,17 @@ use chrono::{Local, NaiveDate};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // GTK 初始化之前优先 XWayland，尊重显式选择及纯 Wayland 会话。
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GDK_BACKEND").is_none()
+        && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+        && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+    {
+        std::env::set_var("GDK_BACKEND", "x11,wayland");
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            shell::restore(app)
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -30,17 +34,7 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-                let handle = app.handle().clone();
-                window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::Destroyed = event {
-                        // 主窗口关闭即完全退出，桌宠窗口不能把进程留下来。
-                        handle.exit(0);
-                    }
-                });
-            }
+            shell::attach(app.handle());
             desktop::restore(app.handle());
             Ok(())
         })
@@ -58,8 +52,12 @@ pub fn run() {
             db_delete,
             db_list,
             db_compare_exchange,
+            office::restore_office,
+            office::send_office_message,
+            export::save_export,
             kingdee::kingdee_credential,
             kingdee::kingdee_request,
+            kingdee::kingdee_read_only,
             kingdee::kingdee_cancel,
             freelm::freelm_complete,
             freelm::freelm_destination,
@@ -141,6 +139,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Reopen { .. }) {
+                shell::restore(app);
+            }
             if let tauri::RunEvent::Exit = event {
                 deskling_host::shutdown(app);
             }
@@ -153,6 +155,7 @@ mod bootstrap;
 mod deskling_host;
 mod desktop;
 mod environment;
+mod export;
 mod foreground;
 mod freellmapi;
 mod freelm;
@@ -161,12 +164,14 @@ mod kingdee;
 mod license;
 mod license_keys;
 mod memory;
+mod office;
 mod pending_requests;
 mod pet_import;
 mod pet_manage;
 mod pet_state;
 mod runtime;
 mod settings;
+mod shell;
 mod stock;
 mod store;
 mod stt;

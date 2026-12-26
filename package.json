@@ -21,14 +21,18 @@
     "test:coverage": "vitest run --coverage",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build --bundles nsis",
+    "tauri:build": "tauri build",
+    "tauri:mac": "tauri build --target universal-apple-darwin --bundles app,dmg",
+    "tauri:linux": "tauri build --bundles deb,rpm,appimage",
     "prepare": "husky"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,json,css,md}": "prettier --write"
   },
   "dependencies": {
+    "@antv/g-plugin-rough-canvas-renderer": "2.1.1",
     "@antv/g2": "5.4.8",
+    "@antv/s2": "2.7.2",
     "@fontsource/noto-sans-sc": "^5.3.2",
     "@fontsource/zcool-qingke-huangyou": "^5.3.0",
     "@hookform/resolvers": "^5.2.1",
@@ -43,6 +47,7 @@
     "axios": "^1.11.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "html2canvas": "1.4.1",
     "lucide-react": "^0.542.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",

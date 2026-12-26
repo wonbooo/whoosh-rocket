@@ -12,6 +12,7 @@ import {
   replaceIfCurrent,
   type PersistedRecord,
 } from '@/lib/persistedRecord';
+import { keepHistory } from './versions';
 import { privateNamespace } from '@/store/useKingdeeStore';
 
 export const analysisNamespace = () => privateNamespace('analysis');
@@ -115,6 +116,7 @@ export function loadAnalysisSettings(
 export function encodeWorkspace(
   state: Contents,
   previous: AnalysisWorkspace | null,
+  raw: string | null = null,
 ) {
   const current = normalize({
     datasets: state.datasets,
@@ -123,7 +125,12 @@ export function encodeWorkspace(
     hiddenTemplateIds:
       state.hiddenTemplateIds ?? previous?.hiddenTemplateIds ?? [],
   });
-  return JSON.stringify({ version: 2, current, previous });
+  return JSON.stringify({
+    version: 2,
+    current,
+    previous,
+    history: keepHistory(raw, previous, current),
+  });
 }
 
 /** 一个键一次原子写入。比较读取时取得的原文，防止覆盖其他窗口的新版本。 */
@@ -133,7 +140,7 @@ export async function commitWorkspace(
   next: Contents,
   previous: AnalysisWorkspace | null,
 ) {
-  const raw = encodeWorkspace(next, previous);
+  const raw = encodeWorkspace(next, previous, expected);
   if (!(await replaceIfCurrent(record, WORKSPACE_KEY, expected, raw)))
     throw new Error('配置已在其他窗口变更，请重新加载后再编辑');
   return raw;
@@ -144,7 +151,10 @@ export function saveAnalysisState(
   record: PersistedRecord = currentRecord(),
 ) {
   const previous = readWorkspace(record);
-  return record.set(WORKSPACE_KEY, encodeWorkspace(state, previous));
+  return record.set(
+    WORKSPACE_KEY,
+    encodeWorkspace(state, previous, record.get(WORKSPACE_KEY)),
+  );
 }
 export function saveAnalysisSettings(
   settings: { themeId: string; hiddenTemplateIds?: string[] },

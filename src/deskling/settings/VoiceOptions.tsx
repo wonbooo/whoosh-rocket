@@ -82,7 +82,7 @@ export function VoiceOptions({ draft, setField }: Options) {
     <div className="flex max-w-[620px] flex-col gap-4">
       <Section
         title="朗读"
-        note="Edge 在线语音无需 Key；失败会自动回落到系统语音。聊天里的 🎙 用 Web Speech 做语音输入（Windows 另有离线识别兜底）。自定义语音来源可通过 registerVoiceProvider 注册。"
+        note="聊天语音输入默认尝试 Web Speech。Windows 支持系统离线识别。macOS 和 Linux 可配置 WHOOSH_WHISPER_MODEL 使用本机 whisper-cli 和 FFmpeg，启用后仅在点击麦克风时录音。"
       >
         <Toggle
           checked={draft.voice.enabled}

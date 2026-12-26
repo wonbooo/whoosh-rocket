@@ -1,4 +1,5 @@
 export type ChartType =
+  | import('./moreCharts').ExtraChart
   | 'bar'
   | 'bar-horizontal'
   | 'bar-stacked'
@@ -75,6 +76,8 @@ export interface Dataset {
   filters: Filter[];
   limit: number;
   chartType: ChartType;
+  chartStyle?: import('./chartStyles').ChartStyle;
+  tableView?: 'plain' | 's2';
   origin?: DatasetOrigin;
   /** 数据集只属于这一块看板。 */
   dashboardId?: string;
@@ -97,6 +100,8 @@ export interface Widget {
 }
 
 export interface Dashboard {
+  pivot?: import('../office/pivotSchema').Pivot;
+  insight?: import('../insights/registry').InsightSettings;
   review?: 'supplier';
   id: string;
   name: string;
@@ -105,6 +110,8 @@ export interface Dashboard {
 }
 
 export interface SavedBoardTemplate {
+  pivot?: Dashboard['pivot'];
+  insight?: Dashboard['insight'];
   review?: 'supplier';
   id: string;
   name: string;

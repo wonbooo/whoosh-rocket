@@ -5,7 +5,7 @@ import { connectionKey, useKingdeeStore } from '@/store/useKingdeeStore';
 import { runQuery, type QueryChartResult } from './query';
 import { fieldKeys, compileFilters } from './model';
 import { ChartView } from './ChartView';
-import { boardPalette, columnHeaders } from './chartPresentation';
+import { boardPalette, columnHeaders, queryFields } from './chartPresentation';
 import type { BoardTheme } from './themes';
 import type { FieldCatalog } from './catalog';
 import type { Dataset, Filter } from './types';
@@ -43,7 +43,7 @@ export function useGuidePreview(
       ? '此表单不支持看板的组织筛选。'
       : '',
   ].join('');
-  const key = JSON.stringify([day, scope, dataset]);
+  const key = JSON.stringify([day, scope, queryFields(dataset)]);
   const active = useRef<AbortController | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   useEffect(() => {

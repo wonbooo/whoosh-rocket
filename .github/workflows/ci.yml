@@ -45,6 +45,52 @@ jobs:
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
       - name: Ensure builds do not mutate the dependency locks
         run: git diff --exit-code -- bun.lock voice/bun.lock src-tauri/Cargo.lock
+  unix-desktop:
+    # Keep the Windows release job independent of the local-build targets.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # macOS has a dedicated workflow with downloadable universal artifacts.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      HUSKY: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf rpm desktop-file-utils xvfb openbox dbus-x11
+      - run: bash scripts/build-unix.sh
+      - name: Check frontend behavior on the host platform
+        run: bun run test --run --maxWorkers 4 --minWorkers 1 --testTimeout 25000
+      - run: python3 -B -m unittest discover -s scripts -p 'test_pack_offline.py'
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+      - name: Verify close, minimize and explicit exit under X11
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          xvfb-run -a dbus-run-session -- bash -ec '
+            openbox >/dev/null 2>&1 &
+            wm=$!
+            trap "kill $wm || true" EXIT
+            sleep 1
+            cargo test --locked --manifest-path src-tauri/Cargo.toml --lib shell::main_close_minimizes_and_explicit_exit_destroys -- --ignored --exact
+          '
+      - run: git diff --exit-code -- bun.lock voice/bun.lock src-tauri/Cargo.lock
   msrv:
     runs-on: windows-latest
     timeout-minutes: 45

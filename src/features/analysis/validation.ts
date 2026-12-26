@@ -1,3 +1,6 @@
+import { chartStyleSchema } from './chartStyles';
+import { pivotSchema } from '../office/pivotSchema';
+import { insightSchema } from '../insights/registry';
 import { z } from 'zod';
 import { CHART_TYPES } from './chartSpec';
 import { RELATIVE_DATES, validateDataset } from './model';
@@ -58,6 +61,8 @@ const dataset = z.object({
   filters: filters.default([]),
   limit: z.number().int().min(0).max(100000),
   chartType: chartType.default('bar'),
+  chartStyle: chartStyleSchema.optional(),
+  tableView: z.enum(['plain', 's2']).optional(),
   origin: z
     .object({ templateId: id, version: z.number().int().positive().optional() })
     .optional(),
@@ -80,6 +85,8 @@ const widget = z.object({
   layout,
 });
 const dashboard = z.object({
+  insight: insightSchema.optional(),
+  pivot: pivotSchema.optional(),
   review: z.literal('supplier').optional(),
   id,
   name,

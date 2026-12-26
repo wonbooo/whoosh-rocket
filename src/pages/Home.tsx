@@ -1,4 +1,6 @@
+import HomeWelcome from '@/features/guide/HomeWelcome';
 import { useDiagnostics, localTime } from '@/store/useDiagnostics';
+import { lazy, Suspense } from 'react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Briefcase, FileText, Plus, Download, ArrowRight } from 'lucide-react';
@@ -7,6 +9,7 @@ import { BatchList } from '@/features/orders/BatchList';
 import { useBatches, needsReview } from '@/features/orders/batches';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 
+const HomeSummary = lazy(() => import('@/features/office/HomeSummary'));
 const kinds = [
   { kind: 'subcontract', icon: FileText, color: 'bg-teal-100 text-teal-800' },
   { kind: 'packaging', icon: Briefcase, color: 'bg-sky-100 text-sky-800' },
@@ -27,7 +30,9 @@ export default function Home() {
     setRetry(undefined);
     setLoading(true);
     try {
-      (await import('@/features/orders/templates')).downloadOrderTemplate(kind);
+      const { downloadOrderTemplate } =
+        await import('@/features/orders/templates');
+      await downloadOrderTemplate(kind);
     } catch {
       setRetry({ kind, template });
     } finally {
@@ -44,8 +49,14 @@ export default function Home() {
   );
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 xl:p-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div
+        data-world-zone=""
+        className="wo-home-heading flex flex-wrap items-end justify-between gap-3"
+      >
         <div>
+          <Link className="wo-scenelink" to="/work/appearance">
+            外观与主题 <ArrowRight size={12} />
+          </Link>
           <h1 className="text-2xl font-semibold tracking-tight">采购工作台</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {!connected
@@ -74,14 +85,18 @@ export default function Home() {
           </Link>
         )}
       </div>
+      <HomeWelcome />
       {error && <p role="alert">{error}</p>}
+      <Suspense fallback={null}>
+        <HomeSummary pending={pending} />
+      </Suspense>
       {!!todo.length && (
         <section>
           <h2 className="mb-3 font-semibold">待处理</h2>
           <BatchList batches={todo.slice(0, 3)} />
         </section>
       )}
-      <section>
+      <section data-guide="templates">
         <h2 className="mb-3 font-semibold">快速下单</h2>
         <div className="grid gap-3 md:grid-cols-3">
           {kinds.map(({ kind, icon: Icon, color }) => {
@@ -121,7 +136,7 @@ export default function Home() {
         </div>
         {loading && (
           <p className="mt-2 text-sm" role="status">
-            正在加载下单工具…
+            正在准备并保存模板…
           </p>
         )}
         {retry && (

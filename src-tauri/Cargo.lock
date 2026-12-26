@@ -5708,6 +5708,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "getrandom 0.2.17",
+ "hmac",
  "hostname",
  "keyring",
  "log",

@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { IssueLicenseDialog } from '@/features/license/IssueLicenseDialog';
+import { lazy, Suspense } from 'react';
+const IssueLicenseDialog = lazy(() =>
+  import('@/features/license/IssueLicenseDialog').then((m) => ({
+    default: m.IssueLicenseDialog,
+  })),
+);
 
 const DOUBLE_CTRL_MS = 400;
 
@@ -45,5 +50,9 @@ export function IssueLicenseHotkey() {
     };
   }, []);
 
-  return <IssueLicenseDialog open={open} onOpenChange={setOpen} />;
+  return open ? (
+    <Suspense fallback={null}>
+      <IssueLicenseDialog open={open} onOpenChange={setOpen} />
+    </Suspense>
+  ) : null;
 }

@@ -1,3 +1,4 @@
+import { requireWriteAccess } from '@/apis/kingdee/access';
 import { reconcileDocument, record } from './reconcile';
 import { whenHydrated } from '@/lib/persistedRecord';
 import { noteIssue } from '@/store/useDiagnostics';
@@ -267,7 +268,9 @@ export async function executeBatch(
   first = false,
   onRegistered?: () => void,
 ) {
+  requireWriteAccess();
   return lockBatch(batch.id, async () => {
+    requireWriteAccess();
     assertScope(batch);
     const generation = useKingdeeStore.getState().generation;
     await whenHydrated(batchNamespace());
@@ -289,6 +292,7 @@ export async function executeBatch(
     }
     let saved = batch;
     for (const id of ids) {
+      requireWriteAccess();
       assertScope(saved);
       assertGeneration(generation);
       const active = structuredClone(saved);
@@ -326,6 +330,14 @@ export async function executeBatch(
       }
       saved = next;
     }
+    if (
+      typeof window !== 'undefined' &&
+      action === 'create' &&
+      saved.items
+        .filter((i) => selected.has(i.id))
+        .every((i) => i.status === 'done')
+    )
+      window.dispatchEvent(new Event('wo-created'));
     return saved;
   });
 }

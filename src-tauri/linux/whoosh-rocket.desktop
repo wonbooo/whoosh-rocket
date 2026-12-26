@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Whoosh Rocket
+Name[zh_CN]=咻咻小火箭
+Name[zh_TW]=咻咻小火箭
+Comment=Procurement and inventory workbench
+Comment[zh_CN]=采购、库存与供应商分析工作台
+Exec=whoosh-rocket
+Icon=whoosh-rocket
+Terminal=false
+Categories=Office;Finance;
+StartupNotify=true

@@ -4,7 +4,10 @@ use crate::pending_requests::{cancel_request, RequestGuard, Service};
 use futures_util::future::{select, Either};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 use tauri::{AppHandle, WebviewWindow};
 
 const LOGIN: &str = "Kingdee.BOS.WebApi.ServicesStub.AuthService.ValidateUser";
@@ -31,6 +34,79 @@ const METHODS: &[&str] = &[
     "SwitchOrg",
     "GetSysReportData",
 ];
+
+fn is_read(service: &str) -> bool {
+    service == LOGIN
+        || service == CENTERS
+        || matches!(
+            service.strip_prefix(FORM),
+            Some(
+                "ExecuteBillQuery"
+                    | "BillQuery"
+                    | "QueryBusinessInfo"
+                    | "QueryGroupInfo"
+                    | "View"
+                    | "GetSysReportData"
+            )
+        )
+}
+
+#[derive(Default)]
+struct Access {
+    locked: bool,
+    writes: usize,
+}
+
+static ACCESS: Mutex<Access> = Mutex::new(Access {
+    locked: false,
+    writes: 0,
+});
+
+impl Access {
+    fn mode(&mut self, requested: Option<bool>) -> Result<bool, String> {
+        if let Some(locked) = requested {
+            if locked && self.writes > 0 {
+                return Err("仍有金蝶写入在处理，完成后再开启只读保护".into());
+            }
+            self.locked = locked;
+        }
+        Ok(self.locked)
+    }
+}
+
+struct WritePermit<'a>(&'a Mutex<Access>);
+impl Drop for WritePermit<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.0.lock() {
+            state.writes -= 1;
+        }
+    }
+}
+
+fn reserve<'a>(
+    access: &'a Mutex<Access>,
+    service: &str,
+) -> Result<Option<WritePermit<'a>>, String> {
+    if is_read(service) {
+        return Ok(None);
+    }
+    let mut mode = access.lock().map_err(|_| "无法确认金蝶访问模式")?;
+    if mode.locked {
+        return Err("金蝶只读保护已开启，未发送写入请求".into());
+    }
+    mode.writes += 1;
+    Ok(Some(WritePermit(access)))
+}
+
+/// 进程级保护只由主窗口切换。不随登录、切换账号或刷新而解除。
+#[tauri::command]
+pub fn kingdee_read_only(window: WebviewWindow, enabled: Option<bool>) -> Result<bool, String> {
+    super::require_main(&window)?;
+    ACCESS
+        .lock()
+        .map_err(|_| "无法确认金蝶访问模式")?
+        .mode(enabled)
+}
 
 fn destination(server: &str, service: &str) -> Result<reqwest::Url, String> {
     let mut url = reqwest::Url::parse(server).map_err(|_| "金蝶服务器地址无效")?;
@@ -116,6 +192,7 @@ pub async fn kingdee_request(
 ) -> Result<String, String> {
     super::require_main(&window)?;
     let url = destination(&server, &service)?;
+    let _permit = reserve(&ACCESS, &service)?;
     let rid = body
         .get("rid")
         .and_then(Value::as_str)
@@ -175,6 +252,37 @@ pub async fn kingdee_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_only_blocks_mutations_even_for_direct_invocations() {
+        let gate = Mutex::new(Access::default());
+        let write = reserve(&gate, &format!("{FORM}Save")).unwrap().unwrap();
+        assert!(gate.lock().unwrap().mode(Some(true)).is_err());
+        drop(write);
+        assert!(gate.lock().unwrap().mode(Some(true)).unwrap());
+        for method in METHODS {
+            let ok = matches!(
+                *method,
+                "ExecuteBillQuery"
+                    | "BillQuery"
+                    | "QueryBusinessInfo"
+                    | "QueryGroupInfo"
+                    | "View"
+                    | "GetSysReportData"
+            );
+            assert_eq!(
+                reserve(&gate, &format!("{FORM}{method}")).is_ok(),
+                ok,
+                "{method}"
+            );
+        }
+        assert!(reserve(&gate, LOGIN).is_ok());
+        assert!(reserve(&gate, CENTERS).is_ok());
+        assert!(reserve(&gate, "other.ExecuteBillQuery").is_err());
+        assert!(reserve(&gate, "other").is_err());
+        assert!(!gate.lock().unwrap().mode(Some(false)).unwrap());
+        assert!(reserve(&gate, &format!("{FORM}Submit")).is_ok());
+    }
+
     #[test]
     fn cancellation_is_scoped_and_pending_ids_are_released_on_drop() {
         let (guard, mut first) = RequestGuard::register(Service::Erp, "request-1").unwrap();

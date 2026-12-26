@@ -1,3 +1,4 @@
+import { numericDistribution } from './moreCharts';
 import type { FieldCatalog } from './catalog';
 import type { Dataset, Filter } from './types';
 
@@ -80,7 +81,7 @@ export function balanceField(receive: boolean) {
 }
 
 const entryField =
-  /^(?:FMaterialI[dD]|FQty|FDeliveryDate|FMRP(?:Close|Freeze|Terminate)Status|FReceiveQty|FStockInQty|FMrbQty|FRemain(?:Receive|StockIn)Qty|FAllAmount|FAmount|FPrice|FPriceQty|FTaxPrice|FRealQty|FMustQty|FActlandQty|FActReceiveQty|FUnitId|FInspectQty|FQualifiedQty|FUnqualifiedQty|FRMREALQTY|FReceiveOrgId|FPOOrderEntry_FEntryID|FPOORDERENTRYID|FEntryID|F.*_FEntryID)$/i;
+  /^(?:FMaterialI[dD]|FQty|FDeliveryDate|FMRP(?:Close|Freeze|Terminate)Status|FReceiveQty|FStockInQty|FMrbQty|FRemain(?:Receive|StockIn)Qty|FAllAmount|FAmount|FEntryAmount|FEntryTaxAmount|FPrice|FPriceQty|FTaxPrice|FRealQty|FMustQty|FActlandQty|FActReceiveQty|FUnitId|FInspectQty|FQualifiedQty|FUnqualifiedQty|FRMREALQTY|FReceiveOrgId|FPOOrderEntry_FEntryID|FPOORDERENTRYID|FEntryID|F.*_FEntryID)$/i;
 function fieldRoot(s: string) {
   return s.trim().split('.')[0];
 }
@@ -96,7 +97,7 @@ export function isBillAmount(s: string) {
   return /^FBill(?:All)?Amount$/i.test(s.trim());
 }
 export function isMoney(s: string) {
-  return /^F(?:Bill)?(?:All)?Amount$/i.test(s.trim());
+  return /^F(?:(?:Bill)?(?:All)?|Entry(?:Tax)?)Amount$/i.test(s.trim());
 }
 export function groupingKeys(dataset: Dataset): string[] {
   return [
@@ -113,7 +114,7 @@ export function groupingKeys(dataset: Dataset): string[] {
 export function numericFields(d: Dataset): string[] {
   if (d.columns.length)
     return d.columns.filter((c) => c.sum).map((c) => c.field);
-  if (d.chartType === 'histogram') return [d.dimension.field];
+  if (numericDistribution(d.chartType)) return [d.dimension.field];
   return d.aggregation === 'sum' ? [d.measure.field] : [];
 }
 
@@ -123,7 +124,38 @@ export function aggregationProblem(
   catalog?: FieldCatalog | null,
 ): string | undefined {
   const fields = groupingKeys(d);
-  if (!numericFields(d).some(isBillAmount)) return;
+  const numeric = numericFields(d);
+  if (d.formId.toUpperCase() === 'PUR_PURCHASEORDER') {
+    const used = [...fields, ...numeric].map(fieldRoot);
+    const prepayment = used.some(
+      (k) =>
+        /^FAmount$/i.test(k) ||
+        catalog?.fields.some(
+          (f) =>
+            f.key.toLowerCase() === k.toLowerCase() &&
+            /^FOrderActualPaySubEntity$/i.test(f.entity),
+        ),
+    );
+    if (
+      prepayment &&
+      used.some(
+        (k) =>
+          !/^FAmount$/i.test(k) &&
+          (lineField(k) ||
+            isBillAmount(k) ||
+            catalog?.fields.some(
+              (f) =>
+                f.key.toLowerCase() === k.toLowerCase() &&
+                /^FPOOrderEntry$/i.test(f.entity),
+            )),
+      )
+    ) {
+      return '采购订单的实付预付金额 FAmount 来自独立子表，混用订单明细可能重复计数。采购含税额请选择 FAllAmount，不含税金额请选择 FEntryAmount。';
+    }
+    if (numeric.some((k) => /^FAmount$/i.test(k)))
+      return 'FAmount 是采购实付预付金额，不能按采购明细分录汇总。含税金额请选择 FAllAmount，不含税金额请选择 FEntryAmount。';
+  }
+  if (!numeric.some(isBillAmount)) return;
   const unstable = fields.find((key) => {
     if (lineField(key)) return true;
     const entity = catalog?.fields.find(

@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { history } from './versions';
+import { verifyWorkspace } from './validation';
 import {
   createRecord,
   whenHydrated,
@@ -26,6 +28,7 @@ import type { InstantiatedBoard } from '@/features/analysis/templates';
 type WriteStatus =
   'loading' | 'idle' | 'saving' | 'saved' | 'failed' | 'damaged';
 interface AnalysisStore extends AnalysisState {
+  restored?: number;
   scope: string;
   status: WriteStatus;
   failure: string;
@@ -179,6 +182,31 @@ export async function afterWorkspaceWrite() {
   );
 }
 
+export function readRevisions() {
+  return history(active.raw);
+}
+export function workspaceSnapshot() {
+  const s = useAnalysisStore.getState();
+  if (
+    !active.online ||
+    s.draft ||
+    !['idle', 'saved'].includes(s.status) ||
+    s.scope !== active.scope ||
+    !active.committed
+  )
+    throw new Error('工作区尚未就绪或有未保存的修改');
+  return { value: contents(s), namespace: active.namespace, raw: active.raw };
+}
+export async function replaceWorkspace(input: AnalysisWorkspace) {
+  const next = verifyWorkspace(input);
+  const snapshot = workspaceSnapshot();
+  if (JSON.stringify(snapshot.value) === JSON.stringify(next)) return;
+  const state = useAnalysisStore.getState();
+  useAnalysisStore.setState({ ...next, restored: (state.restored ?? 0) + 1 });
+  enqueue(next);
+  if (!(await afterWorkspaceWrite()))
+    throw new Error('配置写入失败，请在数据分析中重试或重新加载');
+}
 function upsert<T extends { id: string }>(items: T[], item: T): T[] {
   const index = items.findIndex((current) => current.id === item.id);
   if (index < 0) {

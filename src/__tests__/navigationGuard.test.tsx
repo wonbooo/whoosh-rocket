@@ -14,13 +14,18 @@ import {
 } from 'react-router-dom';
 import { vi } from 'vitest';
 import { transferableAbortController } from 'node:util';
+import { ExitButton, ExitGuard } from '@/components/shared/ExitGuard';
 import { NavigationGuard } from '@/components/shared/NavigationGuard';
 import { registerPendingWork, usePendingWork } from '@/lib/usePendingWork';
 
-const hooks = vi.hoisted(() => ({ listen: vi.fn(), stop: vi.fn() }));
+const hooks = vi.hoisted(() => ({
+  listen: vi.fn(),
+  stop: vi.fn(),
+  destroy: vi.fn(),
+}));
 vi.mock('@/apis/kingdee/transport', () => ({ isTauriRuntime: () => true }));
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => ({ onCloseRequested: hooks.listen }),
+  getCurrentWindow: () => ({ listen: hooks.listen, destroy: hooks.destroy }),
 }));
 
 function Draft() {
@@ -42,12 +47,15 @@ afterEach(() => {
 function guard() {
   hooks.listen.mockReset().mockResolvedValue(hooks.stop);
   hooks.stop.mockClear();
+  hooks.destroy.mockReset();
   const router = createMemoryRouter(
     [
       {
         path: '/',
         element: (
           <>
+            <ExitGuard />
+            <ExitButton />
             <NavigationGuard />
             <Outlet />
           </>
@@ -105,32 +113,57 @@ it('有下单草稿时保护刷新，切换页面可以先取消再明确放弃'
   }
 });
 
-it('原生关闭时拦截重复事件，取消保留草稿，确认才退出并释放监听', async () => {
+it('只订阅彻底退出事件，取消保留工作，重复点击托盘只需一次确认', async () => {
   const { unmount } = guard();
-  await waitFor(() => expect(hooks.listen).toHaveBeenCalledOnce());
-  const close = hooks.listen.mock.calls[0][0] as (event: {
-    preventDefault: () => void;
-  }) => Promise<void>;
-  const first = { preventDefault: vi.fn() };
-  const second = { preventDefault: vi.fn() };
+  await waitFor(() =>
+    expect(hooks.listen).toHaveBeenCalledWith(
+      'whoosh-exit-requested',
+      expect.any(Function),
+    ),
+  );
+  const exit = hooks.listen.mock.calls[0][1] as () => Promise<void>;
   let attempt!: Promise<void>;
   act(() => {
-    attempt = close(first);
+    attempt = exit();
+    void exit();
   });
-  await close(second);
-  expect(second.preventDefault).toHaveBeenCalledOnce();
   expect(await screen.findByRole('dialog')).toHaveTextContent('下单草稿');
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
   fireEvent.click(screen.getByText('取消'));
   await attempt;
-  expect(first.preventDefault).toHaveBeenCalledOnce();
-
-  const accepted = { preventDefault: vi.fn() };
-  act(() => {
-    attempt = close(accepted);
-  });
+  expect(hooks.destroy).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '彻底退出' }));
   fireEvent.click(await screen.findByText('仍然退出'));
-  await attempt;
-  expect(accepted.preventDefault).not.toHaveBeenCalled();
+  await waitFor(() => expect(hooks.destroy).toHaveBeenCalledOnce());
   unmount();
   await waitFor(() => expect(hooks.stop).toHaveBeenCalledOnce());
+});
+
+it('退出确认期间出现新的写单任务会阻止销毁窗口', async () => {
+  guard();
+  fireEvent.click(screen.getByRole('button', { name: '彻底退出' }));
+  let dispose!: () => void;
+  act(() => {
+    dispose = registerPendingWork('正在处理金蝶单据');
+  });
+  try {
+    fireEvent.click(await screen.findByText('仍然退出'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(hooks.destroy).not.toHaveBeenCalled();
+  } finally {
+    act(() => dispose());
+  }
+});
+
+it('无需授权或路由也能从托盘退出', async () => {
+  hooks.listen.mockReset().mockResolvedValue(hooks.stop);
+  hooks.destroy.mockReset();
+  render(<ExitGuard />);
+  await waitFor(() => expect(hooks.listen).toHaveBeenCalledOnce());
+  act(() => {
+    void hooks.listen.mock.calls[0][1]();
+  });
+  expect(await screen.findByRole('dialog')).toHaveTextContent('最小化到任务栏');
+  fireEvent.click(screen.getByText('彻底退出'));
+  await waitFor(() => expect(hooks.destroy).toHaveBeenCalledOnce());
 });

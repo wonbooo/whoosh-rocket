@@ -1,12 +1,13 @@
+import { extraChart, extraCharts, type ExtraChart } from './moreCharts';
 import { CHART_TYPES } from '@/features/analysis/chartSpec';
 import type { ChartType, Dataset, FieldRef } from '@/features/analysis/types';
 
 export type Presentation = 'chart' | 'detail';
 
 export type ChartShape =
-  'category' | 'share' | 'matrix' | 'distribution' | 'single';
+  'category' | 'share' | 'matrix' | 'distribution' | 'single' | 'sequence';
 
-const SHAPE_OF: Record<ChartType, ChartShape> = {
+const SHAPE_OF: Record<Exclude<ChartType, ExtraChart>, ChartShape> = {
   bar: 'category',
   'bar-horizontal': 'category',
   'bar-stacked': 'category',
@@ -30,6 +31,7 @@ const SHAPE_OF: Record<ChartType, ChartShape> = {
 
 const SHAPE_ORDER: ChartShape[] = [
   'category',
+  'sequence',
   'share',
   'matrix',
   'distribution',
@@ -38,6 +40,7 @@ const SHAPE_ORDER: ChartShape[] = [
 
 export const SHAPE_HINTS: Record<ChartShape, string> = {
   category: '比较各类的数值，可用另一个字段拆成多个系列',
+  sequence: '按当前分组顺序计算趋势、变化或均值',
   share: '看各类占整体的比例',
   matrix: '用两个分类交叉看数值',
   distribution: '看一个字段的分布',
@@ -57,7 +60,9 @@ export interface FieldNeeds {
 }
 
 export function chartShape(chartType: ChartType): ChartShape {
-  return SHAPE_OF[chartType];
+  return extraChart(chartType)
+    ? extraCharts[chartType][1]
+    : SHAPE_OF[chartType];
 }
 
 export function presentationOf(dataset: Dataset): Presentation {
@@ -91,6 +96,25 @@ export function measureNotNumericMessage(chartType: ChartType): string {
 }
 
 export function fieldLabels(chartType: ChartType): FieldLabels {
+  if (extraChart(chartType)) {
+    const shape = chartShape(chartType);
+    if (shape === 'distribution') return fieldLabels('histogram');
+    if (shape === 'share') return fieldLabels('pie');
+    if (['sankey', 'chord'].includes(chartType))
+      return {
+        dimension: '来源',
+        series: '去向',
+        measure: '流量',
+        aggregation: '统计方式',
+      };
+    if (shape === 'matrix')
+      return {
+        dimension: '分类',
+        series: '系列',
+        measure: '数值',
+        aggregation: '统计方式',
+      };
+  }
   switch (chartType) {
     case 'bar-horizontal':
       return {

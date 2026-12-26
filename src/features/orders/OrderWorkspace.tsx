@@ -1,3 +1,5 @@
+import { useWriteBlocked } from '@/apis/kingdee/access';
+import { quoteDraft, forgetQuote } from './quoteDraft';
 import { useDecision } from '@/components/shared/useDecision';
 import { usePendingWork } from '@/lib/usePendingWork';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -5,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { useKingdeeStore, connectionKey } from '@/store/useKingdeeStore';
 import { importExcel } from '@/lib/importExcel';
 import { businessDay, BUSINESS_TIME_ZONE } from '@/lib/businessDate';
-import { downloadWorkbook } from '@/lib/downloadWorkbook';
 import {
   groupLines,
   quantityText,
@@ -13,7 +14,7 @@ import {
   type OrderKind,
   type OrderImport,
 } from './types';
-import { resolveOwner } from './preflight';
+import { resolveOwner } from './resolveOwner';
 import { freezeBatch, useBatches } from './batches';
 import { executeBatch } from './operations';
 import { RangePager } from '@/components/shared/RangePager';
@@ -53,6 +54,10 @@ function OrderForm({
   remember?: (file: OrderImport | undefined) => void;
 }) {
   const decision = useDecision();
+  const [quote, offer] = useState(() => quoteDraft(kind));
+  useEffect(() => {
+    if (quote) forgetQuote();
+  }, [quote]);
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const writeLock = useRef(false);
@@ -98,7 +103,9 @@ function OrderForm({
     !data.issues.length &&
     !!chosen.length &&
     !disabled;
+  const writeBlocked = useWriteBlocked();
   const canSend =
+    !writeBlocked &&
     canCheck &&
     !!check &&
     !check.issues.length &&
@@ -124,6 +131,7 @@ function OrderForm({
   }
   async function load(file: File) {
     if (writeLock.current) return;
+    offer(undefined);
     if (data && !batchId && !data.issues.length) setBackup(data);
     clear();
     const controller = new AbortController();
@@ -297,6 +305,19 @@ function OrderForm({
           {target}
         </span>
       </div>
+      {quote && (
+        <div className="wo-note info">
+          <button
+            type="button"
+            className="wo-btn primary"
+            disabled={disabled}
+            onClick={() => void load(quote)}
+          >
+            读取比价清单并预检
+          </button>
+          仅带入选定的采购数量和单据字段。单价、币别和运费不写入金蝶，请核对物料单位。
+        </div>
+      )}
       {(error || history.error) && (
         <p
           role="alert"
@@ -351,7 +372,9 @@ function OrderForm({
                     size="sm"
                     onClick={() =>
                       void handle(async () => {
-                        downloadWorkbook('预检错误清单.xlsx', {
+                        const { downloadWorkbook } =
+                          await import('@/lib/downloadWorkbook');
+                        await downloadWorkbook('预检错误清单.xlsx', {
                           rows: [
                             ['工作表', '源行', '原因'],
                             ...data.issues.map((i) => [
@@ -488,6 +511,9 @@ function OrderForm({
             >
               核验金蝶资料
             </Button>
+            {writeBlocked && (
+              <span className="text-xs">当前只允许预检，未开放写入</span>
+            )}
             <Button disabled={!canSend} onClick={() => void handle(send)}>
               创建 {plan.length} 张{orderLabels[kind].form}
             </Button>

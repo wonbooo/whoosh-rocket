@@ -11,11 +11,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    ipc::Channel,
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, State,
-    WebviewWindow,
+    ipc::Channel, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition,
+    State, WebviewWindow,
 };
 
 use crate::ai::{self, AiEvent, AiSettings, ChatMessage, ChatResult};
@@ -263,6 +260,7 @@ pub fn get_desktop_geometry(
 }
 
 pub fn hide_all(app: &AppHandle) {
+    crate::stt::cancel_local(None, false);
     for label in ["pet", "pet-2", "pet-3", "settings", "history", "setup"] {
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.hide();
@@ -270,7 +268,7 @@ pub fn hide_all(app: &AppHandle) {
     }
 }
 
-/// 桌宠不能单独退出宿主应用；完全退出由主窗口关闭触发。
+/// 桌宠只能隐藏助手窗口。彻底退出由工作台统一确认。
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
     hide_all(&app);
@@ -443,6 +441,7 @@ pub async fn ai_chat(
 
 #[tauri::command]
 pub fn hide_window(window: WebviewWindow) {
+    crate::stt::cancel_local(Some(window.label()), false);
     let _ = window.hide();
     desktop::broadcast(window.app_handle());
 }
@@ -627,6 +626,11 @@ fn pointer_cursor_position(_scale: f64) -> Option<(i32, i32)> {
     use std::cell::RefCell;
     use x11_dl::xlib;
 
+    if std::env::var_os("DISPLAY").is_none()
+        || std::env::var("GDK_BACKEND").is_ok_and(|v| v.starts_with("wayland"))
+    {
+        return None;
+    }
     thread_local! {
         static XLIB: Option<xlib::Xlib> = xlib::Xlib::open().ok();
         static DISPLAY: RefCell<Option<*mut xlib::Display>> = const { RefCell::new(None) };
@@ -726,8 +730,7 @@ pub fn stop_pointers(app: &AppHandle) {
     }
     if let Ok(mut guard) = state.active_pets.lock() {
         *guard = 1;
-    }
-    let _ = app.remove_tray_by_id("deskling");
+    };
 }
 fn spawn_pointer_loop(window: WebviewWindow, app: AppHandle) {
     let runtime = app.state::<AppState>().runtime(window.label());
@@ -837,45 +840,6 @@ pub fn show_pets(app: &AppHandle) {
     desktop::broadcast(app);
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "显示宠物窗口", true, None::<&str>)?;
-    let hide = MenuItem::with_id(app, "hide", "隐藏宠物窗口", true, None::<&str>)?;
-    let all = MenuItem::with_id(app, "all", "隐藏所有助手窗口", true, None::<&str>)?;
-    let setup = MenuItem::with_id(app, "setup", "管理可选组件", true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", "停用桌宠", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &hide, &all, &setup, &stop])?;
-    let mut builder = TrayIconBuilder::with_id("deskling")
-        .menu(&menu)
-        .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| {
-            match event.id().as_ref() {
-                "show" => show_pets(app),
-                "hide" => {
-                    for label in desktop::PETS {
-                        if let Some(win) = app.get_webview_window(label) {
-                            let _ = win.hide();
-                        }
-                    }
-                }
-                "all" => hide_all(app),
-                "setup" => {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        let _ = bootstrap::open_setup(&app);
-                    });
-                }
-                "stop" => desktop::stop_from_tray(app),
-                _ => {}
-            }
-            desktop::broadcast(app);
-        });
-    if let Some(icon) = app.default_window_icon().cloned() {
-        builder = builder.icon(icon);
-    }
-    builder.build(app)?;
-    Ok(())
-}
-
 pub(crate) fn manage_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
         .manage(AppState::default())
@@ -893,14 +857,12 @@ pub fn attach(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
     win.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
+            crate::stt::cancel_local(Some(handle.label()), false);
             let _ = handle.hide();
             desktop::broadcast(handle.app_handle());
         }
     });
     if desktop::PETS.contains(&win.label()) {
-        if win.label() == "pet" && build_tray(app).is_err() {
-            log::warn!("桌宠托盘不可用")
-        }
         #[cfg(target_os = "macos")]
         let _ = win.set_visible_on_all_workspaces(true);
         initial_anchor(win)?;
@@ -915,6 +877,7 @@ pub fn attach(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
 }
 
 pub fn shutdown(app: &AppHandle) {
+    crate::stt::cancel_local(None, true);
     desktop::stop_control(app);
     stop_pointers(app);
     freellmapi::stop(&app.state::<FreellmapiState>());

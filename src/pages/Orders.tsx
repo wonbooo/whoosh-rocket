@@ -14,7 +14,9 @@ export default function Orders() {
     setPreparing(true);
     setFailed(undefined);
     try {
-      (await import('@/features/orders/templates')).downloadOrderTemplate(kind);
+      const { downloadOrderTemplate } =
+        await import('@/features/orders/templates');
+      await downloadOrderTemplate(kind);
     } catch {
       setFailed(kind);
     } finally {

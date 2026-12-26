@@ -79,6 +79,34 @@ impl Store {
         Ok(affected == 1)
     }
 
+    pub fn restore_office(
+        &self,
+        identity: &str,
+        workspace: (Option<&str>, &str),
+        office: (Option<&str>, &str),
+    ) -> Result<bool, String> {
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        if !self.compare_exchange(
+            &format!("analysis@{identity}"),
+            "workspace-v2",
+            workspace.0,
+            Some(workspace.1),
+        )? || !self.compare_exchange(
+            &format!("procurement-office@{identity}"),
+            "office-v1",
+            office.0,
+            Some(office.1),
+        )? {
+            tx.rollback().map_err(|e| e.to_string())?;
+            return Ok(false);
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
     pub fn save_time(
         &self,
         namespace: &str,
@@ -128,6 +156,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&database_path(dir.path())).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn restore_refuses_to_overwrite_concurrent_edits_in_either_record() {
+        let (_dir, store) = temp_store();
+        let read = || {
+            (
+                store.get("analysis@A", "workspace-v2").unwrap().unwrap(),
+                store
+                    .get("procurement-office@A", "office-v1")
+                    .unwrap()
+                    .unwrap(),
+            )
+        };
+        assert!(store
+            .restore_office("A", (None, "first"), (None, "current"))
+            .unwrap());
+        assert!(!store
+            .restore_office("A", (Some("first"), "x"), (Some("outdated"), "y"))
+            .unwrap());
+        assert_eq!(read(), ("first".into(), "current".into()));
+        assert!(!store
+            .restore_office("A", (None, "x"), (Some("current"), "y"))
+            .unwrap());
+        assert_eq!(read(), ("first".into(), "current".into()));
+        assert!(store
+            .restore_office("A", (Some("first"), "new"), (Some("current"), "fresh"))
+            .unwrap());
+        assert_eq!(read(), ("new".into(), "fresh".into()));
+        assert_eq!(store.get("analysis@B", "workspace-v2").unwrap(), None);
     }
 
     #[test]

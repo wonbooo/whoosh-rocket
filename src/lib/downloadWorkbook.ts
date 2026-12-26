@@ -1,3 +1,4 @@
+import { saveFile } from './saveFile';
 import * as XLSX from 'xlsx';
 
 export interface TemplateSheet {
@@ -33,13 +34,9 @@ export function workbookBytes(sheet: TemplateSheet): ArrayBuffer {
   ) as ArrayBuffer;
 }
 
-export function downloadWorkbook(filename: string, sheet: TemplateSheet): void {
+export function downloadWorkbook(filename: string, sheet: TemplateSheet) {
   const blob = new Blob([workbookBytes(sheet)], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(link.href);
+  return saveFile(filename, blob);
 }

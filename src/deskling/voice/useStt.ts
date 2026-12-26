@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { desktopOS } from '@/lib/platform';
 
 type Logger = (tag: string, data: Record<string, unknown>) => void;
 
@@ -52,23 +53,48 @@ const ERROR_TEXT: Record<string, string> = {
 };
 
 /**
- * 语音输入：优先 Web Speech（Edge/Chromium 在线识别），Windows 上不可用时回落到
+ * Unix 桌面可选择本机 whisper-cli，配置后不再向 Web Speech 发送语音。
+ * 其余环境优先 Web Speech，Windows 上不可用时回落到
  * 自带的 System.Speech 离线识别。没有麦克风时给一句人话，不让聊天流程中断。
  */
 export function useStt(isDesktop: boolean, log: Logger) {
   const [listening, setListening] = useState(false);
   const [error, setError] = useState('');
-  const [engine, setEngine] = useState<'webspeech' | 'sapi' | 'none' | ''>('');
+  const [engine, setEngine] = useState<
+    'webspeech' | 'sapi' | 'local' | 'none' | ''
+  >('');
   const busy = useRef(false);
+  const sequence = useRef(0),
+    localActive = useRef(false);
   const recognition = useRef<SpeechRecognitionLike | null>(null);
 
   const listen = useCallback(async (): Promise<string | null> => {
     if (busy.current) return null;
+    const current = ++sequence.current;
     busy.current = true;
     setListening(true);
     setError('');
     log('stt-start', {});
     try {
+      if (isDesktop && desktopOS !== 'windows') {
+        const local = await invoke<SttResult>('stt_listen', {
+          action: 'status',
+        });
+        if (current !== sequence.current) return null;
+        if (local.ok) {
+          setEngine('local');
+          localActive.current = true;
+          const result = await invoke<SttResult>('stt_listen', {
+            action: 'local',
+            seconds: 8,
+          });
+          if (current !== sequence.current) return null;
+          if (!result.ok || !result.text.trim())
+            throw new Error(result.error || '未收到识别结果');
+          log('stt-result', { engine: 'local', chars: result.text.length });
+          return result.text.trim();
+        }
+      }
       const Ctor = webSpeechCtor();
       if (Ctor) {
         setEngine('webspeech');
@@ -117,6 +143,7 @@ export function useStt(isDesktop: boolean, log: Logger) {
             }
           },
         );
+        if (current !== sequence.current) return null;
         recognition.current = null;
         if (outcome.text) {
           setEngine('webspeech');
@@ -153,8 +180,16 @@ export function useStt(isDesktop: boolean, log: Logger) {
         setEngine('none');
         return null;
       }
+      if (desktopOS !== 'windows') {
+        setEngine('none');
+        setError(
+          '当前环境无法使用语音服务。可打开系统听写，或在本机配置 whisper-cli 和多语言模型。',
+        );
+        return null;
+      }
       setEngine('sapi');
       const result = await invoke<SttResult>('stt_listen', { seconds: 8 });
+      if (current !== sequence.current) return null;
       if (result.ok && result.text.trim()) {
         setError('');
         log('stt-result', {
@@ -176,18 +211,27 @@ export function useStt(isDesktop: boolean, log: Logger) {
       log('stt-error', { engine: 'sapi', error: friendly });
       return null;
     } catch (reason) {
+      if (current !== sequence.current) return null;
       const message = reason instanceof Error ? reason.message : String(reason);
       setError(message);
       setEngine('none');
       log('stt-error', { engine: 'unknown', error: message });
       return null;
     } finally {
-      busy.current = false;
-      setListening(false);
+      if (sequence.current === current) {
+        localActive.current = false;
+        busy.current = false;
+        setListening(false);
+      }
     }
   }, [isDesktop, log]);
 
   const stop = useCallback(() => {
+    sequence.current++;
+    if (localActive.current) {
+      localActive.current = false;
+      void invoke('stt_listen', { action: 'cancel' }).catch(() => {});
+    }
     try {
       recognition.current?.abort();
     } catch {
@@ -198,5 +242,15 @@ export function useStt(isDesktop: boolean, log: Logger) {
     setListening(false);
   }, []);
 
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden && busy.current) stop();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (busy.current) stop();
+    };
+  }, [stop]);
   return { listen, stop, listening, error, engine };
 }

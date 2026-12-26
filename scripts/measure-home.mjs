@@ -32,7 +32,7 @@ function group(roots) {
     deferredDependencies: selected
       .flatMap((c) => Object.keys(c.modules))
       .filter((id) =>
-        /node_modules[\\/](xlsx|three)[\\/]|BuzzScene\.tsx$|orders[\\/]OrderWorkspace\.tsx$/.test(
+        /node_modules[\\/](xlsx|three|@antv[\\/](s2|g2|g-plugin-rough-canvas-renderer))[\\/]|(BuzzScene|SettingsDialog|IssueLicenseDialog)\.tsx$|orders[\\/]OrderWorkspace\.tsx$/.test(
           id,
         ),
       ),
@@ -45,13 +45,21 @@ const lightHome = group(['main', 'Home']);
 assert.deepEqual(
   lightHome.deferredDependencies,
   [],
-  'Keep the scene and workbook out of the light homepage',
+  'Keep 3D, XLSX, AntV, settings and license generation off the light homepage',
+);
+const orders = group(['main', 'Orders']);
+assert.deepEqual(
+  orders.deferredDependencies.filter(
+    (file) => !file.endsWith('OrderWorkspace.tsx'),
+  ),
+  [],
+  'Load Excel only when the user imports or downloads a workbook',
 );
 const result = {
   entry: group(['main']),
   lightHome,
   darkHome: group(['main', 'Home', 'BuzzScene']),
-  orders: group(['main', 'Orders']),
+  orders,
   allJS: [...chunks.values()].reduce(
     (sum, c) => sum + Buffer.byteLength(c.code),
     0,

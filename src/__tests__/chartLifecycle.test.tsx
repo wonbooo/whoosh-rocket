@@ -1,0 +1,100 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { render as mountPlot, screen, waitFor } from '@testing-library/react';
+import { G2Plot } from '@/features/analysis/G2Plot';
+import { defaultChartStyle } from '@/features/analysis/chartStyles';
+
+const calls = {
+  render: vi.fn(),
+  destroy: vi.fn(),
+  resize: vi.fn(),
+};
+vi.mock('@antv/g2', () => ({
+  Chart: class {
+    mount: HTMLElement;
+    constructor({ container }: { container: HTMLElement }) {
+      this.mount = container;
+      this.mount.style.position = 'relative';
+      this.mount.appendChild(document.createElement('canvas'));
+    }
+    on() {}
+    options() {}
+    render = calls.render;
+    changeSize = calls.resize;
+    destroy() {
+      this.mount.replaceChildren();
+      calls.destroy();
+    }
+  },
+}));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('快速切图时旧绘制不能清空新画布，连续调整尺寸复用同一个实例', async () => {
+  let width = 520;
+  let observer: () => void = () => {};
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.style.position === 'relative' && !this.childElementCount
+        ? 0
+        : 280;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(
+    () => width,
+  );
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        observer = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let done!: () => void;
+  calls.render
+    .mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        done = resolve;
+      }),
+    )
+    .mockResolvedValue(undefined);
+  const props = {
+    rows: [{ dimension: '甲', series: { '': 4 }, value: 4 }],
+    split: false,
+    dark: false,
+    legend: '件',
+    seed: 'test',
+    look: defaultChartStyle,
+  };
+  const { rerender, unmount } = mountPlot(<G2Plot type="bar" {...props} />);
+  await waitFor(() => expect(calls.render).toHaveBeenCalledTimes(1));
+  const outer = screen.getByRole('img');
+  const old = outer.querySelector('canvas');
+  expect(old).toBeInTheDocument();
+  expect(outer.style.position).toBe('');
+  rerender(<G2Plot type="line" {...props} />);
+  await waitFor(() =>
+    expect(outer.parentElement).toHaveAttribute('data-chart-state', 'ready'),
+  );
+  expect(old).not.toBeInTheDocument();
+  expect(calls.render).toHaveBeenCalledTimes(2);
+  done();
+  await waitFor(() => expect(calls.destroy).toHaveBeenCalledTimes(1));
+  const current = outer.querySelector('canvas');
+  expect(current).toBeInTheDocument();
+  width = 610;
+  observer();
+  width = 620;
+  observer();
+  observer();
+  await waitFor(() => expect(calls.resize).toHaveBeenCalledWith(620, 280));
+  expect(calls.resize).toHaveBeenCalledTimes(1);
+  expect(current).toBeInTheDocument();
+  unmount();
+  expect(calls.destroy).toHaveBeenCalledTimes(2);
+});

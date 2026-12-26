@@ -1,3 +1,5 @@
+import { extraChart } from './moreCharts';
+import { ExtraSketch } from './ExtraSketch';
 import type { ChartType } from './types';
 import type { BoardTheme } from './themes';
 import type { GuideStep } from './chartGuide';
@@ -395,7 +397,7 @@ export function ChartSketch({
       viewBox="0 0 360 200"
       fill={ink}
     >
-      {marks()}
+      {extraChart(type) ? <ExtraSketch type={type} colors={colors} /> : marks()}
     </svg>
   );
 }

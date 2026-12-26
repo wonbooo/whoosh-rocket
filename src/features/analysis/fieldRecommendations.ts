@@ -1,3 +1,4 @@
+import { numericDistribution } from './moreCharts';
 import { z } from 'zod';
 import type { CatalogField, FieldCatalog } from './catalog';
 import { chartName, guideSteps, stepIssue, type GuideStep } from './chartGuide';
@@ -13,13 +14,19 @@ import type { ChartType, Dataset, FieldRef } from './types';
 // 同时用于界面的常用字段和超大表单的候选排序，不需要读取任何单据。
 function priority(field: CatalogField, role: GuideStep) {
   const name = field.name;
+  if (/^FOrderActualPaySubEntity$/i.test(field.entity)) return -5;
   if (
     /内码|主键|标识|序号|时间戳|行号/.test(name) ||
     /^(FID|FEntryID|FSeq)$/i.test(field.key)
   )
     return -5;
   if (role === 'measure') {
-    if (/^(FAllAmount|FAmount|FQty|FRealQty)$/i.test(field.key)) return 9;
+    if (
+      /^(FAllAmount|FAmount|FEntryAmount|FEntryTaxAmount|FQty|FRealQty)$/i.test(
+        field.key,
+      )
+    )
+      return 9;
     if (/数量|金额|合计|价税|税额/.test(name)) return 8;
   }
   if (
@@ -39,7 +46,7 @@ export function suggestedFields(
   type: ChartType,
 ) {
   const numeric =
-    role === 'measure' || (role === 'dimension' && type === 'histogram');
+    role === 'measure' || (role === 'dimension' && numericDistribution(type));
   return catalog.fields
     .filter(
       (field) =>
@@ -100,7 +107,7 @@ export function buildFieldRequest(
       ? '用 columns 给出 1 到 6 个不同的明细列 key，按易读顺序排列。'
       : '',
     needs.dimension
-      ? type === 'histogram'
+      ? numericDistribution(type)
         ? 'dimension 必须选择一个 number 类型分布字段。'
         : 'dimension 为分类字段。优先用有业务含义的基础资料或日期，避免内码。日期按月汇总可以增加 groupByMonth:true。'
       : '',

@@ -15,7 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { useToast } from '@/hooks/use-toast';
+import { toast } from '@/hooks/use-toast';
 import { isTauriRuntime } from '@/apis/kingdee/transport';
 import { testAndConnect } from '@/apis/kingdee/client';
 import {
@@ -58,7 +58,6 @@ export function SettingsDialog({
   onOpenChange,
   onLicense,
 }: SettingsDialogProps) {
-  const { toast } = useToast();
   const decision = useDecision();
   const store = useKingdeeStore();
   const [problem, setProblem] = useState('');
@@ -130,7 +129,7 @@ export function SettingsDialog({
     return () => {
       active = false;
     };
-  }, [open, reset, toast]);
+  }, [open, reset]);
 
   useEffect(() => {
     const subscription = watch((_values, { name, type }) => {

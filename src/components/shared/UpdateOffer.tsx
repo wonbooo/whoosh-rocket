@@ -1,3 +1,4 @@
+import { desktopOS } from '@/lib/platform';
 import { pendingWork } from '@/lib/usePendingWork';
 import { noteIssue, noteUpdate, useDiagnostics } from '@/store/useDiagnostics';
 import type { Update } from '@tauri-apps/plugin-updater';
@@ -79,7 +80,8 @@ export function UpdateButton() {
   const [status, setStatus] = useState('正在下载…');
   const [error, setError] = useState('');
   const state = useDiagnostics((s) => s.check.state);
-  const desktop = isTauriRuntime();
+  // 当前签名更新清单只发布 NSIS。其他系统使用本平台的安装包更新。
+  const desktop = isTauriRuntime() && desktopOS === 'windows';
 
   useEffect(() => {
     if (!desktop) return;

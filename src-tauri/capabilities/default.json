@@ -12,6 +12,7 @@
     "allow-db",
     "allow-license",
     "allow-freelm",
+    "notification:default",
     "updater:default",
     "process:allow-restart"
   ]

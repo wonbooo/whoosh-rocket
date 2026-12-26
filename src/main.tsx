@@ -7,6 +7,8 @@ import '@fontsource/noto-sans-sc/chinese-simplified-700.css';
 import App from './App';
 import { initColorMode } from '@/theme/mode';
 import './index.css';
+import './office.css';
+import './theme/surfaces.css';
 import 'react-grid-layout/css/styles.css';
 
 initColorMode();

@@ -1,4 +1,5 @@
 import type { Theme } from '@antv/g2';
+import { useAppearance, themeValues } from '@/theme/appearance';
 import { DARK_SERIES, LIGHT_SERIES } from '@/theme/palette';
 
 const FONT = '"Noto Sans SC", sans-serif';
@@ -20,10 +21,20 @@ const DARK_TOOLTIP = {
 };
 
 export function chartTheme(dark: boolean): Theme {
-  const ink = dark ? '#fff' : '#080808';
-  const category = dark ? [...DARK_SERIES] : [...LIGHT_SERIES];
+  const { scene, opts } = useAppearance.getState();
+  const custom =
+    scene.dark === dark &&
+    (!['default', 'paper'].includes(scene.id) ||
+      !!opts.accent ||
+      opts.palette !== 'theme');
+  const ink = custom ? scene.ink : dark ? '#fff' : '#080808';
+  const category = custom
+    ? themeValues(scene, opts).colors
+    : dark
+      ? [...DARK_SERIES]
+      : [...LIGHT_SERIES];
   return {
-    color: dark ? '#1783FF' : '#087F79',
+    color: category[0],
     category10: category.slice(0, 10),
     category20: category,
     view: {
@@ -38,7 +49,7 @@ export function chartTheme(dark: boolean): Theme {
       gridStroke: ink,
       gridStrokeOpacity: dark ? 0.25 : 0.1,
       labelFill: ink,
-      labelOpacity: 0.45,
+      labelOpacity: custom ? 0.78 : 0.45,
       labelFontSize: 12,
       tickStroke: ink,
       tickOpacity: 0.45,
@@ -61,7 +72,7 @@ export function chartTheme(dark: boolean): Theme {
     },
     innerLabel: { fill: dark ? '#000' : '#ffffff', fillOpacity: 0.85 },
     slider: {
-      selectionFill: dark ? '#1783FF' : '#087F79',
+      selectionFill: category[0],
       selectionFillOpacity: 0.15,
       handleIconStroke: ink,
       handleIconStrokeOpacity: 0.25,

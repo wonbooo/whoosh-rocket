@@ -1,5 +1,3 @@
-import { isTauriRuntime } from '@/apis/kingdee/transport';
-import { useDecision } from './useDecision';
 import { useEffect } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { pendingWork, usePendingSummary } from '@/lib/usePendingWork';
@@ -14,42 +12,6 @@ import { Button } from '@/components/ui/button';
 
 export function NavigationGuard() {
   const summary = usePendingSummary();
-  const { confirm, dialog } = useDecision();
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let active = true;
-    let asking = false;
-    const stop = import('@tauri-apps/api/window')
-      .then(({ getCurrentWindow }) =>
-        getCurrentWindow().onCloseRequested(async (event) => {
-          const pending = pendingWork();
-          if (!active || !pending) return;
-          if (asking) {
-            event.preventDefault();
-            return;
-          }
-          asking = true;
-          try {
-            if (
-              !(await confirm(
-                pending +
-                  '。退出会丢失未保存的内容，未完成的写单请在下次启动后核实。',
-                '确定退出应用？',
-                '仍然退出',
-              ))
-            )
-              event.preventDefault();
-          } finally {
-            asking = false;
-          }
-        }),
-      )
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      void stop.then((unlisten) => unlisten?.());
-    };
-  }, [confirm]);
   const blocked = useBlocker(
     ({ currentLocation, nextLocation }) =>
       !!summary &&
@@ -69,7 +31,6 @@ export function NavigationGuard() {
   }, []);
   return (
     <>
-      {dialog}
       <Dialog
         open={blocked.state === 'blocked'}
         onOpenChange={(open) => {

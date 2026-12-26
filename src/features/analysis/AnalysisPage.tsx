@@ -1,3 +1,5 @@
+import { saveFile } from '@/lib/saveFile';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { WorkspaceStatus } from './WorkspaceStatus';
 import { useDecision } from '@/components/shared/useDecision';
@@ -5,17 +7,17 @@ import { validateDependencies } from './validation';
 import { afterWorkspaceWrite } from './store';
 import { useEffect, useState } from 'react';
 import { useAnalysisStore } from '@/features/analysis/store';
-import { findTheme } from '@/features/analysis/themes';
-import { useColorMode } from '@/theme/mode';
+import { useBoardTheme } from '@/features/analysis/themes';
+
 import { boardExport, readBoardExport } from '@/features/analysis/normalize';
 import {
-  BOARD_TEMPLATES,
+  ALL_TEMPLATES as BOARD_TEMPLATES,
   instantiateSavedTemplate,
   instantiateTemplate,
   instantiateImportedBoard,
 } from '@/features/analysis/templates';
 import type { Dashboard, Dataset } from '@/features/analysis/types';
-import { useToast } from '@/hooks/use-toast';
+import { toast } from '@/hooks/use-toast';
 import { connectionKey, useKingdeeStore } from '@/store/useKingdeeStore';
 import { newId } from './boardPresentation';
 import { Overview } from './BoardOverview';
@@ -23,7 +25,19 @@ import { DatasetEditor } from './DatasetEditor';
 import type { BoardViewState } from './boardScope';
 import { DashboardView } from './DashboardView';
 
-export function AnalysisPage() {
+export function BoardRoute() {
+  const [params] = useSearchParams();
+  return (
+    <AnalysisPage
+      key={params.get('board') ?? ''}
+      requested={params.get('board')}
+    />
+  );
+}
+export function AnalysisPage({
+  requested,
+  templatesFirst = false,
+}: { requested?: string | null; templatesFirst?: boolean } = {}) {
   const scope = useKingdeeStore(connectionKey);
   const loaded = useAnalysisStore((s) => s.scope);
   const status = useAnalysisStore((s) => s.status);
@@ -36,7 +50,8 @@ export function AnalysisPage() {
       {status !== 'loading' && status !== 'damaged' ? (
         <BoardWorkspace
           key={scope + view}
-          initial={startId ?? null}
+          initial={startId ?? (view === 0 ? requested : null) ?? null}
+          templatesFirst={templatesFirst}
           onReset={() => setView((n) => n + 1)}
         />
       ) : null}
@@ -45,12 +60,13 @@ export function AnalysisPage() {
 }
 function BoardWorkspace({
   initial,
+  templatesFirst,
   onReset,
 }: {
   initial: string | null;
+  templatesFirst: boolean;
   onReset: () => void;
 }) {
-  const { toast } = useToast();
   const datasets = useAnalysisStore((state) => state.datasets);
   const dashboards = useAnalysisStore((state) => state.dashboards);
   const savePanel = useAnalysisStore((s) => s.savePanel);
@@ -61,6 +77,7 @@ function BoardWorkspace({
       if (saved) toast({ title, description });
     });
   };
+  const restored = useAnalysisStore((s) => s.restored);
   const saveDashboard = useAnalysisStore((state) => state.saveDashboard);
   const savedTemplates = useAnalysisStore((state) => state.savedTemplates);
   const saveBoardTemplate = useAnalysisStore(
@@ -74,9 +91,7 @@ function BoardWorkspace({
   const deleteTemplate = useAnalysisStore((state) => state.deleteTemplate);
   const deleteDashboard = useAnalysisStore((state) => state.deleteDashboard);
   const applyTemplate = useAnalysisStore((state) => state.applyTemplate);
-  const themeId = useAnalysisStore((state) => state.themeId);
-  const mode = useColorMode();
-  const theme = findTheme(mode === 'light' ? 'paper' : themeId);
+  const theme = useBoardTheme();
 
   const [editing, setEditing] = useState<Dataset | null>(null);
   const [view, setView] = useState<BoardViewState>();
@@ -186,7 +201,7 @@ function BoardWorkspace({
             </div>
           )}
           <DashboardView
-            key={dashboard.id}
+            key={dashboard.id + ':' + (restored ?? 0)}
             dashboard={dashboard}
             datasets={datasets}
             theme={theme}
@@ -235,6 +250,12 @@ function BoardWorkspace({
                 return;
               }
               saveBoardTemplate({
+                ...(dashboard.pivot
+                  ? { pivot: structuredClone(dashboard.pivot) }
+                  : {}),
+                ...(dashboard.insight
+                  ? { insight: { ...dashboard.insight } }
+                  : {}),
                 ...(dashboard.review ? { review: dashboard.review } : {}),
                 id: newId(),
                 name,
@@ -258,6 +279,7 @@ function BoardWorkspace({
         </>
       ) : (
         <Overview
+          templatesFirst={templatesFirst}
           dashboards={dashboards}
           theme={theme}
           templates={[
@@ -294,12 +316,10 @@ function BoardWorkspace({
             const blob = new Blob([JSON.stringify(exported, null, 2)], {
               type: 'application/json',
             });
-            const link = document.createElement('a');
-            const url = URL.createObjectURL(blob);
-            link.href = url;
-            link.download = `${dashboard.name.trim() || '看板'}.whoosh-board.json`;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url));
+            void saveFile(
+              (dashboard.name.trim() || '看板') + '.whoosh-board.json',
+              blob,
+            );
           }}
           onImportBoard={(text) => {
             let imported;

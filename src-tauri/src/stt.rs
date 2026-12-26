@@ -1,9 +1,7 @@
-//! 语音输入（STT）：优先用 WebView2 的 Web Speech API（前端）；失败时回落到
-//! Windows 自带的 System.Speech 离线识别（本模块）。不需要服务商 Key，也不需要联网。
-//!
-//! PowerShell 脚本在 `voice/stt.ps1`；Rust 只负责拉起进程、超时与把 JSON 结果收敛成
-//! 可展示的文字/错误。没有麦克风时返回 ok=false，而不是抛错，避免打断聊天。
+//! 桌宠语音输入。Windows 用系统听写，Unix 可选本地 FFmpeg 和 whisper-cli。
 
+#[cfg(not(windows))]
+mod local;
 #[cfg(windows)]
 use std::io::Read;
 #[cfg(windows)]
@@ -53,15 +51,31 @@ fn failure(message: String) -> SttResult {
     }
 }
 
+pub fn cancel_local(_label: Option<&str>, _exiting: bool) {
+    #[cfg(not(windows))]
+    local::cancel(_label, _exiting);
+}
+
 #[tauri::command]
-pub async fn stt_listen(app: AppHandle, seconds: Option<u64>) -> SttResult {
+pub async fn stt_listen(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    seconds: Option<u64>,
+    action: Option<String>,
+) -> SttResult {
     #[cfg(not(windows))]
     {
-        let _ = (app, seconds);
-        return failure("当前平台暂不支持离线语音识别；请先尝试浏览器自带的语音输入".into());
+        if action.as_deref() == Some("local") && !window.is_visible().unwrap_or(false) {
+            return failure("请打开桌宠窗口后使用语音输入".into());
+        }
+        local::handle(app, window.label().to_owned(), seconds, action).await
     }
     #[cfg(windows)]
     {
+        let _ = window;
+        if action.is_some() {
+            return SttResult::default();
+        }
         let seconds = seconds.unwrap_or(8).clamp(2, 30);
         tauri::async_runtime::spawn_blocking(move || {
             let script = match script_path(&app) {

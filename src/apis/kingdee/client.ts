@@ -1,3 +1,4 @@
+import { isKingdeeRead, requireWriteAccess } from './access';
 import { noteIssue } from '@/store/useDiagnostics';
 import { invoke } from '@tauri-apps/api/core';
 import {
@@ -180,11 +181,12 @@ export async function execute<T = unknown>(
   signal?: AbortSignal,
 ): Promise<T> {
   const auth = isAuthService(serviceName);
+  if (!isKingdeeRead(serviceName)) requireWriteAccess();
   const { generation, sessionId } = useKingdeeStore.getState();
   if (!auth && !sessionId) throw new KingdeeError('未连接金蝶，请主动连接');
   const op = auth
     ? '连接'
-    : serviceName.endsWith('Query') || serviceName.endsWith('.View')
+    : isKingdeeRead(serviceName)
       ? '金蝶查询'
       : '金蝶写单';
   const linked = signal

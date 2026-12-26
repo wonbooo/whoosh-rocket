@@ -1,3 +1,4 @@
+import { ExitGuard } from '@/components/shared/ExitGuard';
 import { RouterProvider } from 'react-router-dom';
 import { isTauriRuntime } from '@/apis/kingdee/transport';
 import { Toaster } from '@/components/ui/toaster';
@@ -12,6 +13,7 @@ export default function App() {
   return (
     <>
       {inTauri || import.meta.env.PROD ? <BlockInspect /> : null}
+      <ExitGuard />
       <LicenseGate>
         <RouterProvider router={router} />
       </LicenseGate>

@@ -168,6 +168,18 @@ export function App({ windowLabel = 'pet' }: { windowLabel?: string }) {
 
   // 到价提醒：后台行情更新时检查规则；只在实时行情下判断，休市不误报。
   useEffect(() => {
+    if (!isPrimary || typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('whoosh-office-count');
+    channel.onmessage = ({ data }) => {
+      if (!Number.isSafeInteger(data?.count) || data.count <= 0) return;
+      const text = '有 ' + data.count + ' 条采购工作提醒，请打开预警中心查看。';
+      bubbleApi.show(text, 6000);
+      if (data.speech === true) speakReminder(text);
+    };
+    return () => channel.close();
+  }, [isPrimary, bubbleApi, speakReminder]);
+
+  useEffect(() => {
     if (!isPrimary || !mode.market || rules.length === 0) return;
     const triggered = new Set<string>();
     const reset = new Set<string>();

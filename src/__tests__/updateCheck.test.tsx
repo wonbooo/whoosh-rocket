@@ -1,13 +1,39 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { vi } from 'vitest';
+import { beforeEach, vi } from 'vitest';
 import { registerPendingWork } from '@/lib/usePendingWork';
 import { UpdateButton } from '@/components/shared/UpdateOffer';
 
-const mocks = vi.hoisted(() => ({ check: vi.fn(), relaunch: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  check: vi.fn(),
+  relaunch: vi.fn(),
+  os: 'windows',
+}));
+vi.mock('@/lib/platform', async (original) => {
+  return {
+    ...(await original<typeof import('@/lib/platform')>()),
+    get desktopOS() {
+      return mocks.os;
+    },
+  };
+});
+beforeEach(() => {
+  mocks.os = 'windows';
+  mocks.check.mockReset();
+  mocks.relaunch.mockReset();
+});
 vi.mock('@/apis/kingdee/transport', () => ({ isTauriRuntime: () => true }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: mocks.check }));
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: mocks.relaunch }));
+it.each(['macos', 'linux'])('%s 不主动检查或安装 Windows 更新', async (os) => {
+  mocks.os = os;
+  await act(async () => {
+    render(<UpdateButton />);
+  });
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  expect(mocks.check).not.toHaveBeenCalled();
+  expect(mocks.relaunch).not.toHaveBeenCalled();
+});
 it('can retry after failure and distinguishes no update from an error', async () => {
   const user = userEvent.setup();
   mocks.check

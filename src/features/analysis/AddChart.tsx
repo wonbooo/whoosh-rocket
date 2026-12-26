@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChartColumn, Check, ChevronDown, Table2 } from 'lucide-react';
+import { ChartColumn, Table2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -9,25 +9,12 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { ChartSketch } from './ChartSketch';
-import { chartExamples, chartName } from './chartGuide';
-import { orderedChartTypes, type Presentation } from './presentation';
+import { ChartPicker } from './ChartPicker';
+import { ChartSettings, TableSettings } from './ChartSettings';
+import { defaultChartStyle, type ChartStyle } from './chartStyles';
+import type { Presentation } from './presentation';
 import type { BoardTheme } from './themes';
 import type { ChartType } from './types';
-
-const common: ChartType[] = [
-  'bar',
-  'line',
-  'pie',
-  'kpi',
-  'bar-horizontal',
-  'bar-stacked',
-  'area',
-  'donut',
-];
-const more = orderedChartTypes()
-  .map((c) => c.value)
-  .filter((t) => !common.includes(t));
 
 export function AddChart({
   onCancel,
@@ -38,6 +25,8 @@ export function AddChart({
   onAdd: (choice: {
     chartType: ChartType;
     name: string;
+    chartStyle?: ChartStyle;
+    tableView?: 'plain' | 's2';
     mode: Presentation;
   }) => void;
   theme: BoardTheme;
@@ -45,13 +34,9 @@ export function AddChart({
   const [mode, setMode] = useState<Presentation>('chart');
   const [type, setType] = useState<ChartType>('bar');
   const [name, setName] = useState('');
-  const [expanded, setExpanded] = useState(false);
+  const [look, style] = useState(defaultChartStyle);
+  const [tableView, view] = useState<'plain' | 's2'>('s2');
   const isChart = mode === 'chart';
-  const shown = expanded
-    ? [...common, ...more]
-    : common.includes(type)
-      ? common
-      : [...common, type];
   const noun = isChart ? '图表' : '明细表';
   const label = '未命名' + noun;
   return (
@@ -99,54 +84,22 @@ export function AddChart({
             />
           </label>
           {isChart ? (
-            <fieldset className="min-w-0">
-              <legend className="mb-2 text-sm">图表类型</legend>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                {shown.map((t) => (
-                  <label
-                    key={t}
-                    className="relative grid min-w-0 cursor-pointer justify-items-center gap-1 rounded-lg border px-1 py-2 text-xs hover:bg-muted/70 has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:checked]:font-medium has-[:checked]:text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
-                  >
-                    <input
-                      className="sr-only"
-                      type="radio"
-                      name="chart-type"
-                      value={t}
-                      checked={type === t}
-                      onChange={() => setType(t)}
-                    />
-                    <div className="h-10 w-16 sm:w-20">
-                      <ChartSketch mini type={t} theme={theme} />
-                    </div>
-                    {chartName(t)}
-                    {t === type && (
-                      <Check
-                        aria-hidden
-                        className="absolute right-1 top-1 size-3.5"
-                      />
-                    )}
-                  </label>
-                ))}
-              </div>
-              <div className="mt-2.5 flex flex-wrap items-start justify-between gap-2 text-xs leading-5 text-muted-foreground">
-                <p className="min-w-36 flex-1" aria-live="polite">
-                  {chartName(type)} · {chartExamples[type]}
-                </p>
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  className="inline-flex items-center gap-1 font-medium text-primary"
-                  onClick={() => setExpanded(!expanded)}
-                >
-                  {expanded
-                    ? '收起更多图表'
-                    : `更多图表（${common.length + more.length - shown.length}）`}
-                  <ChevronDown
-                    className={expanded ? 'size-3.5 rotate-180' : 'size-3.5'}
+            <div className="space-y-4">
+              <ChartPicker type={type} choose={setType} theme={theme} />
+              <details className="rounded-lg border p-3">
+                <summary className="cursor-pointer text-sm font-medium">
+                  图表样式 · 配色、手绘和纹理
+                </summary>
+                <div className="mt-3">
+                  <ChartSettings
+                    type={type}
+                    theme={theme}
+                    look={look}
+                    choose={style}
                   />
-                </button>
-              </div>
-            </fieldset>
+                </div>
+              </details>
+            </div>
           ) : (
             <div className="space-y-3 rounded-lg border p-3">
               <div aria-hidden className="grid grid-cols-3 gap-x-3 gap-y-2">
@@ -164,6 +117,7 @@ export function AddChart({
               <p className="text-sm text-muted-foreground">
                 逐行查看单据。配置时按顺序选列，还可以对数量或金额求和。
               </p>
+              <TableSettings value={tableView} choose={view} />
             </div>
           )}
         </div>
@@ -177,6 +131,7 @@ export function AddChart({
               onAdd({
                 chartType: isChart ? type : 'bar',
                 name: name.trim() || label,
+                ...(isChart ? { chartStyle: look } : { tableView }),
                 mode,
               })
             }

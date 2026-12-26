@@ -174,6 +174,7 @@ pub fn stop_control(app: &AppHandle) {
     }
 }
 fn stop_pets(app: &AppHandle) {
+    crate::stt::cancel_local(None, false);
     let state = app.state::<Desktop>();
     // 停用可能与设置、历史或额外宠物的首次建窗并发。
     let _guard = state.creating.lock().ok();
@@ -197,6 +198,7 @@ fn apply(app: &AppHandle, settings: Preferences, restore: bool) -> Result<Status
         with_db(app, |store| store.put(NAMESPACE, KEY, &raw))?;
     }
     *state.settings.lock().map_err(|_| "组件配置不可用")? = settings;
+    crate::shell::set_pets_enabled(app, settings.pets);
     if !settings.pets {
         if previous.pets {
             stop_pets(app);

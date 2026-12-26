@@ -6,8 +6,18 @@ export interface DbEntry {
   value: string;
 }
 
+export type Replacement = { expected: string | null; value: string };
+
 export const db = {
   isAvailable: isTauriRuntime,
+
+  restoreOffice(
+    identity: string,
+    workspace: Replacement,
+    office: Replacement,
+  ): Promise<boolean> {
+    return invoke('restore_office', { identity, workspace, office });
+  },
 
   get(namespace: string, key: string): Promise<string | null> {
     return invoke<string | null>('db_get', { namespace, key });

@@ -1,0 +1,33 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "whoosh-rocket",
+  "bundle": {
+    "targets": ["deb"],
+    "createUpdaterArtifacts": false,
+    "category": "Business",
+    "shortDescription": "Whoosh Rocket procurement workbench",
+    "longDescription": "咻咻小火箭，采购跟单、库存、供应商与经营分析工作台。",
+    "linux": {
+      "deb": {
+        "section": "office",
+        "desktopTemplate": "linux/whoosh-rocket.desktop",
+        "recommends": [
+          "libayatana-appindicator3-1",
+          "gnome-keyring",
+          "gstreamer1.0-plugins-good",
+          "fonts-noto-cjk",
+          "xdg-utils"
+        ]
+      },
+      "rpm": {
+        "desktopTemplate": "linux/whoosh-rocket.desktop",
+        "recommends": [
+          "libappindicator-gtk3",
+          "gnome-keyring",
+          "gstreamer1-plugins-good",
+          "xdg-utils"
+        ]
+      }
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { numericDistribution } from './moreCharts';
 import {
   aggregationProblem,
   isBillAmount,
@@ -81,7 +82,7 @@ export function validateDataset(
       return problem;
     }
   }
-  if (needs.dimension && dataset.chartType === 'histogram') {
+  if (needs.dimension && numericDistribution(dataset.chartType)) {
     const field = catalog?.fields.find(
       (f) => f.key === dataset.dimension.field.trim(),
     );
@@ -708,6 +709,7 @@ export function aggregate(
   rawRows: unknown[],
   dataset: Dataset,
   today: Date = new Date(),
+  visit?: (raw: unknown[], dimension: string, series: string) => void,
 ): AggregateResult {
   const grouped = new Map<string, Bucket>();
   const detail: DetailRow[] = [];
@@ -716,7 +718,7 @@ export function aggregate(
     ref.field.trim() ? keys.indexOf(queryKey(ref)) : -1;
   const dimensionIndex = index(dataset.dimension);
   const histogram =
-    !dataset.columns.length && dataset.chartType === 'histogram';
+    !dataset.columns.length && numericDistribution(dataset.chartType);
   const samples: AggregatedRow[] | undefined =
     !dataset.columns.length &&
     dataset.chartType === 'boxplot' &&
@@ -768,6 +770,7 @@ export function aggregate(
       continue;
     matched++;
     if (dataset.columns.length > 0) {
+      visit?.(raw, '', '');
       detail.push({
         cells: columns.map((i) => (i < 0 ? '' : cellText(raw[i]))),
         ...(hasUnits
@@ -838,6 +841,7 @@ export function aggregate(
             cellText(raw[seriesIndex]),
             dataset.series?.groupByMonth === true,
           );
+    if (!dataset.columns.length) visit?.(raw, dimension, seriesName);
     samples?.push({
       dimension,
       value: contribution,

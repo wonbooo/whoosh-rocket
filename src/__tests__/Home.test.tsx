@@ -86,7 +86,7 @@ describe('Home page', () => {
     const user = userEvent.setup();
     renderHome();
     await user.click(screen.getByRole('button', { name: '设置' }));
-    const url = screen.getByLabelText(/金蝶URL/);
+    const url = await screen.findByLabelText(/金蝶URL/);
     await waitFor(() => expect(url).toBeEnabled());
     await user.type(url, 'http://kd.example/k3cloud/');
     await user.type(screen.getByLabelText(/账套ID/), 'acct-1');
@@ -109,7 +109,7 @@ describe('Home page', () => {
     const user = userEvent.setup();
     renderHome();
     await user.click(screen.getByRole('button', { name: '设置' }));
-    expect(screen.getByText('设置')).toBeInTheDocument();
+    expect(await screen.findByText('设置')).toBeInTheDocument();
     expect(screen.getByLabelText(/金蝶URL/)).toBeInTheDocument();
     expect(screen.queryByLabelText(/FreeLM/)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/账套ID/)).toBeInTheDocument();

@@ -24,7 +24,10 @@ const PACKAGING_TEMPLATE = {
 };
 
 export function downloadOrderTemplate(kind: OrderKind) {
-  downloadWorkbook(orderLabels[kind].form + '模板.xlsx', orderTemplate(kind));
+  return downloadWorkbook(
+    orderLabels[kind].form + '模板.xlsx',
+    orderTemplate(kind),
+  );
 }
 
 export function orderTemplate(kind: OrderKind): TemplateSheet {

@@ -1,3 +1,10 @@
+import {
+  extraChart,
+  extraCharts,
+  extraKeys,
+  type ExtraChart,
+} from './moreCharts';
+import { buildExtraChart } from './extraSpec';
 import type { G2Spec, Theme } from '@antv/g2';
 import { histogramBins } from './distributions';
 import type { AggregatedRow } from '@/features/analysis/model';
@@ -30,6 +37,7 @@ export const CHART_TYPES: { value: ChartType; label: string }[] = [
   { value: 'gauge', label: '仪表盘' },
   { value: 'liquid', label: '水波图' },
   { value: 'kpi', label: '指标卡' },
+  ...extraKeys.map((value) => ({ value, label: extraCharts[value][0] })),
 ];
 
 export interface ChartDatum {
@@ -64,7 +72,7 @@ interface ChartShape {
 }
 
 type PlotType = Exclude<ChartType, 'kpi' | 'liquid' | 'gauge'>;
-const SHAPES: Record<PlotType, ChartShape> = {
+const SHAPES: Record<Exclude<PlotType, ExtraChart>, ChartShape> = {
   bar: {
     type: 'interval',
     transform: [{ type: 'dodgeX' }],
@@ -216,6 +224,18 @@ export function chartSpec(
   theme?: Theme,
   colorSeed = '',
 ): G2Spec {
+  if (extraChart(chartType))
+    return buildExtraChart(
+      chartType,
+      rawData,
+      split,
+      legend,
+      compact,
+      palette,
+      theme,
+      palette?.colors ?? FALLBACK_COLORS,
+      colorSeed,
+    );
   const shape = SHAPES[chartType];
   const histogram = chartType === 'histogram';
   const matrix = shape.colorBy === 'value';
@@ -225,25 +245,38 @@ export function chartSpec(
   const grouped =
     shape.transform.some((item) => item.type === 'dodgeX') && split;
   const encode: Record<string, string | undefined> = {
-    x: 'dimension',
+    ...(shape.coordinate?.type === 'theta' ? {} : { x: 'dimension' }),
     y: matrix ? 'series' : 'value',
     color: colorBy === 'none' ? undefined : colorBy,
   };
   const colors = palette?.colors ?? FALLBACK_COLORS;
   const labelColor = palette?.muted ?? '#71717a';
   const gridColor = palette?.grid ?? 'rgba(0, 0, 0, 0.08)';
-  const fill = chartFill(colorSeed, colors);
+  const fill =
+    colorSeed === 'studio' ? colors[0] : chartFill(colorSeed, colors);
   const markStyle: Record<string, unknown> = {};
   if (chartType === 'line' || chartType === 'radar') {
     markStyle.lineWidth = 2;
+  }
+  if (chartType === 'point') {
+    markStyle.r = 4;
+    markStyle.lineWidth = 1.5;
   }
   if (matrix) {
     markStyle.inset = chartType === 'cell' ? 3 : 0.5;
     markStyle.radius = chartType === 'cell' ? 5 : 0;
   }
   if (singleColor) {
-    markStyle.fill = fill;
+    markStyle.fill = shape.type === 'line' ? 'none' : fill;
     markStyle.stroke = fill;
+    if (chartType === 'boxplot')
+      Object.assign(markStyle, {
+        boxFill: fill,
+        boxFillOpacity: 0.58,
+        boxStroke: fill,
+        pointStroke: fill,
+        pointFill: fill,
+      });
     if (chartType === 'area' || chartType === 'area-stacked') {
       markStyle.fillOpacity = 0.35;
       markStyle.lineWidth = 2;
@@ -277,36 +310,53 @@ export function chartSpec(
         }
       : {
           ...(histogram ? { x: { type: 'band', paddingInner: 0.02 } } : {}),
-          y: { nice: true },
+          y: { nice: true, ...(chartType === 'radar' ? { zero: true } : {}) },
           color: { range: colors },
         },
     axis:
-      shape.slider || matrix || histogram
+      chartType === 'radar'
         ? {
             x: {
               title: false,
               labelFill: labelColor,
               labelOpacity: 1,
-              labelFontSize: compact ? 10 : 12,
-              labelAutoRotate: false,
-              labelAutoHide: true,
-              labelAutoEllipsis: !days,
-              ...(sameYear && compact
-                ? { labelFormatter: (value: string) => String(value).slice(5) }
-                : {}),
-              size: compact ? 24 : 48,
-              grid: false,
+              grid: true,
             },
             y: {
               title: false,
+              grid: true,
+              gridConnect: 'line',
               labelFill: labelColor,
-              labelOpacity: 1,
-              labelFontSize: compact ? 10 : 12,
-              gridStroke: gridColor,
-              gridStrokeOpacity: 1,
             },
           }
-        : false,
+        : shape.slider || matrix || histogram
+          ? {
+              x: {
+                title: false,
+                labelFill: labelColor,
+                labelOpacity: 1,
+                labelFontSize: compact ? 10 : 12,
+                labelAutoRotate: false,
+                labelAutoHide: true,
+                labelAutoEllipsis: !days,
+                ...(sameYear && compact
+                  ? {
+                      labelFormatter: (value: string) => String(value).slice(5),
+                    }
+                  : {}),
+                size: compact ? 24 : 48,
+                grid: false,
+              },
+              y: {
+                title: false,
+                labelFill: labelColor,
+                labelOpacity: 1,
+                labelFontSize: compact ? 10 : 12,
+                gridStroke: gridColor,
+                gridStrokeOpacity: 1,
+              },
+            }
+          : false,
     legend:
       colorBy === 'none' ||
       compact ||

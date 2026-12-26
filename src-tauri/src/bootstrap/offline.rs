@@ -147,6 +147,20 @@ fn verify_copy(
     }
     Ok(())
 }
+fn check_platform(root: &Path) -> Result<(), String> {
+    let path = root.join("whoosh-platform.txt");
+    if !path.exists() {
+        return Ok(());
+    } // 早期离线包仍按下方逐个验证二进制。
+    let expected = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    if path.metadata().map_or(true, |m| m.len() > 80)
+        || !fs::read_to_string(path).is_ok_and(|tag| tag.trim() == expected)
+    {
+        return Err(format!("资源包系统或架构不匹配，请使用 {expected} 资源包"));
+    }
+    Ok(())
+}
+
 pub(super) fn import_offline_archive(
     app: &AppHandle,
     archive: &Path,
@@ -160,6 +174,7 @@ pub(super) fn import_offline_archive(
     let extracted = temp.path().join("expanded");
     unpack(&package, &extracted, cancel)?;
     let root = offline_root(&extracted);
+    check_platform(&root)?;
     let mut pending = vec![];
     if let Some(pack) = find_offline_pet(&root).filter(|_| selection.pets) {
         validate_pack(&pack)?;
@@ -204,6 +219,21 @@ pub(super) fn import_offline_archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn matches_current_platform_and_keeps_legacy_packages() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("whoosh-platform.txt");
+        assert!(check_platform(folder.path()).is_ok());
+        fs::write(&file, "wrong-platform").unwrap();
+        assert!(check_platform(folder.path()).is_err());
+        fs::write(
+            &file,
+            format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+        )
+        .unwrap();
+        assert!(check_platform(folder.path()).is_ok());
+    }
+
     #[test]
     fn verifies_adjacent_checksum_and_rechecks_the_bytes_before_import() {
         let root = tempfile::tempdir().unwrap();

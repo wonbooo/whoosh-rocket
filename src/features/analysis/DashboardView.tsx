@@ -1,3 +1,8 @@
+import { VersionDialog } from './VersionDialog';
+import { LinkCharts, type Linked, filtersFor } from './drill';
+import { ExportView } from '../office/Common';
+import { lazy, Suspense } from 'react';
+import { InsightBoard } from '../insights/InsightBoard';
 import { useBusinessDay } from '@/lib/useBusinessDay';
 import { SupplierReview } from './SupplierReview';
 import { BoardScopeBar } from './BoardScopeBar';
@@ -47,7 +52,7 @@ import type {
   Filter,
   Widget,
 } from '@/features/analysis/types';
-import { useToast } from '@/hooks/use-toast';
+import { toast } from '@/hooks/use-toast';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 import {
   panelStyle,
@@ -127,6 +132,7 @@ function blankDataset(): Dataset {
   };
 }
 
+const PivotPage = lazy(() => import('../office/PivotPage'));
 export function DashboardView({
   dashboard,
   datasets,
@@ -146,7 +152,6 @@ export function DashboardView({
   templateNames: string[];
   onSaveTemplate: (name: string) => void;
 }) {
-  const { toast } = useToast();
   const serverUrl = useKingdeeStore((state) => state.serverUrl);
   const acctName = useKingdeeStore((state) => state.acctName);
   const saveDashboard = useAnalysisStore((state) => state.saveDashboard);
@@ -291,7 +296,6 @@ export function DashboardView({
       cancelled = true;
     };
     // 表单集合或账套变化时先用缓存，再在后台刷新。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterFormKey, serverUrl, acctName, connected]);
 
   const layout: LayoutItem[] = dashboard.widgets.map((widget, index) => ({
@@ -545,593 +549,652 @@ export function DashboardView({
     }
   };
 
+  const [linked, setLinked] = useState<Linked>();
+  const area = useRef<HTMLDivElement>(null);
   const muted = { color: theme.textMuted };
   const showGrid = dashboard.widgets.length > 0 || adding;
 
   return (
-    <div className="flex flex-col gap-4">
-      {decision.dialog}
-      {chooser ? (
-        <AddChart
-          theme={theme}
-          onCancel={() => setChooser(null)}
-          onAdd={({ chartType, name, mode }) => {
-            beginEdit();
-            const dataset: Dataset = {
-              ...blankDataset(),
-              dashboardId: dashboard.id,
-              chartType,
-              name,
-              // 明细表从一个待选字段的空列开始，沿用旧看板按 columns 识别展示方式的约定。
-              columns:
-                mode === 'detail' ? [{ field: '', display: 'value' }] : [],
-              aggregation: mode === 'detail' ? 'count' : 'sum',
-            };
-            savePanel(dashboard.id, dataset, {
-              id: newId(),
-              title: name,
-              datasetId: dataset.id,
-              chartType,
-              sources: [],
-              layout: chooser,
-            });
-            setChooser(null);
-          }}
-        />
-      ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <input
-            aria-label="看板名称"
-            readOnly={!editing}
-            maxLength={150}
-            className="max-w-full rounded-md border border-transparent bg-transparent px-2 text-lg font-medium focus:border-input focus:outline-none"
-            style={{ color: theme.text }}
-            value={nameDraft}
-            onChange={(event) => setNameDraft(event.target.value)}
-            onBlur={commitName}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.currentTarget.blur();
-              }
-            }}
-          />
-          {nameDraft.trim() !== dashboard.name.trim() && nameMessage ? (
-            <p className="px-2 text-xs text-red-500">{nameMessage}</p>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {editing ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!undoCount}
-                onClick={() => useAnalysisStore.getState().undo()}
-              >
-                撤销
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  useAnalysisStore.getState().discard();
-                  setLayoutError('');
-                  setDraftFilters(null);
-                  setFilterError('');
-                  setPersonalFilters(null);
-                }}
-              >
-                放弃修改
-              </Button>
-              <Button size="sm" onClick={finish}>
-                保存布局
-              </Button>
-            </>
-          ) : (
-            <Button variant="outline" size="sm" onClick={beginEdit}>
-              编辑布局
-            </Button>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            disabled={editing}
-            variant="outline"
-            onClick={() => {
-              setTemplateName(dashboard.name);
-              setSavingTemplate(true);
-            }}
-          >
-            保存为模板
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            data-add-chart=""
-            onPointerDown={beginDrag}
-            onClick={(event) => {
-              if (!event.detail || !moved.current)
-                choosePanel(openCell(dashboard.widgets));
-              moved.current = false;
-            }}
-          >
-            添加图表
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={async () => {
-              if (
-                draftFilters &&
-                !editing &&
-                !(await decision.confirm('放弃未应用的筛选草稿？'))
-              )
-                return;
-              onBack();
-            }}
-          >
-            返回
-          </Button>
-        </div>
-      </div>
-      <p className="text-xs" style={muted}>
-        {editing
-          ? '编辑布局 · 拖动标题，调整大小或移除。图表配置将随布局一起保存。'
-          : '布局已锁定 · 点击添加图表，或拖动按钮到看板中定位。'}
-      </p>
-      {layoutError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {layoutError}
-        </p>
-      ) : null}
-      <div className="rounded-xl border p-4" style={panelStyle(theme)}>
-        {canScope && (
-          <BoardScopeBar
-            scope={scope}
-            setScope={setScope}
+    <LinkCharts.Provider
+      value={editing ? {} : { link: linked, set: setLinked }}
+    >
+      <div ref={area} className="flex flex-col gap-4">
+        {decision.dialog}
+        {!editing && linked && (
+          <div className="wo-row">
+            <span className="wo-badge">临时联动 · {linked.title}</span>
+            <span className="wo-sub">
+              {
+                renderDatasets.filter((d) => filtersFor(linked, d).length)
+                  .length
+              }{' '}
+              个来源已筛选，其他来源保持原范围
+            </span>
+            <button className="wo-btn" onClick={() => setLinked(undefined)}>
+              清除联动
+            </button>
+          </div>
+        )}
+        {chooser ? (
+          <AddChart
             theme={theme}
-            day={day}
-            followUp={activeDatasets.some(usesFollowUp)}
-            hasInspection={activeDatasets.some(
-              (d) => d.formId.toUpperCase() === 'QM_INSPECTBILL',
-            )}
-          />
-        )}
-        {canScope && scope.organization && unsupported.length > 0 && (
-          <p
-            role="status"
-            className="mb-2 text-xs text-amber-700 dark:text-amber-400"
-          >
-            以下自定义来源不支持组织切换，仍按各自的原筛选查询。
-            {unsupported.map((d) => d.name).join('、')}
-          </p>
-        )}
-        {loadingFilterFields ? (
-          <p className="mb-2 text-xs" style={muted}>
-            读取字段...
-          </p>
-        ) : null}
-        <FilterRows
-          filters={shownFilters}
-          catalog={filterCatalog}
-          theme={theme}
-          onChange={setDraftFilters}
-        />
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-          {filterCatalog?.fields.some((f) => f.kind === 'date') ? (
-            <label className="flex items-center gap-2">
-              快捷期间
-              <select
-                aria-label="快捷期间"
-                className="rounded border bg-background p-1"
-                value=""
-                onChange={(event) => {
-                  const field =
-                    shownFilters.find((f) => f.valueMode === 'relativeDate')
-                      ?.field ??
-                    filterCatalog.fields.find((f) => f.kind === 'date')?.key;
-                  if (field && event.target.value)
-                    setDraftFilters([
-                      ...shownFilters.filter(
-                        (f) =>
-                          f.field !== field || f.valueMode !== 'relativeDate',
-                      ),
-                      {
-                        field,
-                        valueMode: 'relativeDate',
-                        operator: 'eq',
-                        value: event.target.value,
-                      },
-                    ]);
-                }}
-              >
-                <option value="">选择期间</option>
-                {RELATIVE_DATES.map((key) => (
-                  <option key={key} value={key}>
-                    {RELATIVE_DATE_LABELS[key]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <span style={muted}>
-            {draftFilters
-              ? '条件尚未应用'
-              : personalFilters
-                ? '本次查看 · 不影响默认配置'
-                : '看板默认条件'}{' '}
-            · 生效 {effectiveFilters.length} 条
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            disabled={!draftFilters}
-            onClick={() => applyFilters(false)}
-          >
-            应用筛选
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setDraftFilters(null);
-              setPersonalFilters(null);
-              setFilterError('');
+            onCancel={() => setChooser(null)}
+            onAdd={({ chartType, name, mode, chartStyle, tableView }) => {
+              beginEdit();
+              const dataset: Dataset = {
+                ...blankDataset(),
+                dashboardId: dashboard.id,
+                chartType,
+                name,
+                ...(chartStyle ? { chartStyle } : {}),
+                ...(tableView ? { tableView } : {}),
+                // 明细表从一个待选字段的空列开始，沿用旧看板按 columns 识别展示方式的约定。
+                columns:
+                  mode === 'detail' ? [{ field: '', display: 'value' }] : [],
+                aggregation: mode === 'detail' ? 'count' : 'sum',
+              };
+              savePanel(dashboard.id, dataset, {
+                id: newId(),
+                title: name,
+                datasetId: dataset.id,
+                chartType,
+                sources: [],
+                layout: chooser,
+              });
+              setChooser(null);
             }}
-          >
-            重置筛选
-          </Button>
-          {editing ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => applyFilters(true)}
-            >
-              设为看板默认
-            </Button>
-          ) : null}
-        </div>
-        {filterError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {filterError}
-          </p>
+          />
         ) : null}
-      </div>
-      {dashboard.review === 'supplier' && (
-        <SupplierReview
-          theme={theme}
-          organization={canScope ? scope.organization : undefined}
-        />
-      )}
-      {dashboard.widgets.length === 0 && !adding ? (
-        <p className="text-sm" style={muted}>
-          点击「添加图表」，选择图表或明细表并加入看板。再点新图，跟随提示选择表单和字段。
-        </p>
-      ) : null}
-      {showGrid ? (
-        <div
-          ref={containerRef}
-          className={narrow && !stack ? 'relative overflow-x-auto' : 'relative'}
-        >
-          {mounted ? (
-            <GridLayout
-              width={gridWidth}
-              layout={stack ? singleColumn(groupedLayout) : groupedLayout}
-              gridConfig={{
-                cols: GRID_COLS,
-                rowHeight: ROW_HEIGHT,
-                margin: [GRID_MARGIN[0], GRID_MARGIN[1]],
-              }}
-              style={{
-                ...(narrow && !stack ? { minWidth: gridWidth } : {}),
-                minHeight: adding
-                  ? Math.max(
-                      288,
-                      (maxYRef.current + PANEL_H) *
-                        (ROW_HEIGHT + GRID_MARGIN[1]),
-                    )
-                  : undefined,
-              }}
-              compactor={getCompactor(null, true)}
-              dragConfig={{
-                enabled: editing,
-                bounded: false,
-                handle: '.widget-drag',
-                cancel: '',
-                threshold: 3,
-              }}
-              resizeConfig={{ enabled: editing, handles: ['se'] }}
-              onDragStart={() => setAdding(false)}
-              onLayoutChange={(next) => {
-                if (!editing) return;
-                const widgets = dashboard.widgets.map((widget) => {
-                  const item = next.find((entry) => entry.i === widget.id);
-                  const group = groups.find(
-                    (candidate) =>
-                      candidate.members.length > 1 &&
-                      candidate.members.some(
-                        (member) => member.id === widget.id,
-                      ),
-                  );
-                  if (group && widget.id !== group.anchor.id) {
-                    const anchor = next.find(
-                      (entry) => entry.i === group.anchor.id,
-                    );
-                    return anchor
-                      ? {
-                          ...widget,
-                          layout: {
-                            x: anchor.x,
-                            y: anchor.y,
-                            w: anchor.w,
-                            h: anchor.h,
-                          },
-                        }
-                      : widget;
-                  }
-                  if (!item) {
-                    return widget;
-                  }
-                  const landed = groups.find(
-                    (candidate) =>
-                      candidate.anchor.id !== widget.id &&
-                      droppedOn(item, candidate.anchor.layout),
-                  );
-                  const target = landed ? landed.anchor.layout : item;
-                  if (
-                    widget.layout.x === target.x &&
-                    widget.layout.y === target.y &&
-                    widget.layout.w === target.w &&
-                    widget.layout.h === target.h
-                  ) {
-                    return widget;
-                  }
-                  return {
-                    ...widget,
-                    layout: {
-                      x: target.x,
-                      y: target.y,
-                      w: target.w,
-                      h: target.h,
-                    },
-                  };
-                });
-                if (
-                  widgets.some(
-                    (widget, index) => widget !== dashboard.widgets[index],
-                  )
-                ) {
-                  saveDashboard({ ...dashboard, widgets });
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <input
+              aria-label="看板名称"
+              readOnly={!editing}
+              maxLength={150}
+              className="max-w-full rounded-md border border-transparent bg-transparent px-2 text-lg font-medium focus:border-input focus:outline-none"
+              style={{ color: theme.text }}
+              value={nameDraft}
+              onChange={(event) => setNameDraft(event.target.value)}
+              onBlur={commitName}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.currentTarget.blur();
                 }
               }}
-            >
-              {groups.map((group) => {
-                const stacked = group.members.length > 1;
-                return (
-                  <div key={group.anchor.id}>
-                    <div
-                      className="flex h-full flex-col rounded-xl border p-3"
-                      style={panelStyle(theme)}
-                    >
-                      {stacked ? (
-                        <WidgetTabs
-                          members={group.members}
-                          datasets={renderDatasets}
-                          filters={effectiveFilters}
-                          theme={theme}
-                          onConfigure={openDataset}
-                          onExpand={setExpanded}
-                          editing={editing}
-                          onRemove={setRemoveTarget}
-                          onDetach={(widget) => {
-                            const taken = dashboard.widgets.filter(
-                              (item) => item.id !== widget.id,
-                            );
-                            let y = widget.layout.y + widget.layout.h;
-                            const collides = (row: number) =>
-                              taken.some((item) =>
-                                overlaps(
-                                  {
-                                    x: widget.layout.x,
-                                    y: row,
-                                    w: widget.layout.w,
-                                    h: widget.layout.h,
-                                  },
-                                  item.layout,
-                                ),
-                              );
-                            while (collides(y)) {
-                              y += 1;
-                            }
-                            saveWidget(dashboard.id, {
-                              ...widget,
-                              layout: { ...widget.layout, y },
-                            });
-                          }}
-                        />
-                      ) : (
-                        <>
-                          <div
-                            className={
-                              'widget-drag mb-2 flex items-center justify-between ' +
-                              (editing ? 'cursor-move' : '')
-                            }
-                          >
-                            <h3
-                              className="min-w-0 truncate text-sm font-medium"
-                              title={widgetTitle(group.anchor, datasets)}
-                            >
-                              {widgetTitle(group.anchor, datasets)}
-                            </h3>
-                            <div className="flex shrink-0 items-center">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                title="放大"
-                                aria-label="放大"
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={() => setExpanded(group.anchor)}
-                              >
-                                <Maximize2 className="h-4 w-4" />
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                title="配置数据集"
-                                aria-label="配置数据集"
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={() => openDataset(group.anchor)}
-                              >
-                                <Settings className="h-4 w-4" />
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                title="移除"
-                                disabled={!editing}
-                                aria-label="移除"
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={() => setRemoveTarget(group.anchor)}
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
-                            </div>
-                          </div>
-                          <div className="min-h-0 flex-1 overflow-auto">
-                            <WidgetBody
-                              widget={group.anchor}
-                              onConfigure={openDataset}
-                              datasets={renderDatasets}
-                              filters={effectiveFilters}
-                              theme={theme}
-                            />
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </GridLayout>
-          ) : null}
-          {adding ? (
-            <div
-              ref={placeholderRef}
-              aria-hidden
-              className="pointer-events-none absolute left-0 top-0 z-10 rounded-xl bg-red-500/20"
-              style={{ display: 'none', pointerEvents: 'none' }}
             />
-          ) : null}
-          <Dialog
-            open={removeTarget !== null}
-            onOpenChange={(open) => {
-              if (!open) {
-                setRemoveTarget(null);
-              }
-            }}
-          >
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>移除图表</DialogTitle>
-                <DialogDescription>
-                  确定移除「
-                  {removeTarget ? widgetTitle(removeTarget, datasets) : ''}
-                  」？若没有其他图表引用，将同时移除对应的数据集。
-                </DialogDescription>
-              </DialogHeader>
-              <DialogFooter>
+            {nameDraft.trim() !== dashboard.name.trim() && nameMessage ? (
+              <p className="px-2 text-xs text-red-500">{nameMessage}</p>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {!editing && !draftFilters && (
+              <VersionDialog dashboard={dashboard} />
+            )}
+            {!editing && <ExportView title={dashboard.name} target={area} />}
+            {editing ? (
+              <>
                 <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setRemoveTarget(null)}
+                  variant="outline"
+                  size="sm"
+                  disabled={!undoCount}
+                  onClick={() => useAnalysisStore.getState().undo()}
                 >
-                  取消
+                  撤销
                 </Button>
                 <Button
-                  type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={() => {
-                    if (!removeTarget) {
-                      return;
-                    }
-                    removePanel(dashboard.id, removeTarget.id);
-                    setRemoveTarget(null);
+                    useAnalysisStore.getState().discard();
+                    setLayoutError('');
+                    setDraftFilters(null);
+                    setFilterError('');
+                    setPersonalFilters(null);
                   }}
                 >
-                  确定
+                  放弃修改
                 </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-          {expanded ? (
-            <ExpandedWidget
-              widget={expanded}
-              datasets={renderDatasets}
-              filters={effectiveFilters}
-              theme={theme}
-              onClose={() => setExpanded(null)}
-              onConfigure={openDataset}
-            />
-          ) : null}
-        </div>
-      ) : null}
-      <Dialog
-        open={savingTemplate}
-        onOpenChange={(open) => {
-          if (!open) {
-            setSavingTemplate(false);
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>保存为模板</DialogTitle>
-            <DialogDescription>
-              保存当前看板的图表和数据集配置，之后可从模板创建新看板
-            </DialogDescription>
-          </DialogHeader>
-          <label className="flex flex-col gap-1.5 text-sm">
-            模板名称
-            <Input
-              aria-label="模板名称"
-              value={templateName}
-              onChange={(event) => setTemplateName(event.target.value)}
-            />
-            {templateNameMessage ? (
-              <span className="text-xs text-red-500">
-                {templateNameMessage}
-              </span>
-            ) : null}
-          </label>
-          <DialogFooter>
+                <Button size="sm" onClick={finish}>
+                  保存布局
+                </Button>
+              </>
+            ) : (
+              <Button variant="outline" size="sm" onClick={beginEdit}>
+                编辑布局
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              disabled={editing}
+              variant="outline"
+              onClick={() => {
+                setTemplateName(dashboard.name);
+                setSavingTemplate(true);
+              }}
+            >
+              保存为模板
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-add-chart=""
+              onPointerDown={beginDrag}
+              onClick={(event) => {
+                if (!event.detail || !moved.current)
+                  choosePanel(openCell(dashboard.widgets));
+                moved.current = false;
+              }}
+            >
+              添加图表
+            </Button>
             <Button
               type="button"
               variant="ghost"
-              onClick={() => setSavingTemplate(false)}
-            >
-              取消
-            </Button>
-            <Button
-              type="button"
-              disabled={templateNameMessage.length > 0}
-              onClick={() => {
-                if (templateNameMessage) {
+              size="sm"
+              onClick={async () => {
+                if (
+                  draftFilters &&
+                  !editing &&
+                  !(await decision.confirm('放弃未应用的筛选草稿？'))
+                )
                   return;
-                }
-                onSaveTemplate(templateName.trim());
-                setSavingTemplate(false);
+                onBack();
               }}
             >
-              确定
+              返回
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+          </div>
+        </div>
+        <p className="text-xs" style={muted}>
+          {editing
+            ? '编辑布局 · 拖动标题，调整大小或移除。图表配置将随布局一起保存。'
+            : '布局已锁定 · 点击添加图表，或拖动按钮到看板中定位。'}
+        </p>
+        {dashboard.pivot && !editing && (
+          <Suspense fallback={<p>加载透视表…</p>}>
+            <PivotPage dashboard={dashboard} />
+          </Suspense>
+        )}
+        {dashboard.insight && !editing && (
+          <InsightBoard
+            initial={dashboard.insight}
+            save={(insight) =>
+              useAnalysisStore
+                .getState()
+                .saveDashboard({ ...dashboard, insight })
+            }
+          />
+        )}
+        {layoutError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {layoutError}
+          </p>
+        ) : null}
+        {(!(dashboard.insight || dashboard.pivot) ||
+          dashboard.widgets.length > 0 ||
+          editing) && (
+          <div className="rounded-xl border p-4" style={panelStyle(theme)}>
+            {(dashboard.insight || dashboard.pivot) && (
+              <p className="wo-sub mb-2">以下条件只对追加的自定义图表生效</p>
+            )}
+            {canScope && (
+              <BoardScopeBar
+                scope={scope}
+                setScope={setScope}
+                theme={theme}
+                day={day}
+                followUp={activeDatasets.some(usesFollowUp)}
+                hasInspection={activeDatasets.some(
+                  (d) => d.formId.toUpperCase() === 'QM_INSPECTBILL',
+                )}
+              />
+            )}
+            {canScope && scope.organization && unsupported.length > 0 && (
+              <p
+                role="status"
+                className="mb-2 text-xs text-amber-700 dark:text-amber-400"
+              >
+                以下自定义来源不支持组织切换，仍按各自的原筛选查询。
+                {unsupported.map((d) => d.name).join('、')}
+              </p>
+            )}
+            {loadingFilterFields ? (
+              <p className="mb-2 text-xs" style={muted}>
+                读取字段...
+              </p>
+            ) : null}
+            <FilterRows
+              filters={shownFilters}
+              catalog={filterCatalog}
+              theme={theme}
+              onChange={setDraftFilters}
+            />
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              {filterCatalog?.fields.some((f) => f.kind === 'date') ? (
+                <label className="flex items-center gap-2">
+                  快捷期间
+                  <select
+                    aria-label="快捷期间"
+                    className="rounded border bg-background p-1"
+                    value=""
+                    onChange={(event) => {
+                      const field =
+                        shownFilters.find((f) => f.valueMode === 'relativeDate')
+                          ?.field ??
+                        filterCatalog.fields.find((f) => f.kind === 'date')
+                          ?.key;
+                      if (field && event.target.value)
+                        setDraftFilters([
+                          ...shownFilters.filter(
+                            (f) =>
+                              f.field !== field ||
+                              f.valueMode !== 'relativeDate',
+                          ),
+                          {
+                            field,
+                            valueMode: 'relativeDate',
+                            operator: 'eq',
+                            value: event.target.value,
+                          },
+                        ]);
+                    }}
+                  >
+                    <option value="">选择期间</option>
+                    {RELATIVE_DATES.map((key) => (
+                      <option key={key} value={key}>
+                        {RELATIVE_DATE_LABELS[key]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <span style={muted}>
+                {draftFilters
+                  ? '条件尚未应用'
+                  : personalFilters
+                    ? '本次查看 · 不影响默认配置'
+                    : '看板默认条件'}{' '}
+                · 生效 {effectiveFilters.length} 条
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                disabled={!draftFilters}
+                onClick={() => applyFilters(false)}
+              >
+                应用筛选
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDraftFilters(null);
+                  setPersonalFilters(null);
+                  setFilterError('');
+                }}
+              >
+                重置筛选
+              </Button>
+              {editing ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => applyFilters(true)}
+                >
+                  设为看板默认
+                </Button>
+              ) : null}
+            </div>
+            {filterError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {filterError}
+              </p>
+            ) : null}
+          </div>
+        )}
+        {dashboard.review === 'supplier' && (
+          <SupplierReview
+            theme={theme}
+            organization={canScope ? scope.organization : undefined}
+          />
+        )}
+        {dashboard.widgets.length === 0 && !adding ? (
+          <p className="text-sm" style={muted}>
+            点击「添加图表」，选择图表或明细表并加入看板。再点新图，跟随提示选择表单和字段。
+          </p>
+        ) : null}
+        {showGrid ? (
+          <div
+            ref={containerRef}
+            className={
+              narrow && !stack ? 'relative overflow-x-auto' : 'relative'
+            }
+          >
+            {mounted ? (
+              <GridLayout
+                width={gridWidth}
+                layout={stack ? singleColumn(groupedLayout) : groupedLayout}
+                gridConfig={{
+                  cols: GRID_COLS,
+                  rowHeight: ROW_HEIGHT,
+                  margin: [GRID_MARGIN[0], GRID_MARGIN[1]],
+                }}
+                style={{
+                  ...(narrow && !stack ? { minWidth: gridWidth } : {}),
+                  minHeight: adding
+                    ? Math.max(
+                        288,
+                        (maxYRef.current + PANEL_H) *
+                          (ROW_HEIGHT + GRID_MARGIN[1]),
+                      )
+                    : undefined,
+                }}
+                compactor={getCompactor(null, true)}
+                dragConfig={{
+                  enabled: editing,
+                  bounded: false,
+                  handle: '.widget-drag',
+                  cancel: '',
+                  threshold: 3,
+                }}
+                resizeConfig={{ enabled: editing, handles: ['se'] }}
+                onDragStart={() => setAdding(false)}
+                onLayoutChange={(next) => {
+                  if (!editing) return;
+                  const widgets = dashboard.widgets.map((widget) => {
+                    const item = next.find((entry) => entry.i === widget.id);
+                    const group = groups.find(
+                      (candidate) =>
+                        candidate.members.length > 1 &&
+                        candidate.members.some(
+                          (member) => member.id === widget.id,
+                        ),
+                    );
+                    if (group && widget.id !== group.anchor.id) {
+                      const anchor = next.find(
+                        (entry) => entry.i === group.anchor.id,
+                      );
+                      return anchor
+                        ? {
+                            ...widget,
+                            layout: {
+                              x: anchor.x,
+                              y: anchor.y,
+                              w: anchor.w,
+                              h: anchor.h,
+                            },
+                          }
+                        : widget;
+                    }
+                    if (!item) {
+                      return widget;
+                    }
+                    const landed = groups.find(
+                      (candidate) =>
+                        candidate.anchor.id !== widget.id &&
+                        droppedOn(item, candidate.anchor.layout),
+                    );
+                    const target = landed ? landed.anchor.layout : item;
+                    if (
+                      widget.layout.x === target.x &&
+                      widget.layout.y === target.y &&
+                      widget.layout.w === target.w &&
+                      widget.layout.h === target.h
+                    ) {
+                      return widget;
+                    }
+                    return {
+                      ...widget,
+                      layout: {
+                        x: target.x,
+                        y: target.y,
+                        w: target.w,
+                        h: target.h,
+                      },
+                    };
+                  });
+                  if (
+                    widgets.some(
+                      (widget, index) => widget !== dashboard.widgets[index],
+                    )
+                  ) {
+                    saveDashboard({ ...dashboard, widgets });
+                  }
+                }}
+              >
+                {groups.map((group) => {
+                  const stacked = group.members.length > 1;
+                  return (
+                    <div key={group.anchor.id}>
+                      <div
+                        className="flex h-full flex-col rounded-xl border p-3"
+                        style={panelStyle(theme)}
+                      >
+                        {stacked ? (
+                          <WidgetTabs
+                            members={group.members}
+                            datasets={renderDatasets}
+                            filters={effectiveFilters}
+                            theme={theme}
+                            onConfigure={openDataset}
+                            onExpand={setExpanded}
+                            editing={editing}
+                            onRemove={setRemoveTarget}
+                            onDetach={(widget) => {
+                              const taken = dashboard.widgets.filter(
+                                (item) => item.id !== widget.id,
+                              );
+                              let y = widget.layout.y + widget.layout.h;
+                              const collides = (row: number) =>
+                                taken.some((item) =>
+                                  overlaps(
+                                    {
+                                      x: widget.layout.x,
+                                      y: row,
+                                      w: widget.layout.w,
+                                      h: widget.layout.h,
+                                    },
+                                    item.layout,
+                                  ),
+                                );
+                              while (collides(y)) {
+                                y += 1;
+                              }
+                              saveWidget(dashboard.id, {
+                                ...widget,
+                                layout: { ...widget.layout, y },
+                              });
+                            }}
+                          />
+                        ) : (
+                          <>
+                            <div
+                              className={
+                                'widget-drag mb-2 flex items-center justify-between ' +
+                                (editing ? 'cursor-move' : '')
+                              }
+                            >
+                              <h3
+                                className="min-w-0 truncate text-sm font-medium"
+                                title={widgetTitle(group.anchor, datasets)}
+                              >
+                                {widgetTitle(group.anchor, datasets)}
+                              </h3>
+                              <div className="flex shrink-0 items-center">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  title="放大"
+                                  aria-label="放大"
+                                  onMouseDown={(event) =>
+                                    event.stopPropagation()
+                                  }
+                                  onClick={() => setExpanded(group.anchor)}
+                                >
+                                  <Maximize2 className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  title="配置数据集"
+                                  aria-label="配置数据集"
+                                  onMouseDown={(event) =>
+                                    event.stopPropagation()
+                                  }
+                                  onClick={() => openDataset(group.anchor)}
+                                >
+                                  <Settings className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  title="移除"
+                                  disabled={!editing}
+                                  aria-label="移除"
+                                  onMouseDown={(event) =>
+                                    event.stopPropagation()
+                                  }
+                                  onClick={() => setRemoveTarget(group.anchor)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </div>
+                            <div className="min-h-0 flex-1 overflow-auto">
+                              <WidgetBody
+                                widget={group.anchor}
+                                onConfigure={openDataset}
+                                datasets={renderDatasets}
+                                filters={effectiveFilters}
+                                theme={theme}
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </GridLayout>
+            ) : null}
+            {adding ? (
+              <div
+                ref={placeholderRef}
+                aria-hidden
+                className="pointer-events-none absolute left-0 top-0 z-10 rounded-xl bg-red-500/20"
+                style={{ display: 'none', pointerEvents: 'none' }}
+              />
+            ) : null}
+            <Dialog
+              open={removeTarget !== null}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setRemoveTarget(null);
+                }
+              }}
+            >
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>移除图表</DialogTitle>
+                  <DialogDescription>
+                    确定移除「
+                    {removeTarget ? widgetTitle(removeTarget, datasets) : ''}
+                    」？若没有其他图表引用，将同时移除对应的数据集。
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setRemoveTarget(null)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      if (!removeTarget) {
+                        return;
+                      }
+                      removePanel(dashboard.id, removeTarget.id);
+                      setRemoveTarget(null);
+                    }}
+                  >
+                    确定
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+            {expanded ? (
+              <ExpandedWidget
+                widget={expanded}
+                datasets={renderDatasets}
+                filters={effectiveFilters}
+                theme={theme}
+                onClose={() => setExpanded(null)}
+                onConfigure={openDataset}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        <Dialog
+          open={savingTemplate}
+          onOpenChange={(open) => {
+            if (!open) {
+              setSavingTemplate(false);
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>保存为模板</DialogTitle>
+              <DialogDescription>
+                保存当前看板的图表和数据集配置，之后可从模板创建新看板
+              </DialogDescription>
+            </DialogHeader>
+            <label className="flex flex-col gap-1.5 text-sm">
+              模板名称
+              <Input
+                aria-label="模板名称"
+                value={templateName}
+                onChange={(event) => setTemplateName(event.target.value)}
+              />
+              {templateNameMessage ? (
+                <span className="text-xs text-red-500">
+                  {templateNameMessage}
+                </span>
+              ) : null}
+            </label>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setSavingTemplate(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                disabled={templateNameMessage.length > 0}
+                onClick={() => {
+                  if (templateNameMessage) {
+                    return;
+                  }
+                  onSaveTemplate(templateName.trim());
+                  setSavingTemplate(false);
+                }}
+              >
+                确定
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </LinkCharts.Provider>
   );
 }

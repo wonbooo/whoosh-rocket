@@ -1,5 +1,9 @@
+import { Link, useInRouterContext } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Download, Layers, Plus, Upload, X } from 'lucide-react';
+import { TemplateCenter } from '../insights/TemplateCenter';
+import { Precheck } from '../insights/MappingPanel';
+import { editOffice, toggle, useOffice, touch } from '../office/book';
+import { Star, Download, Layers, Plus, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -26,6 +30,7 @@ function readFileText(file: Blob): Promise<string> {
 }
 
 export function Overview({
+  templatesFirst,
   dashboards,
   theme,
   templates,
@@ -38,6 +43,7 @@ export function Overview({
   onCreateDashboard,
   onApplyTemplate,
 }: {
+  templatesFirst?: boolean;
   dashboards: Dashboard[];
   theme: BoardTheme;
   templates: { id: string; name: string; description?: string }[];
@@ -50,6 +56,14 @@ export function Overview({
   onCreateDashboard: () => void;
   onApplyTemplate: (templateId: string, dashboardName: string) => void;
 }) {
+  const { favorites, recent } = useOffice((s) => s.book);
+  const [list, filterList] = useState('全部');
+  const boards =
+    list === '收藏'
+      ? dashboards.filter((d) => favorites.includes(d.id))
+      : list === '最近'
+        ? recent.flatMap((id) => dashboards.filter((d) => d.id === id))
+        : dashboards;
   const builtins = templates.filter((t) => t.description);
   const muted = { color: theme.textMuted };
   const [pendingTemplate, setPendingTemplate] = useState<{
@@ -87,17 +101,28 @@ export function Overview({
     : boardNameTaken
       ? '看板名称已存在'
       : '';
+  const inRouter = useInRouterContext();
   return (
     <div>
-      <section className="rounded-xl border p-5" style={panelStyle(theme)}>
+      <section
+        className="flex flex-col rounded-xl border p-5"
+        style={panelStyle(theme)}
+      >
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-lg font-semibold">自定义数据分析</h1>
+            <h1 className="text-lg font-semibold">
+              {templatesFirst ? '模板中心' : '自定义数据分析'}
+            </h1>
             <p className="mt-1 text-sm" style={muted}>
               新建空白看板，自选销售、采购、库存等表单，制作图表或明细表。
             </p>
           </div>
           <div className="flex max-w-full flex-wrap items-center gap-2">
+            {inRouter && (
+              <Link className="wo-btn" to="/work/charts">
+                试用图表库
+              </Link>
+            )}
             <Button type="button" size="sm" onClick={onCreateDashboard}>
               <Plus aria-hidden="true" className="h-4 w-4" />
               新建看板
@@ -176,8 +201,25 @@ export function Overview({
             />
           </div>
         </header>
-        <section aria-label="我的看板">
+        <section
+          className={templatesFirst ? 'order-last wo-hr' : undefined}
+          aria-label="我的看板"
+        >
           <h2 className="mb-2 text-sm font-medium">我的看板</h2>
+          {!!dashboards.length && (
+            <div className="wo-row my-3">
+              {['全部', '最近', '收藏'].map((v) => (
+                <button
+                  key={v}
+                  className="wo-btn sm"
+                  aria-pressed={v === list}
+                  onClick={() => filterList(v)}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          )}
           {dashboards.length === 0 ? (
             <div className="space-y-2 text-sm" style={muted}>
               <p>还没有看板。点击「新建看板」开始自定义，也可以从模板创建。</p>
@@ -196,7 +238,7 @@ export function Overview({
             </div>
           ) : (
             <ul className="flex flex-col gap-2">
-              {dashboards.map((dashboard) => (
+              {boards.map((dashboard) => (
                 <li
                   key={dashboard.id}
                   className="flex items-center rounded-lg border"
@@ -211,12 +253,47 @@ export function Overview({
                     onMouseLeave={(event) => {
                       event.currentTarget.style.background = 'transparent';
                     }}
-                    onClick={() => onOpenDashboard(dashboard.id)}
+                    onClick={() => {
+                      touch(dashboard.id);
+                      onOpenDashboard(dashboard.id);
+                    }}
                   >
                     <div className="text-sm font-medium">{dashboard.name}</div>
                     <div className="text-xs" style={muted}>
-                      {dashboard.widgets.length} 个图表
+                      {dashboard.insight
+                        ? '业务分析'
+                        : dashboard.pivot
+                          ? '数据透视表'
+                          : ''}
+                      {(dashboard.insight || dashboard.pivot) &&
+                      dashboard.widgets.length > 0
+                        ? ' · '
+                        : ''}
+                      {dashboard.widgets.length ||
+                      (!dashboard.insight && !dashboard.pivot)
+                        ? dashboard.widgets.length + ' 个图表'
+                        : ''}
                     </div>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={'收藏 ' + dashboard.name}
+                    className="wo-btn link sm"
+                    aria-pressed={favorites.includes(dashboard.id)}
+                    onClick={() =>
+                      editOffice((b) => {
+                        b.favorites = toggle(b.favorites, dashboard.id);
+                      })
+                    }
+                  >
+                    <Star
+                      size={14}
+                      fill={
+                        favorites.includes(dashboard.id)
+                          ? 'currentColor'
+                          : 'none'
+                      }
+                    />
                   </button>
                   <button
                     type="button"
@@ -284,29 +361,7 @@ export function Overview({
                 </button>
               )}
             </div>
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {builtins.map((t) => (
-                <button
-                  type="button"
-                  key={t.id}
-                  aria-label={'用' + t.name + '创建看板'}
-                  className="group flex flex-col gap-2 rounded-lg border p-4 text-left transition-shadow hover:shadow-md focus-visible:outline-offset-2"
-                  style={{
-                    background: theme.panelAlt,
-                    borderColor: theme.border,
-                  }}
-                  onClick={() => startTemplate(t)}
-                >
-                  <span className="flex w-full items-center justify-between gap-2 text-sm font-medium">
-                    {t.name}
-                    <ArrowUpRight className="h-4 w-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-                  </span>
-                  <span className="text-xs leading-5" style={muted}>
-                    {t.description}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <TemplateCenter items={builtins} start={startTemplate} />
           </section>
         ) : null}
       </section>
@@ -325,6 +380,7 @@ export function Overview({
               为「{pendingTemplate?.name ?? ''}」填写一个看板名称
             </DialogDescription>
           </DialogHeader>
+          {pendingTemplate && <Precheck id={pendingTemplate.id} />}
           <label className="flex flex-col gap-1.5 text-sm">
             看板名称
             <Input

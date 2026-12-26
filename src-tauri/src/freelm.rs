@@ -191,6 +191,7 @@ pub enum AiPurpose {
     #[default]
     Supplier,
     AnalysisFields,
+    Office,
 }
 
 impl AiPurpose {
@@ -198,6 +199,7 @@ impl AiPurpose {
         let purpose = match self {
             Self::Supplier => "supplier",
             Self::AnalysisFields => "analysis-fields",
+            Self::Office => "office",
         };
         format!("{purpose}-ai@{scope}")
     }
@@ -461,6 +463,8 @@ mod tests {
             super::AiPurpose::default().consent_namespace("a"),
             "supplier-ai@a"
         );
+        let office: super::AiPurpose = serde_json::from_str(r#""office""#).unwrap();
+        assert_eq!(office.consent_namespace("a"), "office-ai@a");
         assert!(serde_json::from_str::<super::AiPurpose>(r#""unknown""#).is_err());
     }
 

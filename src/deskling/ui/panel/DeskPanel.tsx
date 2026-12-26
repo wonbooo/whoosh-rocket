@@ -633,7 +633,10 @@ export function DeskPanel({
             }`}
             title={stt.error || '正在听…'}
           >
-            {stt.error || '正在听……说完停一下就会转成文字'}
+            {stt.error ||
+              (stt.engine === 'local'
+                ? '本机识别 · 录音 8 秒后转写，点击可取消'
+                : '正在听……说完停一下就会转成文字')}
           </div>
         )}
 
@@ -641,14 +644,22 @@ export function DeskPanel({
           <button
             id="chat-mic"
             type="button"
-            title={stt.error || '语音输入'}
+            title={
+              stt.listening && stt.engine === 'local'
+                ? '取消本机语音输入'
+                : stt.error || '语音输入'
+            }
             className={`w-8 shrink-0 rounded-lg border text-[14px] ${
               stt.listening
                 ? 'border-[#4a7dff] bg-[#4a7dff] text-white'
                 : 'border-black/[0.12] bg-white text-[#2b2b2b] hover:bg-black/[0.04]'
             }`}
-            disabled={stt.listening}
+            disabled={stt.listening && stt.engine !== 'local'}
             onClick={() => {
+              if (stt.listening) {
+                stt.stop();
+                return;
+              }
               void stt.listen().then((text) => {
                 if (text) {
                   setInput((value) =>

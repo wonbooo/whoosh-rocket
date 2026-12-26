@@ -1,3 +1,4 @@
+import { saveFile } from '@/lib/saveFile';
 import { useState } from 'react';
 import { issueLicense } from '@/features/license/api';
 import { Button } from '@/components/ui/button';
@@ -10,7 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { useToast } from '@/hooks/use-toast';
+import { toast } from '@/hooks/use-toast';
 
 export function IssueLicenseDialog({
   open,
@@ -19,11 +20,11 @@ export function IssueLicenseDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { toast } = useToast();
   const [password, setPassword] = useState('');
   const [machineId, setMachineId] = useState('');
   const [licenseText, setLicenseText] = useState('');
   const [issuing, setIssuing] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const reset = () => {
     setPassword('');
@@ -64,14 +65,15 @@ export function IssueLicenseDialog({
     toast({ title: '已复制授权文本' });
   };
 
-  const handleDownload = () => {
-    const blob = new Blob([licenseText], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'whoosh.lic';
-    link.click();
-    URL.revokeObjectURL(url);
+  const handleDownload = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const blob = new Blob([licenseText], { type: 'application/json' });
+      await saveFile('whoosh.lic', blob);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -124,8 +126,13 @@ export function IssueLicenseDialog({
               >
                 复制
               </Button>
-              <Button type="button" variant="outline" onClick={handleDownload}>
-                另存为 .lic
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
+                onClick={() => void handleDownload()}
+              >
+                {saving ? '正在保存…' : '另存为 .lic'}
               </Button>
             </>
           ) : (

@@ -1,3 +1,4 @@
+import { ExitButton } from '@/components/shared/ExitGuard';
 import { useEffect, useRef, useState } from 'react';
 import {
   fetchLicenseStatus,
@@ -6,7 +7,7 @@ import {
 } from '@/features/license/api';
 import type { LicenseStatus } from '@/features/license/types';
 import { Button } from '@/components/ui/button';
-import { useToast } from '@/hooks/use-toast';
+import { toast } from '@/hooks/use-toast';
 
 export function LicenseImportPage({
   title,
@@ -24,7 +25,6 @@ export function LicenseImportPage({
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { toast } = useToast();
 
   useEffect(() => {
     let cancelled = false;
@@ -220,7 +220,9 @@ export function LicenseImportPage({
                 >
                   返回
                 </Button>
-              ) : null}
+              ) : (
+                <ExitButton />
+              )}
             </div>
           </div>
         </div>
