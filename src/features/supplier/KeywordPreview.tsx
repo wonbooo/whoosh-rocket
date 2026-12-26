@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { RangePager } from '@/components/shared/RangePager';
 import { keywordPreview } from './aftersaleKeywords';
-import type { AftersaleMonth } from './aftersaleQuality';
+import type { AftersaleMonth } from './aftersaleData';
 
 export function KeywordPreview({
   months,

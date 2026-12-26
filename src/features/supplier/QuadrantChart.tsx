@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Chart } from '@antv/g2';
+import { useEffect, useMemo, useCallback, useState } from 'react';
+import { ChartCanvas, type ChartSetup } from '../analysis/ChartCanvas';
 import { chartTheme } from '@/features/analysis/chartTheme';
 import { useColorMode } from '@/theme/mode';
 import {
@@ -21,7 +21,6 @@ export function QuadrantChart({
   xLabel: string;
   yLabel: string;
 }) {
-  const container = useRef<HTMLDivElement>(null);
   const mode = useColorMode();
   const dark = mode === 'dark';
   const [orderMin, orderMax] = useMemo(() => {
@@ -40,24 +39,8 @@ export function QuadrantChart({
     [points, orderRange],
   );
 
-  useEffect(() => {
-    const node = container.current;
-    if (!node || points.length === 0) {
-      return;
-    }
-    let chart: Chart | null = null;
-    let width = -1;
-    let height = -1;
-    const render = () => {
-      const nextWidth = node.clientWidth;
-      const nextHeight = node.clientHeight;
-      if (chart && nextWidth === width && nextHeight === height) {
-        return;
-      }
-      width = nextWidth;
-      height = nextHeight;
-      chart?.destroy();
-      chart = new Chart({ container: node, autoFit: true });
+  const setup = useCallback<ChartSetup>(
+    (chart) => {
       const rates = points.map((point) => point.rate);
       const amounts = points.map((point) => point.amountWan);
       const counts = points.map((point) => point.orderCount);
@@ -151,16 +134,9 @@ export function QuadrantChart({
           },
         ],
       });
-      void chart.render();
-    };
-    render();
-    const observer = new ResizeObserver(render);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      chart?.destroy();
-    };
-  }, [dark, meanAmount, points, target, visible, xLabel, yLabel]);
+    },
+    [dark, meanAmount, points, target, visible, xLabel, yLabel],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -199,11 +175,10 @@ export function QuadrantChart({
           </span>
         </div>
       ) : null}
-      <div
-        ref={container}
-        className="min-h-0 w-full flex-1"
-        role="img"
-        aria-label={`${xLabel}、${yLabel}和单量气泡图`}
+      <ChartCanvas
+        setup={setup}
+        empty={!points.length}
+        label={`${xLabel}、${yLabel}和单量气泡图`}
       />
     </div>
   );

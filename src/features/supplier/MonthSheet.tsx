@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { RangePager } from '@/components/shared/RangePager';
-import { aftersalePreview, type AftersaleMonth } from './aftersaleQuality';
+import { aftersalePreview, type AftersaleMonth } from './aftersaleData';
 
 const WIDE_HEADERS = ['问题描述', '问题凭证', '其他情况', '备注'];
 

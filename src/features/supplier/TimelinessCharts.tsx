@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Chart } from '@antv/g2';
+import { useCallback, useMemo } from 'react';
+import { ChartCanvas, type ChartSetup } from '../analysis/ChartCanvas';
 import { chartTheme } from '@/features/analysis/chartTheme';
 import { useColorMode } from '@/theme/mode';
 import {
@@ -88,127 +88,78 @@ function monthPoints(bars: MonthBar[]): StackPoint[] {
 }
 
 export function LateArrivalChart({ bars }: { bars: LateBar[] }) {
-  const names = bars.map((bar) => bar.name);
+  const points = useMemo(() => latePoints(bars), [bars]);
+  const names = useMemo(() => bars.map((bar) => bar.name).reverse(), [bars]);
   return (
     <StackChart
       label={lateChartLabel(bars)}
-      points={latePoints(bars)}
-      names={names.slice().reverse()}
-      series={[...LATE_SERIES]}
+      points={points}
+      names={names}
       horizontal
     />
   );
 }
-
 export function MonthArrivalChart({ bars }: { bars: MonthBar[] }) {
+  const points = useMemo(() => monthPoints(bars), [bars]);
+  const names = useMemo(() => bars.map((bar) => bar.month), [bars]);
   return (
     <StackChart
       label={monthChartLabel(bars)}
-      points={monthPoints(bars)}
-      names={bars.map((bar) => bar.month)}
-      series={[...MONTH_SERIES]}
+      points={points}
+      names={names}
       horizontal={false}
     />
   );
 }
-
 function StackChart({
   label,
   points,
   names,
-  series,
   horizontal,
 }: {
   label: string;
   points: StackPoint[];
   names: string[];
-  series: string[];
   horizontal: boolean;
 }) {
-  const container = useRef<HTMLDivElement>(null);
   const mode = useColorMode();
-  const pointsRef = useRef(points);
-  const namesRef = useRef(names);
-  const seriesRef = useRef(series);
-  pointsRef.current = points;
-  namesRef.current = names;
-  seriesRef.current = series;
-  const signature = points
-    .map((point) => `${point.name}:${point.series}:${point.value}`)
-    .join('|');
-
-  useEffect(() => {
-    const node = container.current;
-    const currentPoints = pointsRef.current;
-    if (!node || currentPoints.length === 0) {
-      return;
-    }
-    let chart: Chart | null = null;
-    let width = -1;
-    let height = -1;
-    const render = () => {
-      const nextWidth = node.clientWidth;
-      const nextHeight = node.clientHeight;
-      if (chart && nextWidth === width && nextHeight === height) {
-        return;
-      }
-      width = nextWidth;
-      height = nextHeight;
-      chart?.destroy();
-      chart = null;
-      try {
-        const currentNames = namesRef.current;
-        const currentSeries = seriesRef.current;
-        chart = new Chart({ container: node, autoFit: true });
-        chart.options({
-          type: 'interval',
-          theme: chartTheme(mode === 'dark'),
-          data: pointsRef.current,
-          ...(horizontal
-            ? { coordinate: { transform: [{ type: 'transpose' }] } }
-            : {}),
-          transform: [{ type: 'stackY' }],
-          encode: { x: 'name', y: 'value', color: 'series' },
-          scale: {
-            x: { domain: currentNames },
-            color: {
-              domain: currentSeries,
-              range: currentSeries.map(
-                (item) =>
-                  (mode === 'dark' ? DARK_SERIES_COLOR : LIGHT_SERIES_COLOR)[
-                    item
-                  ] ?? '#087F79',
-              ),
-            },
+  const setup = useCallback<ChartSetup>(
+    (chart) => {
+      const series = horizontal ? [...LATE_SERIES] : [...MONTH_SERIES];
+      chart.options({
+        type: 'interval',
+        theme: chartTheme(mode === 'dark'),
+        data: points,
+        ...(horizontal
+          ? { coordinate: { transform: [{ type: 'transpose' }] } }
+          : {}),
+        transform: [{ type: 'stackY' }],
+        encode: { x: 'name', y: 'value', color: 'series' },
+        scale: {
+          x: { domain: names },
+          color: {
+            domain: series,
+            range: series.map(
+              (item) =>
+                (mode === 'dark' ? DARK_SERIES_COLOR : LIGHT_SERIES_COLOR)[
+                  item
+                ] ?? '#087F79',
+            ),
           },
-          axis: { x: { title: false }, y: { title: false } },
-          legend: { color: { position: 'bottom' } },
-          tooltip: { title: 'name' },
-        });
-        void Promise.resolve(chart.render()).catch(() => {
-          chart?.destroy();
-          chart = null;
-        });
-      } catch {
-        chart?.destroy();
-        chart = null;
-      }
-    };
-    render();
-    const observer = new ResizeObserver(render);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      chart?.destroy();
-    };
-  }, [horizontal, mode, signature]);
-
+        },
+        axis: { x: { title: false }, y: { title: false } },
+        legend: { color: { position: 'bottom' } },
+        tooltip: { title: 'name' },
+      });
+    },
+    [points, names, mode, horizontal],
+  );
   return (
-    <div
-      ref={container}
-      className="h-full min-h-0 w-full flex-1"
-      role="img"
-      aria-label={label}
+    <ChartCanvas
+      label={label}
+      setup={setup}
+      fillHeight
+      empty={!points.length}
     />
   );
 }

@@ -28,7 +28,7 @@ import {
   supplierSummaries,
   type AftersaleMonth,
   type NamedValue,
-} from '@/features/supplier/aftersaleQuality';
+} from '@/features/supplier/aftersaleData';
 import {
   aggregateKeywords,
   enrichMonthsWithKeywords,

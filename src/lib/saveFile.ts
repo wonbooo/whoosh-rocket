@@ -8,7 +8,10 @@ export function suggestedFile(value: string) {
     .join('')
     .trim()
     .replace(/^[. ]+/, '');
-  const dot = name.lastIndexOf('.');
+  const boardSuffix = '.whoosh-board.json';
+  const dot = name.toLowerCase().endsWith(boardSuffix)
+    ? name.length - boardSuffix.length
+    : name.lastIndexOf('.');
   const suffix = dot < 0 ? '' : name.substring(dot).toLowerCase();
   const stem =
     Array.from(dot < 0 ? name : name.slice(0, dot))

@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 90
     env:
       HUSKY: '0'
+      CARGO_NET_RETRY: '6'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       MACOSX_DEPLOYMENT_TARGET: '13.5'

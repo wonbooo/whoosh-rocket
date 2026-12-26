@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { render as mountPlot, screen, waitFor } from '@testing-library/react';
+import { ChartCanvas } from '@/features/analysis/ChartCanvas';
 import { G2Plot } from '@/features/analysis/G2Plot';
 import { defaultChartStyle } from '@/features/analysis/chartStyles';
 
@@ -28,6 +29,7 @@ vi.mock('@antv/g2', () => ({
 }));
 
 afterEach(() => {
+  vi.resetAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -95,6 +97,31 @@ it('快速切图时旧绘制不能清空新画布，连续调整尺寸复用同�
   await waitFor(() => expect(calls.resize).toHaveBeenCalledWith(620, 280));
   expect(calls.resize).toHaveBeenCalledTimes(1);
   expect(current).toBeInTheDocument();
+  unmount();
+  expect(calls.destroy).toHaveBeenCalledTimes(2);
+});
+
+it('筛选后从空数据恢复绘制，清空时释放画布和旧的交互回调', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+  const setup = vi.fn();
+  const canvas = (empty: boolean) => (
+    <ChartCanvas label="到货趋势" empty={empty} setup={setup} />
+  );
+  const { rerender, unmount } = mountPlot(canvas(true));
+  expect(screen.getByText('暂无可绘图数据')).toBeVisible();
+  expect(setup).not.toHaveBeenCalled();
+  rerender(canvas(false));
+  await waitFor(() => expect(setup).toHaveBeenCalledOnce());
+  const isActive = setup.mock.calls[0][2];
+  expect(isActive()).toBe(true);
+  rerender(canvas(true));
+  expect(isActive()).toBe(false);
+  expect(calls.destroy).toHaveBeenCalledOnce();
+  expect(screen.getByRole('img').querySelector('canvas')).toBeNull();
+  rerender(canvas(false));
+  await waitFor(() => expect(setup).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole('img').querySelectorAll('canvas')).toHaveLength(1);
   unmount();
   expect(calls.destroy).toHaveBeenCalledTimes(2);
 });

@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
-import { Chart } from '@antv/g2';
+import { useCallback } from 'react';
+import { ChartCanvas, type ChartSetup } from '../analysis/ChartCanvas';
 import { chartTheme } from '@/features/analysis/chartTheme';
-import type { NamedValue } from '@/features/supplier/aftersaleQuality';
+import type { NamedValue } from '@/features/supplier/aftersaleData';
 import { seriesColor, seriesGradient } from './seriesColors';
 import { useColorMode } from '@/theme/mode';
 
@@ -55,52 +55,23 @@ function QualityChart({
   points: NamedValue[];
   kind: 'pie' | 'bar';
 }) {
-  const container = useRef<HTMLDivElement>(null);
   const mode = useColorMode();
-  const signature = points
-    .map((point) => `${point.name}:${point.value}`)
-    .join('|');
-
-  useEffect(() => {
-    const node = container.current;
-    if (!node || points.length === 0) {
-      return;
-    }
-    let chart: Chart | null = null;
-    let width = -1;
-    let height = -1;
-    const render = () => {
-      const nextWidth = node.clientWidth;
-      const nextHeight = node.clientHeight;
-      if (chart && nextWidth === width && nextHeight === height) {
-        return;
-      }
-      width = nextWidth;
-      height = nextHeight;
-      chart?.destroy();
-      chart = new Chart({ container: node, autoFit: true });
+  const setup = useCallback<ChartSetup>(
+    (chart) => {
       chart.options(
         kind === 'pie'
           ? pieOptions(points, mode === 'dark')
           : barOptions(points, mode === 'dark'),
       );
-      void chart.render();
-    };
-    render();
-    const observer = new ResizeObserver(render);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      chart?.destroy();
-    };
-  }, [kind, mode, points, signature]);
-
+    },
+    [kind, mode, points],
+  );
   return (
-    <div
-      ref={container}
-      className="h-full min-h-0 w-full flex-1"
-      role="img"
-      aria-label={label}
+    <ChartCanvas
+      setup={setup}
+      fillHeight
+      label={label}
+      empty={!points.length}
     />
   );
 }

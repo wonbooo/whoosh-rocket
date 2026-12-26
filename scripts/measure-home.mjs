@@ -55,11 +55,18 @@ assert.deepEqual(
   [],
   'Load Excel only when the user imports or downloads a workbook',
 );
+const supplier = group(['main', 'SupplierEvaluationPage']);
+assert.deepEqual(
+  supplier.deferredDependencies,
+  [],
+  'Keep chart engines and Excel parsing off the supplier page until required',
+);
 const result = {
   entry: group(['main']),
   lightHome,
   darkHome: group(['main', 'Home', 'BuzzScene']),
   orders,
+  supplier,
   allJS: [...chunks.values()].reduce(
     (sum, c) => sum + Buffer.byteLength(c.code),
     0,

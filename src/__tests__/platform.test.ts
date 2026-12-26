@@ -28,6 +28,11 @@ describe('桌面平台和导出协议', () => {
     expect(suggestedFile('货'.repeat(412) + '.PNG')).toHaveLength(63);
     expect(suggestedFile('../.mov')).not.toContain('/');
   });
+  it('长看板标题保留可识别的复合扩展名，不截断多字节字符', () => {
+    const name = suggestedFile('🚀'.repeat(90) + '.whoosh-board.json');
+    expect(name).toBe('🚀'.repeat(59) + '.whoosh-board.json');
+    expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255);
+  });
   it('导出空内容、过大文件或超长扩展名不会调用原生保存', async () => {
     await expect(exportPacket('空.csv', new Blob([]))).rejects.toThrow();
     await expect(

@@ -1,6 +1,6 @@
 import { layoutWords } from './wordLayout';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { NamedValue } from '@/features/supplier/aftersaleQuality';
+import type { NamedValue } from '@/features/supplier/aftersaleData';
 import { LIGHT_SERIES } from '@/theme/palette';
 import { useColorMode } from '@/theme/mode';
 

@@ -5,7 +5,7 @@ import {
   type AftersaleMonth,
   type ComplaintEvent,
   type NamedValue,
-} from '@/features/supplier/aftersaleQuality';
+} from '@/features/supplier/aftersaleData';
 import {
   completeWithFreelm,
   freelmErrorMessage,

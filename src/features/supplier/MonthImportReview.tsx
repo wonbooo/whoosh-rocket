@@ -5,7 +5,7 @@ import {
   paymentComparison,
   type AftersaleMonth,
   type AftersaleUpload,
-} from './aftersaleQuality';
+} from './aftersaleData';
 
 export interface MonthImportPlan {
   file: string;

@@ -1,4 +1,4 @@
-import type { NamedValue } from '@/features/supplier/aftersaleQuality';
+import type { NamedValue } from '@/features/supplier/aftersaleData';
 import { LIGHT_SERIES } from '@/theme/palette';
 const CJK = /[㐀-鿿]/;
 const MAX_WORDS = 60;
