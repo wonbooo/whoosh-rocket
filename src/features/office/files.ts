@@ -104,8 +104,12 @@ export async function canvasPdf(view: HTMLCanvasElement) {
     height = 842,
     w = width - 44,
     h = height - 44;
-  const pageHeight = Math.max(1, Math.floor((h * view.width) / w)),
-    pages = Math.ceil(view.height / pageHeight);
+  // Fit a short trailing strip into preceding pages without clipping or stretching.
+  const nominalHeight = Math.max(1, Math.floor((h * view.width) / w));
+  const pages = Math.max(1, Math.ceil(view.height / nominalHeight - 0.1));
+  const pageHeight = Math.max(nominalHeight, Math.ceil(view.height / pages));
+  const printedWidth = Math.min(w, (h * view.width) / pageHeight);
+  const left = (width - printedWidth) / 2;
   write('%PDF-1.4\n');
   begin(1);
   write('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
@@ -126,7 +130,7 @@ export async function canvasPdf(view: HTMLCanvasElement) {
     if (!g) throw new Error('无法生成 PDF');
     g.drawImage(view, 0, -i * pageHeight);
     const img = await blobOf(c, 'image/jpeg'),
-      out = (c.height * w) / c.width;
+      out = (c.height * printedWidth) / c.width;
     begin(n);
     write(
       '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' +
@@ -152,7 +156,15 @@ export async function canvasPdf(view: HTMLCanvasElement) {
     write(img);
     write('\nendstream\nendobj\n');
     const commands =
-      'q ' + w + ' 0 0 ' + out + ' 22 ' + (height - 22 - out) + ' cm /A Do Q\n';
+      'q ' +
+      printedWidth +
+      ' 0 0 ' +
+      out +
+      ' ' +
+      left +
+      ' ' +
+      (height - 22 - out) +
+      ' cm /A Do Q\n';
     begin(n + 2);
     write(
       '<< /Length ' +
@@ -196,7 +208,9 @@ function rasterColors(doc: Document, root: HTMLElement) {
   };
   const style = doc.createElement('style');
   style.textContent =
-    '*,*::before,*::after { animation: none !important; transition: none !important; }';
+    '*,*::before,*::after { animation: none !important; transition: none !important; }' +
+    'details:not([open]) > :not(summary) { display: none !important; }' +
+    'summary { display: block !important; list-style: none !important; }';
   doc.head.appendChild(style);
   const props = [
     'background-color',
@@ -207,11 +221,17 @@ function rasterColors(doc: Document, root: HTMLElement) {
     'border-left-color',
     'border-right-color',
     'text-decoration-color',
+    // An inherited SVG stroke can keep color(srgb ...) after color is replaced.
+    // html2canvas parses it even when the stroke width is zero.
+    '-webkit-text-stroke-color',
     'box-shadow',
     'text-shadow',
   ];
   const updates: [HTMLElement | SVGElement, string, string][] = [];
+  // The renderer also reads the page background outside the target element.
   for (const node of [
+    doc.documentElement,
+    doc.body,
     root,
     ...root.querySelectorAll<HTMLElement | SVGElement>('*'),
   ]) {
@@ -266,7 +286,7 @@ export async function snapshot(
     logging: false,
     scale,
     width,
-    height,
+    // Use the clone's laid-out height after controls and private elements are removed.
     backgroundColor,
     onclone: rasterColors,
     ignoreElements: (e) =>
