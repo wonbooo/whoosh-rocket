@@ -95,6 +95,7 @@ export function briefSheets(
 ): Sheet[] {
   const summary: Sheet = {
     name: '汇总',
+    headerRow: 4,
     rows: [
       [title, items[0].run.demo ? '虚构示例' : '当前组织 ' + items[0].run.org],
       [
@@ -141,6 +142,7 @@ export function briefSheets(
       const g = gridOf(scene, run.rows);
       return {
         name: scene.name,
+        headerRow: 2,
         rows: [[scene.purpose], g.headers, ...g.rows],
       };
     }),

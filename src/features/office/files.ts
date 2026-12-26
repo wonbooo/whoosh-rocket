@@ -1,7 +1,12 @@
 import { saveFile } from '@/lib/saveFile';
 import { assertGeneration, useKingdeeStore } from '@/store/useKingdeeStore';
 export type Cell = string | number | boolean | undefined | null;
-export type Sheet = { name: string; rows: Cell[][] };
+export type Sheet = {
+  name: string;
+  rows: Cell[][];
+  /** Excel 表头行号，从 1 起。默认第 1 行，说明页可用 null 关闭筛选。 */
+  headerRow?: number | null;
+};
 export function cleanName(name: string) {
   return (
     name
@@ -18,6 +23,15 @@ export function download(
   assertGeneration(expected);
   return saveFile(name, data, () => assertGeneration(expected));
 }
+function columnWidth(value: Cell, header: boolean) {
+  // 留出单元格边距及筛选箭头的位置。避免对长备注扫描整个字符串。
+  let width = header ? 6 : 3;
+  for (const ch of String(value ?? '')) {
+    width += ch.charCodeAt(0) > 255 ? 2 : 1;
+    if (width >= 60) return 60;
+  }
+  return width;
+}
 export async function excelBytes(sheets: Sheet[]) {
   const x = await import('xlsx'),
     book = x.utils.book_new();
@@ -26,22 +40,33 @@ export async function excelBytes(sheets: Sheet[]) {
     if (block.rows.length > 1048576)
       throw new Error('结果过大，请按月拆分导出');
     const ws = x.utils.aoa_to_sheet(block.rows);
-    ws['!cols'] = Array.from(
-      { length: block.rows[0]?.length ?? 0 },
-      (_, i) => ({
-        wch: Math.max(
-          14,
-          Math.min(
-            48,
-            ...block.rows
-              .slice(0, 60)
-              .map((r) => String(r[i] ?? '').length * 1.7 + 3),
-          ),
-        ),
-      }),
-    );
-    if (ws['!ref'] && block.rows.length > 1)
-      ws['!autofilter'] = { ref: ws['!ref'] };
+    if (ws['!ref']) {
+      const range = x.utils.decode_range(ws['!ref']);
+      const index = block.headerRow === null ? -1 : (block.headerRow ?? 1) - 1;
+      const header = block.rows[index];
+      // 场景报表会在表格前加说明。列数取实际范围，列宽只采样前 60 行。
+      const widths = Array<number>(range.e.c + 1).fill(14);
+      const sample = block.rows.slice(0, 60);
+      if (header && index >= sample.length) sample.push(header);
+      for (const row of sample) {
+        row.forEach((cell, col) => {
+          if (col < widths.length)
+            widths[col] = Math.max(
+              widths[col],
+              columnWidth(cell, row === header),
+            );
+        });
+      }
+      ws['!cols'] = widths.map((wch) => ({ wch }));
+      if (header?.length && range.e.r > index) {
+        ws['!autofilter'] = {
+          ref: x.utils.encode_range({
+            s: { r: index, c: 0 },
+            e: { r: range.e.r, c: Math.min(header.length - 1, range.e.c) },
+          }),
+        };
+      }
+    }
     x.utils.book_append_sheet(
       book,
       ws,

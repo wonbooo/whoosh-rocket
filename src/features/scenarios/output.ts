@@ -64,6 +64,7 @@ export function scenarioSheets(
   return [
     {
       name: '口径说明',
+      headerRow: null,
       rows: [
         ['业务场景', scene.name],
         ['数据来源', title],
