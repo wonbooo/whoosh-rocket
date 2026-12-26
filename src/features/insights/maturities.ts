@@ -204,6 +204,7 @@ export function maturitySheets(
   return [
     {
       name: '收付对照',
+      headerRow: 5 + p.warnings.length,
       rows: [
         [
           p.demo ? '虚构演示' : '金蝶分期计划',
@@ -222,6 +223,7 @@ export function maturitySheets(
         [
           '仅含正的未核销金额。差额按应收减应付计算，不含期初资金、负项与未入账款项。待核对期间不计算差额。',
         ],
+        ...p.warnings.map((note) => [note]),
         ['分期到期日', '应收', '应付', '计划差额', '待核对行', '分期行'],
         ...intervals(g, p, grain).map((s) => [
           s.label,
@@ -231,7 +233,6 @@ export function maturitySheets(
           s.issues,
           s.rows.length,
         ]),
-        ...p.warnings.map((note) => [note]),
       ],
     },
     {

@@ -264,6 +264,11 @@ function Merge() {
     </Page>
   );
 }
+const pairLabels: Record<Pair['type'], string> = {
+  key: '匹配键',
+  sum: '数值求和',
+  text: '文本核对',
+};
 function Reconcile() {
   const [a, left] = useState<Grid>(),
     [b, right] = useState<Grid>(),
@@ -345,9 +350,11 @@ function Reconcile() {
                     edit(i, { type: e.target.value as Pair['type'] })
                   }
                 >
-                  <option value="key">匹配键</option>
-                  <option value="sum">数值求和</option>
-                  <option value="text">文本核对</option>
+                  {Object.entries(pairLabels).map(([type, label]) => (
+                    <option key={type} value={type}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               </label>
               <button
@@ -435,11 +442,17 @@ function Reconcile() {
                       { name: '全部', rows: [result.headers, ...result.rows] },
                       {
                         name: '字段口径',
+                        headerRow: 4,
                         rows: [
                           ['左表', a?.title],
                           ['右表', b?.title],
                           ['容差', tol],
-                          ...pairs.map((p) => [p.left, p.right, p.type]),
+                          ['左表字段', '右表字段', '对比方式'],
+                          ...pairs.map((p) => [
+                            p.left,
+                            p.right,
+                            pairLabels[p.type],
+                          ]),
                         ],
                       },
                     ]),

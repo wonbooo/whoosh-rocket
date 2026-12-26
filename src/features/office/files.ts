@@ -58,11 +58,11 @@ export async function excelBytes(sheets: Sheet[]) {
         });
       }
       ws['!cols'] = widths.map((wch) => ({ wch }));
-      if (header?.length && range.e.r > index) {
+      if (header?.length === widths.length && range.e.r > index) {
         ws['!autofilter'] = {
           ref: x.utils.encode_range({
             s: { r: index, c: 0 },
-            e: { r: range.e.r, c: Math.min(header.length - 1, range.e.c) },
+            e: range.e,
           }),
         };
       }

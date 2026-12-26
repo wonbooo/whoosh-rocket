@@ -81,6 +81,23 @@ describe('收付对照', () => {
     expect(JSON.stringify(sheets)).not.toContain('USD');
     expect(sheets[1].rows).toHaveLength(5);
   });
+  it('收付对照按分期行筛选，汇总说明和警告保留在筛选区上方', () => {
+    const plan = pairPlans(ar, ap, range, today, false);
+    for (const warnings of [[], ['提示甲', '提示乙']]) {
+      const [sheet] = maturitySheets(
+        plan.groups[0],
+        { ...plan, warnings },
+        'day',
+      );
+      const index = sheet.headerRow! - 1;
+      expect(sheet.rows[index][0]).toBe('分期到期日');
+      expect(sheet.rows.slice(4, index)).toEqual(warnings.map((s) => [s]));
+      expect(sheet.rows.slice(index + 1)).toHaveLength(3);
+      expect(sheet.rows.slice(index + 1).every((r) => r.length === 6)).toBe(
+        true,
+      );
+    }
+  });
   it('闭合区间允许某一侧无正数余额，逾期单列，金额异常只影响对应时段', () => {
     const r = dataset(
       'receivable',

@@ -28,16 +28,19 @@ function ReviewData({ item }: { item: BriefItem }) {
   const save = useAction();
   const scope = run.demo ? '虚构示例' : '当前组织 ' + run.org;
   async function exportAll() {
+    const source = sources[scene.sources[0]];
+    const title = source.mode === 'master' ? '同档核对' : '同单核对';
     return saveSheets(
-      (run.demo ? '虚构示例 · ' : '') + '同单核对 · ' + scene.name,
+      (run.demo ? '虚构示例 · ' : '') + title + ' · ' + scene.name,
       [
         {
           name: '核对说明',
+          headerRow: 9,
           rows: [
             ['场景', scene.name],
             ['来源', scope],
             ['单号或编码', run.exact ?? ''],
-            ['表单', sources[scene.sources[0]].label],
+            ['表单', source.label],
             ['核对基准日', run.day],
             [
               '读取范围',

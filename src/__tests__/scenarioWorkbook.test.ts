@@ -64,7 +64,7 @@ describe('业务工作簿的筛选表头与列宽', () => {
       expect(ws['!autofilter']?.ref).toBe(ws['!ref']);
     }
   });
-  it('按较长的中文内容定列宽，保留后续行的新列，限制长文本宽度', async () => {
+  it('按较长的中文内容定列宽，限制长文本宽度', async () => {
     const wide = '应收款单据分期到期金额';
     const source: Sheet = {
       name: '分录',
@@ -81,6 +81,22 @@ describe('业务工作簿的筛选表头与列宽', () => {
     expect(ws['!autofilter']?.ref).toBe('A1:C3');
     expect(ws.B2.v).toBe(wide);
     expect(ws.C2.v).toBe(source.rows[1][2]);
+  });
+  it('首行与明细列数不符时保留全部列，不自动套用残缺的筛选条件', async () => {
+    const book = await open([
+      {
+        name: '多段说明',
+        rows: [
+          ['来源', '示例'],
+          ['仓库', '物料', '数量'],
+          ['甲', '乙', 3],
+        ],
+      },
+    ]);
+    const ws = book.Sheets['多段说明'];
+    expect(ws['!cols']).toHaveLength(3);
+    expect(ws['!autofilter']).toBeUndefined();
+    expect(ws.C3.v).toBe(3);
   });
   it('没有明细时不把说明当成数据行，也不扩大筛选范围', async () => {
     const book = await open([
