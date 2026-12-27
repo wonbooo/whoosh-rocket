@@ -68,14 +68,14 @@ bash scripts/build-unix.sh
 **Debian 或 Ubuntu**
 
 ```bash
-sudo apt install ./whoosh-rocket_0.0.10_amd64.deb
+sudo apt install ./whoosh-rocket_0.0.11_amd64.deb
 whoosh-rocket
 ```
 
 **支持所需依赖的 RPM 发行版**
 
 ```bash
-sudo dnf install ./whoosh-rocket-0.0.10-1.x86_64.rpm
+sudo dnf install ./whoosh-rocket-0.0.11-1.x86_64.rpm
 whoosh-rocket
 ```
 
@@ -84,11 +84,11 @@ RPM 包声明了 GTK 3、WebKitGTK 4.1 和 Ayatana AppIndicator 3 的动态库�
 **AppImage**
 
 ```bash
-chmod +x ./whoosh-rocket_0.0.10_amd64.AppImage
-./whoosh-rocket_0.0.10_amd64.AppImage
+chmod +x ./whoosh-rocket_0.0.11_amd64.AppImage
+./whoosh-rocket_0.0.11_amd64.AppImage
 ```
 
-如果运行环境无法挂载 FUSE，可使用包内的解压运行选项 `./whoosh-rocket_0.0.10_amd64.AppImage --appimage-extract-and-run`。安装包构建使用 Ubuntu 22.04 作为基线。较旧系统、图形驱动和桌面服务仍可能影响兼容性，见 [Tauri AppImage 打包说明](https://v2.tauri.app/distribute/appimage/)。
+如果运行环境无法挂载 FUSE，可使用包内的解压运行选项 `./whoosh-rocket_0.0.11_amd64.AppImage --appimage-extract-and-run`。安装包构建使用 Ubuntu 22.04 作为基线。较旧系统、图形驱动和桌面服务仍可能影响兼容性，见 [Tauri AppImage 打包说明](https://v2.tauri.app/distribute/appimage/)。
 
 - **桌面环境**。同时有 X11 和 Wayland 时，默认优先可用的 X11 或 XWayland。纯 Wayland 下保留可点击窗口，桌宠的全局鼠标追踪、精确定位和窗口最小化能力取决于合成器。显式设置的 GDK_BACKEND 会被保留。
 - **凭据和托盘**。建议使用有会话 D-Bus、已解锁 Secret Service 密钥环和中文字体的图形桌面。托盘不显示时，可从窗口列表或再次启动恢复。退出可使用工作台内的电源按钮。

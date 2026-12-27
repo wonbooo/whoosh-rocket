@@ -225,8 +225,7 @@ pub fn today() -> NaiveDate {
 /// How long a fetched network time stays trusted before it must be refreshed.
 const NETWORK_TIME_TTL_SECS: i64 = 6 * 60 * 60;
 
-/// The local clock may run this far ahead of the network time before the
-/// network time is treated as stale and the clock wins.
+/// Allow the local clock to lag slightly behind a fresh network reading.
 const CLOCK_SKEW_TOLERANCE: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
 /// Public NTP servers. The first valid response wins within a shared budget.
@@ -283,21 +282,29 @@ fn query_ntp(server: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 
 /// The date license checks should use.
 ///
-/// A network time within its trust window is the authority, so setting the
-/// system clock backwards cannot extend a license and setting it forwards
-/// cannot expire one early. Once the reading is older than the trust window it
-/// stops counting, and with no reading at all the local clock is the fallback.
+/// Advance a fresh reading in UTC. Outside the trust window, retain the
+/// recorded date. Only a missing reading falls back to the local calendar.
 pub fn effective_today(
     network_time: Option<(chrono::DateTime<chrono::Utc>, NaiveDate)>,
 ) -> NaiveDate {
     let Some((fetched_at, fetched_on)) = network_time else {
         return Local::now().date_naive();
     };
-    let age = Local::now().naive_utc() - fetched_at.naive_utc();
+    network_date_at(fetched_at, fetched_on, chrono::Utc::now())
+}
+
+fn network_date_at(
+    fetched_at: chrono::DateTime<chrono::Utc>,
+    fetched_on: NaiveDate,
+    now: chrono::DateTime<chrono::Utc>,
+) -> NaiveDate {
+    let age = now - fetched_at;
     if age > chrono::TimeDelta::seconds(NETWORK_TIME_TTL_SECS) || age < -CLOCK_SKEW_TOLERANCE {
         return fetched_on;
     }
-    fetched_at.date_naive() + age
+    // Keep the time of day until after crossing midnight. A small clock
+    // lag must never move the trusted date back to the previous day.
+    now.max(fetched_at).date_naive()
 }
 
 /// Failed imports allowed before the machine is locked for the rest of the day.
@@ -521,6 +528,46 @@ mod tests {
         assert_eq!(
             effective_today(Some((fetched_at, fetched_at.date_naive()))),
             chrono::Utc::now().date_naive()
+        );
+    }
+
+    #[test]
+    fn fresh_network_time_crosses_utc_midnight() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let fetched_at = utc(day, 23);
+        let midnight = utc(day.succ_opt().unwrap(), 0);
+        assert_eq!(
+            network_date_at(fetched_at, day, midnight - chrono::TimeDelta::seconds(1)),
+            day
+        );
+        assert_eq!(
+            network_date_at(fetched_at, day, midnight),
+            midnight.date_naive()
+        );
+        assert_eq!(
+            network_date_at(fetched_at, day, fetched_at + chrono::TimeDelta::hours(2)),
+            midnight.date_naive()
+        );
+    }
+
+    #[test]
+    fn network_date_respects_clock_skew_and_the_six_hour_limit() {
+        let day = NaiveDate::from_ymd_opt(2026, 10, 8).unwrap();
+        let midnight = utc(day, 0);
+        assert_eq!(
+            network_date_at(midnight, day, midnight - chrono::TimeDelta::minutes(2)),
+            day
+        );
+        let previous = day.pred_opt().unwrap();
+        let fetched_at = utc(previous, 18);
+        assert_eq!(network_date_at(fetched_at, previous, midnight), day);
+        assert_eq!(
+            network_date_at(
+                fetched_at,
+                previous,
+                midnight + chrono::TimeDelta::seconds(1)
+            ),
+            previous
         );
     }
 
