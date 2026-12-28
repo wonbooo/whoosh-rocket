@@ -18,7 +18,7 @@
 
 ## 自动更新
 
-**如果 Mac 或 Linux 上还在使用 v0.0.12 或更早版本**，旧版没有更新入口。请在带自动更新的新版发布后，从 [GitHub Releases](https://github.com/wonbooo/whoosh-rocket/releases/latest) 下载一次完整安装包，按下文对应系统的步骤升级。Windows 继续使用原更新入口。
+**如果 Mac 或 Linux 上还在使用 v0.0.12 或更早版本**，旧版没有更新入口。请从 [GitHub Releases](https://github.com/wonbooo/whoosh-rocket/releases/latest) 下载 v0.0.13 或更新版本的完整安装包，按下文对应系统的步骤手动升级一次。之后可以在应用内更新。Windows 继续使用原更新入口。
 
 1. 进入工作台时自动检查新版。保持运行且没有新版时，每 6 小时复查一次。检查失败会在 30 分钟后重试，也可随时点顶部的向上箭头重查。
 2. 看到新版提示后，先保存草稿，等下单等任务完成。点向上箭头，查看版本和本机安装提示，选择 **下载并更新**。选择 **稍后再说** 可继续工作。
@@ -92,14 +92,14 @@ bash scripts/build-unix.sh
 **Debian 或 Ubuntu**
 
 ```bash
-sudo apt install ./whoosh-rocket_0.0.12_amd64.deb
+sudo apt install ./whoosh-rocket_0.0.13_amd64.deb
 whoosh-rocket
 ```
 
 **支持所需依赖的 RPM 发行版**
 
 ```bash
-sudo dnf install ./whoosh-rocket-0.0.12-1.x86_64.rpm
+sudo dnf install ./whoosh-rocket-0.0.13-1.x86_64.rpm
 whoosh-rocket
 ```
 
@@ -108,11 +108,11 @@ RPM 包声明了 GTK 3、WebKitGTK 4.1 和 Ayatana AppIndicator 3 的动态库�
 **AppImage**
 
 ```bash
-chmod +x ./whoosh-rocket_0.0.12_amd64.AppImage
-./whoosh-rocket_0.0.12_amd64.AppImage
+chmod +x ./whoosh-rocket_0.0.13_amd64.AppImage
+./whoosh-rocket_0.0.13_amd64.AppImage
 ```
 
-如果运行环境无法挂载 FUSE，可使用包内的解压运行选项 `./whoosh-rocket_0.0.12_amd64.AppImage --appimage-extract-and-run`。安装包构建使用 Ubuntu 22.04 作为基线。较旧系统、图形驱动和桌面服务仍可能影响兼容性，见 [Tauri AppImage 打包说明](https://v2.tauri.app/distribute/appimage/)。
+如果运行环境无法挂载 FUSE，可使用包内的解压运行选项 `./whoosh-rocket_0.0.13_amd64.AppImage --appimage-extract-and-run`。安装包构建使用 Ubuntu 22.04 作为基线。较旧系统、图形驱动和桌面服务仍可能影响兼容性，见 [Tauri AppImage 打包说明](https://v2.tauri.app/distribute/appimage/)。
 
 - **桌面环境**。同时有 X11 和 Wayland 时，默认优先可用的 X11 或 XWayland。纯 Wayland 下保留可点击窗口，桌宠的全局鼠标追踪、精确定位和窗口最小化能力取决于合成器。显式设置的 GDK_BACKEND 会被保留。
 - **凭据和托盘**。建议使用有会话 D-Bus、已解锁 Secret Service 密钥环和中文字体的图形桌面。托盘不显示时，可从窗口列表或再次启动恢复。退出可使用工作台内的电源按钮。
