@@ -49,30 +49,34 @@ afterEach(async () => {
   expect(fetch).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
 });
-function open(path = '/orders') {
-  return render(
+async function open(path = '/orders') {
+  const page = render(
     <MemoryRouter initialEntries={[path]}>
       <Suspense fallback={<p>加载中</p>}>
         <Orders />
       </Suspense>
     </MemoryRouter>,
   );
+  await act(() => vi.dynamicImportSettled());
+  return page;
 }
 const control = async (name: string) =>
   screen.findByRole('button', { name }, { timeout: 4000 });
-async function click(name: string) {
-  const button = await control(name);
-  await waitFor(() => expect(button).toBeEnabled());
+async function click(target: string | HTMLElement) {
+  const element = typeof target === 'string' ? await control(target) : target;
+  await waitFor(() => expect(element).toBeEnabled());
   await act(async () => {
-    fireEvent.click(button);
+    fireEvent.click(element);
   });
+  // 等待编辑、核对等按需加载的页面，再开始下一次控件查找的计时。
+  await act(() => vi.dynamicImportSettled());
 }
 
 it(
   '默认下单入口可从剪贴板编辑、撤销和恢复版本，刷新后仅保留本机草稿',
   { timeout: 20000 },
   async () => {
-    const page = open();
+    const page = await open();
     await click('粘贴表格');
     expect(
       screen.getByRole('heading', { name: '下单中心' }),
@@ -106,13 +110,13 @@ it(
     );
     page.unmount();
     await loadWorkspace(true);
-    open();
+    await open();
     await click('继续编辑');
     expect(await control(field)).toHaveTextContent('14');
     await click('查看离线预检');
     expect(await control('在线核验')).toBeDisabled();
     await click('查看分单与预算');
-    fireEvent.click(
+    await click(
       within(screen.getByRole('navigation', { name: '下单步骤' })).getByRole(
         'button',
         { name: /核对创建/ },
@@ -124,7 +128,7 @@ it(
   },
 );
 it('线下申请仅允许导出复核稿，模板和说明匹配当前场景', async () => {
-  open();
+  await open();
   await control('手工录入');
   fireEvent.change(screen.getByLabelText(/业务场景/), {
     target: { value: 'transfer' },
@@ -137,7 +141,7 @@ it('线下申请仅允许导出复核稿，模板和说明匹配当前场景', a
   ]);
   await click('新增明细');
   await control('查看离线预检');
-  fireEvent.click(
+  await click(
     within(screen.getByRole('navigation', { name: '下单步骤' })).getByRole(
       'button',
       { name: /核对创建/ },
@@ -148,10 +152,10 @@ it('线下申请仅允许导出复核稿，模板和说明匹配当前场景', a
   expect(screen.queryByRole('button', { name: /创建 \d+ 张/ })).toBeNull();
 });
 it('保留原快捷导入路由，返回下单中心后可选择新场景', async () => {
-  open('/orders?kind=packaging');
+  await open('/orders?kind=packaging');
   expect(
     await screen.findByText(/仅导入首张表/, {}, { timeout: 4000 }),
   ).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('link', { name: '下单中心' }));
+  await click(screen.getByRole('link', { name: '下单中心' }));
   expect(await control('手工录入')).toBeInTheDocument();
 });
