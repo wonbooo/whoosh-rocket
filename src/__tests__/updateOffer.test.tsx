@@ -12,8 +12,9 @@ describe('UpdateOffer', () => {
         version="0.0.5"
         notes="修复到货合格率。"
         open
-        busy={false}
-        status="正在下载…"
+        bundle="app"
+        step="download"
+        status=""
         error=""
         onOpenChange={vi.fn()}
         onConfirm={onConfirm}
@@ -22,9 +23,10 @@ describe('UpdateOffer', () => {
 
     expect(screen.getByText('发现新版本 0.0.5')).toBeInTheDocument();
     expect(screen.getByText('修复到货合格率。')).toBeInTheDocument();
+    expect(screen.getByText(/应用程序/)).toBeInTheDocument();
     expect(onConfirm).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: '确定' }));
+    await user.click(screen.getByRole('button', { name: '下载并更新' }));
     expect(onConfirm).toHaveBeenCalledOnce();
   });
 });

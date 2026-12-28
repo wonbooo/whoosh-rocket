@@ -4,6 +4,20 @@ use chrono::{Local, NaiveDate};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let update_bundle = updates::desktop_update_bundle();
+    // Let packaging checks query the real binary before any GUI, database or network access.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--print-update-info")
+    {
+        if let Some(bundle) = update_bundle {
+            println!("{} {bundle}", env!("CARGO_PKG_VERSION"));
+        } else {
+            println!("unsupported");
+        }
+        return;
+    }
     // GTK 初始化之前优先 XWayland，尊重显式选择及纯 Wayland 会话。
     #[cfg(target_os = "linux")]
     if std::env::var_os("GDK_BACKEND").is_none()
@@ -16,11 +30,16 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             shell::restore(app)
         }))
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .manage(desktop::Desktop::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init());
+    let builder = if update_bundle.is_some() {
+        builder
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_process::init())
+    } else {
+        builder
+    };
     let builder = deskling_host::manage_state(builder);
     builder
         .setup(|app| {
@@ -41,6 +60,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             desktop::desktop_get,
             desktop::desktop_set,
+            updates::desktop_update_bundle,
             desktop::desktop_action,
             desktop::pet_mode,
             get_machine_id,
@@ -183,6 +203,7 @@ mod system;
 mod team;
 mod todos;
 mod tools;
+mod updates;
 mod voice;
 
 use tauri::Manager;

@@ -36,6 +36,7 @@
     "desktop_action",
     "desktop_get",
     "desktop_set",
+    "desktop_update_bundle",
     "environment_get",
     "environment_get_city",
     "environment_set_city",

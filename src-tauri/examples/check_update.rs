@@ -1,4 +1,4 @@
-//! 发布时使用桌面更新器的公钥及配置版本验证实际下载的 NSIS 包。
+//! 发布前后使用桌面更新器的公钥和配置版本验证所有平台的更新包。
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use minisign_verify::{PublicKey, Signature};
 use std::{env, fs};
@@ -24,16 +24,22 @@ fn verify(installer: &[u8], signature: &str, key: &str, version: &str) -> Check<
 }
 
 fn main() -> Check<()> {
-    let mut args = env::args_os().skip(1);
-    let installer = fs::read(args.next().ok_or("missing installer")?)?;
-    let signature = fs::read_to_string(args.next().ok_or("missing signature")?)?;
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let (pairs, remainder) = args.as_chunks::<2>();
+    if pairs.is_empty() || !remainder.is_empty() {
+        return Err("expected installer and signature pairs".into());
+    }
     let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))?;
     let key = config["plugins"]["updater"]["pubkey"]
         .as_str()
         .ok_or("missing updater public key")?;
     let version = config["version"].as_str().ok_or("missing version")?;
-    verify(&installer, &signature, key, version)?;
-    println!("Verified installer and signed version {version} against the configured updater public key.");
+    for [file, signature_file] in pairs {
+        let installer = fs::read(file)?;
+        let signature = fs::read_to_string(signature_file)?;
+        verify(&installer, &signature, key, version)?;
+        println!("Verified {file:?} and signed version {version}.");
+    }
     Ok(())
 }
 

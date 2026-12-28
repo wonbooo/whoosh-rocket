@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { isTauriRuntime } from '@/apis/kingdee/transport';
 import { pendingWork } from '@/lib/usePendingWork';
 import { toast } from '@/hooks/use-toast';
+import { useDiagnostics } from '@/store/useDiagnostics';
 import { Button } from '@/components/ui/button';
 import { useDecision } from './useDecision';
 
@@ -35,6 +36,10 @@ export function ExitGuard() {
     let asking = false;
     const ask = async () => {
       if (!active || asking) return;
+      if (useDiagnostics.getState().check.state === '正在安装') {
+        toast({ title: '正在安装更新，请等待安装完成后再退出' });
+        return;
+      }
       asking = true;
       try {
         const pending = pendingWork();
@@ -51,7 +56,10 @@ export function ExitGuard() {
         if (!active || !allow) return;
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
         if (!active) return;
-        if (pendingWork() !== pending) {
+        if (
+          useDiagnostics.getState().check.state === '正在安装' ||
+          pendingWork() !== pending
+        ) {
           toast({ title: '未完成的工作有变化，请确认后重新退出' });
           return;
         }

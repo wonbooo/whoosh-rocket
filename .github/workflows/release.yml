@@ -48,7 +48,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Cannot download macOS packages" }
           gh run download "$env:GITHUB_RUN_ID" --name "whoosh-rocket-linux-x86_64-$env:GITHUB_RUN_NUMBER" --dir linux
           if ($LASTEXITCODE -ne 0) { throw "Cannot download Linux packages" }
-      - name: Prepare and verify all desktop installers and checksums
+      - name: Sign macOS and Linux updates and verify every signed version
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: node scripts/release.mjs prepare staged macos linux
       - name: Check clean install and silent upgrade on the hosted runner
         timeout-minutes: 10
@@ -59,7 +61,7 @@ jobs:
         run: |
           $files = (Get-ChildItem -File -LiteralPath staged).FullName
           gh release create "$env:GITHUB_REF_NAME" @files --draft --verify-tag --title "咻咻小火箭 $env:GITHUB_REF_NAME" --generate-notes
-      - name: Check downloaded assets and signature
+      - name: Check downloaded assets and all five update signatures
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

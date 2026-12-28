@@ -33,7 +33,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 rusqlite = { version = "0.32", features = ["bundled"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["json", "stream", "rustls-tls", "system-proxy"] }
 getrandom = "0.2"
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2"
 tiny_http = "0.12"
 futures-util = "0.3"
@@ -46,6 +46,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 minisign-verify = "0.3"
+tauri = { version = "2.13.0", features = ["test"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"

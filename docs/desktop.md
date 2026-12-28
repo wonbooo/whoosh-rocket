@@ -12,9 +12,28 @@
 
 点主窗口的关闭按钮会请求最小化。Windows、Linux 常用 Alt + F4，macOS 可用 ⌘ W。桌宠和已开启的工作提醒会继续运行。要结束所有进程，请点主窗口右上角电源按钮，或在托盘菜单里选 **彻底退出** 并确认。macOS 还可按 ⌘ Q。搜索功能用 Ctrl + K，Mac 用 ⌘ K。
 
-**保留工作区**。临时构建沿用应用标识 com.whoosh.rocket 和原有本机授权规则。替换前先用 **系统设置 → 备份与恢复** 备份工作区，彻底退出运行中的旧版。新设备按应用提示处理本机授权、系统时间及凭据授权。更换平台或机器不会随安装包迁移账号、密码及本机授权。现有签名更新清单仅面向 Windows。macOS、Linux 请核对来源后手动替换或通过包管理器升级。
+手动替换前，先用 **系统设置 → 备份与恢复** 备份工作区，再彻底退出运行中的旧版。应用标识仍为 `com.whoosh.rocket`。新设备按应用提示处理本机授权、系统时间及凭据授权。更换平台或机器不会随安装包迁移账号、密码及本机授权。
 
 **只读试用**。未登录金蝶也能使用虚构示例。真实业务核对前建议用受保护的连接和只读账号，并在 **系统设置** 或 **账套核对** 开启本次运行的只读保护。最小化和切换账号不解除，按账套勾选登录时自动开启后，退出重启并登录该账套会重新开启，其他账套不会自动解除保护。各业务页见[库存与采购分析操作说明](operations.md)。
+
+## 自动更新
+
+**如果 Mac 或 Linux 上还在使用 v0.0.12 或更早版本**，旧版没有更新入口。请在带自动更新的新版发布后，从 [GitHub Releases](https://github.com/wonbooo/whoosh-rocket/releases/latest) 下载一次完整安装包，按下文对应系统的步骤升级。Windows 继续使用原更新入口。
+
+1. 进入工作台时自动检查新版。保持运行且没有新版时，每 6 小时复查一次。检查失败会在 30 分钟后重试，也可随时点顶部的向上箭头重查。
+2. 看到新版提示后，先保存草稿，等下单等任务完成。点向上箭头，查看版本和本机安装提示，选择 **下载并更新**。选择 **稍后再说** 可继续工作。
+3. 下载完成后应用会核对签名和版本。如果这时又有未完成的工作，先处理提示中的任务，回来点 **继续安装**。安装期间请保持电脑开机。重启后到 **本机诊断** 核对应用版本。
+
+| 使用的安装包          | 更新时需要注意什么                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------- |
+| macOS 通用 DMG 或 ZIP | 把应用拖到“应用程序”再打开。Intel 和 Apple 芯片共用通用更新包。请勿直接从只读 DMG 里运行。           |
+| Linux DEB 或 RPM      | 保持原安装格式。系统可能要求管理员授权。授权失败时可重新授权，或下载同格式的包用系统软件管理器升级。 |
+| Linux AppImage        | 原位替换当前 AppImage，所在目录须可写。更新后原文件名可能还带旧版本号，以“本机诊断”中的版本为准。    |
+| Windows x64           | 安装程序会负责退出和重启。                                                                           |
+
+如果显示 **已安装，待重启**，请保存工作后点 **立即重启**。也可以点击电源按钮彻底退出并重新打开。若显示 **需手动更新**，请下载本机适用的完整安装包。请保留验签保护，下载或签名校验持续失败时先核对网络和正式版本。
+
+`latest.json`、`.sig` 和 `.app.tar.gz` 供 [Tauri 更新器](https://v2.tauri.app/plugin/updater/) 使用。日常手动安装只需选上表中的安装文件。更新签名用于核对软件来源和版本，macOS 的 Apple 开发者签名与公证另行处理。
 
 ## Windows
 
@@ -37,7 +56,7 @@ bun run tauri build --no-bundle
 
 1. 在仓库的 **Actions → macOS universal** 中选中与目标提交对应的成功运行。推送分支或打开拉取请求会触发构建。自动构建使用 Intel 运行机。遇到运行机排队，可点 **Run workflow**，选中目标分支并把构建机改为 **Apple Silicon**。两种运行机都构建并检查两种架构。[工作流源码](../.github/workflows/macos.yml)列出了工具版本与校验步骤。
 2. 从页面底部 **Artifacts** 下载以 `whoosh-rocket-macos-universal-` 开头的产物。需要登录 GitHub 并有仓库读取权限。开发构建保留 14 天。正式安装包请从 Releases 下载。
-3. 解压外层归档，在包含 `SHA256SUMS.txt` 的目录运行 `shasum -a 256 -c SHA256SUMS.txt`。两项通过后使用 DMG 安装，或解压 `whoosh-rocket-universal.app.zip` 得到应用。
+3. 解压外层归档，在包含 `SHA256SUMS.txt` 的目录运行 `shasum -a 256 -c SHA256SUMS.txt`。全部通过后使用 DMG 安装，或解压 `whoosh-rocket-universal.app.zip` 得到应用。
 
 ### 在 Mac 上生成通用安装包
 
@@ -105,7 +124,7 @@ chmod +x ./whoosh-rocket_0.0.12_amd64.AppImage
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf rpm desktop-file-utils
+sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf rpm rpm2cpio cpio desktop-file-utils
 bash scripts/build-unix.sh
 ```
 

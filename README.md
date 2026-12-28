@@ -1,6 +1,8 @@
 # 咻咻小火箭
 
-面向金蝶用户的采购工作台，使用 React、TypeScript、Vite、Tauri 和 Rust。[下载最新安装包](https://github.com/wonbooo/whoosh-rocket/releases/latest)可选择 Windows x64、macOS 通用版或 Linux x86_64。现有签名自动更新渠道面向 Windows。工作台提供 Excel 下单、采购跟单、询价比价、供应商评价、售后月表、数据分析、工作提醒和本机诊断。桌宠、语音、视频导入、行情和 AI 均可按需开启。
+面向金蝶用户的采购工作台，使用 React、TypeScript、Vite、Tauri 和 Rust。[下载最新安装包](https://github.com/wonbooo/whoosh-rocket/releases/latest)可选择 Windows x64、macOS 通用版或 Linux x86_64。工作台提供 Excel 下单、采购跟单、询价比价、供应商评价、售后月表、数据分析、工作提醒和本机诊断。桌宠、语音、视频导入、行情和 AI 均可按需开启。
+
+三个平台的桌面端都支持自动检查更新，确认后下载、验签、安装并重启。**macOS 和 Linux 的 v0.0.12 及更早版本**需要先手动安装一次带更新功能的新版。详细步骤见[桌面端自动更新](docs/desktop.md#自动更新)。
 
 **[第一次用采购工作台](docs/beginner.md)** 在工作台点 **认识界面**，或用 3 分钟做一张模拟采购单。使用指南里可以练习导入 Excel、核对回执、对账、做图和首次连接。按 **F1** 可以边操作边查名词、看提示和排查问题。练习使用虚构资料，无需登录金蝶。
 
@@ -125,6 +127,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib live_ -- --ignore
 
 - 三张模板到金蝶请求模型的逐字段断言在 [orderContracts.test.ts](src/__tests__/orderContracts.test.ts)，跨月、重复收货和缺失来源回归在 [supplierIntegrity.test.ts](src/__tests__/supplierIntegrity.test.ts)。刷新、切换单据、窗口关闭和更新保护见 [navigationGuard.test.tsx](src/__tests__/navigationGuard.test.tsx) 和 [updateCheck.test.tsx](src/__tests__/updateCheck.test.tsx)。桌面权限检查、首页静态依赖检查和版本清单检查在 [scripts](scripts)。
 - 稳定发布前同步 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 及 `src-tauri/Cargo.lock` 的项目版本。发布负责人确认测试账套、真机与升级验收结果后，使用对应的 `vX.Y.Z` 标签。请勿把私钥存入仓库。
-- 推送版本标签后，发布工作流从同一提交构建并检查三个平台。Windows 构建机用 `TAURI_SIGNING_PRIVATE_KEY` 生成更新签名，核对安装包、`.sig` 和 `latest.json` 的版本、平台、地址和签名。macOS 提供 DMG 和应用压缩包，Linux 提供 DEB、RPM 和 AppImage。三端附件与统一的 `SHA256SUMS.txt` 一起进入草稿，安装升级检查、重新下载比对和验签都通过后才公开。
+- 推送版本标签后，发布工作流从同一提交构建三个平台。仅正式发布任务可用 `TAURI_SIGNING_PRIVATE_KEY` 签署 Windows NSIS、macOS 通用 `.app.tar.gz` 和 Linux DEB、RPM、AppImage。`latest.json` 保留 Windows 原有入口，Mac 的两种架构共用一个包，Linux 按已安装的包格式分发。手动安装的 DMG、ZIP 和全部更新附件都列入 `SHA256SUMS.txt`。草稿重新下载后逐文件比对，并用客户端内置公钥验证五个更新包和签名中的版本，通过后才公开。
+- `scripts/check-unix-packages.sh` 直接检查打包后的应用识别出的版本和格式。macOS 和 Linux 的 CI 还会用临时密钥、隔离目录和真实的 Tauri 更新器演练 Mac 应用与 AppImage 升级，覆盖验签失败、版本不符、替换后程序可执行和旁边的样本文件保留。DEB 和 RPM 的系统授权提示与包管理器安装需在对应发行版验收。
 - 重建已发布标签的 Linux 包时，在 **Actions → project-checks → Run workflow** 填写完整的 `vX.Y.Z` 标签。该操作只构建并保存 Linux 产物。核对运行摘要中的源提交与目标标签后，再按需补传附件。
 - `scripts/windows-smoke.ps1` 仅在一次性 GitHub 托管 Windows 环境运行。它用同一代码的低版本包检查安装和静默升级，实际旧版用户数据与在线更新仍需独立验收。发布后在旧客户端检查更新、安装、重启、核对版本和数据，再测已是最新版与网络失败重试。

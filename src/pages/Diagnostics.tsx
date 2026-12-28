@@ -126,7 +126,9 @@ function Support() {
         </dl>
         {isTauriRuntime() && (
           <p className="text-xs text-muted-foreground">
-            点击顶部向上箭头可重新检查或查看更新。安装前请保存草稿并等待写单完成。
+            {check.state === '需手动更新'
+              ? '当前程序无法原位更新。请从项目的 GitHub Releases 下载适合本机的完整安装包。'
+              : '启动时会自动检查更新。点击顶部向上箭头可重新检查或查看新版。安装前请保存草稿并等待写单完成。'}
           </p>
         )}
       </section>

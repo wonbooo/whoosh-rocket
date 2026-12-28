@@ -17,6 +17,7 @@ import { transferableAbortController } from 'node:util';
 import { ExitButton, ExitGuard } from '@/components/shared/ExitGuard';
 import { NavigationGuard } from '@/components/shared/NavigationGuard';
 import { registerPendingWork, usePendingWork } from '@/lib/usePendingWork';
+import { noteUpdate } from '@/store/useDiagnostics';
 
 const hooks = vi.hoisted(() => ({
   listen: vi.fn(),
@@ -71,6 +72,18 @@ function guard() {
   const rendered = render(<RouterProvider router={router} />);
   return { router, ...rendered };
 }
+
+it('安装期间收到退出请求时会保留主窗口', async () => {
+  guard();
+  noteUpdate('正在安装');
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '彻底退出' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(hooks.destroy).not.toHaveBeenCalled();
+  } finally {
+    noteUpdate('未检查');
+  }
+});
 
 it('有下单草稿时保护刷新，切换页面可以先取消再明确放弃', async () => {
   const { router } = guard();

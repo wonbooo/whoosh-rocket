@@ -111,4 +111,5 @@ commands.allow = [
   "desktop_action",
   "desktop_get",
   "desktop_set",
+  "desktop_update_bundle",
 ]

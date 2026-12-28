@@ -2,6 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target="${CARGO_TARGET_DIR:-src-tauri/target}"
+version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+check_update_info() {
+  local info
+  info=$("$1" --print-update-info)
+  printf '%s reports updater version and format %s\n' "$1" "$info"
+  test "$info" = "$version $2"
+}
 case "$(uname -s)" in
   Darwin)
     dir="$target/universal-apple-darwin/release/bundle"
@@ -22,6 +31,17 @@ case "$(uname -s)" in
     test -s "$app/Contents/Resources/runtime/pipeline/cli.ts"
     test -s "$app/Contents/Resources/resources/freellmapi/server-dist/index.js"
     for disk in "$dir"/dmg/*.dmg;do test -s "$disk";hdiutil verify "$disk";done
+    # Tauri strips the first path component. Exercise that layout, including
+    # the executable flags and code signature after unpacking the archive.
+    archive="$dir/macos/咻咻小火箭.app.tar.gz"
+    COPYFILE_DISABLE=1 tar -czf "$archive" -C "$dir/macos" '咻咻小火箭.app'
+    restored="$work/咻咻小火箭.app"
+    mkdir "$restored"
+    tar -xzf "$archive" -C "$restored" --strip-components=1
+    diff -qr "$app" "$restored"
+    codesign --verify --strict --verbose=2 "$restored"
+    test -x "$restored/Contents/Resources/runtime/hevc-alpha"
+    check_update_info "$restored/Contents/MacOS/$exe" app
     ;;
   Linux)
     dir="$target/release/bundle"
@@ -32,14 +52,20 @@ case "$(uname -s)" in
       for file in bin/whoosh-rocket lib/whoosh-rocket/runtime/pipeline/cli.ts lib/whoosh-rocket/voice/server.mjs lib/whoosh-rocket/resources/freellmapi/server-dist/index.js share/applications/whoosh-rocket.desktop;do
         grep -Fq "usr/$file" <<<"$listing"
       done
+      dpkg-deb -x "$pkg" "$work/deb"
+      check_update_info "$work/deb/usr/bin/whoosh-rocket" deb
     done
     for pkg in "$dir"/rpm/*.rpm;do
       test -s "$pkg"
       if command -v rpm >/dev/null;then rpm -qp --queryformat '%{NAME} %{VERSION} %{ARCH}\n' "$pkg";fi
+      mkdir -p "$work/rpm"
+      rpm2cpio "$pkg" | (cd "$work/rpm" && cpio --quiet -idm '*usr/bin/whoosh-rocket')
+      check_update_info "$work/rpm/usr/bin/whoosh-rocket" rpm
     done
     for pkg in "$dir"/appimage/*.AppImage;do
       test -x "$pkg"
       "$pkg" --appimage-offset
+      APPIMAGE_EXTRACT_AND_RUN=1 check_update_info "$pkg" appimage
     done
     ;;
   *) exit 1 ;;

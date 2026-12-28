@@ -72,14 +72,15 @@ jobs:
           fi
           mkdir -p out
           ditto -c -k --sequesterRsrc --keepParent "$dir/macos/咻咻小火箭.app" out/whoosh-rocket-universal.app.zip
+          cp "$dir/macos/咻咻小火箭.app.tar.gz" out/whoosh-rocket-universal.app.tar.gz
           cp "$dir"/dmg/*.dmg out/whoosh-rocket-universal.dmg
           cd out
           unzip -tq whoosh-rocket-universal.app.zip
-          shasum -a 256 whoosh-rocket-universal.{app.zip,dmg} > SHA256SUMS.txt
+          shasum -a 256 whoosh-rocket-universal.{app.zip,app.tar.gz,dmg} > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
           {
             echo '### macOS 13.5+ · Apple Silicon / Intel'
-            echo '本地试用签名，未做 Apple 公证。安装包和应用压缩包位于页面下方的 Artifacts。'
+            echo '本地试用签名，未做 Apple 公证。手动安装使用 DMG 或 ZIP。更新用的 app.tar.gz 由正式发布任务单独签名。'
             echo '~~~'
             cat SHA256SUMS.txt
             echo '~~~'
@@ -90,6 +91,7 @@ jobs:
           name: whoosh-rocket-macos-universal-${{ github.run_number }}
           path: |
             out/whoosh-rocket-universal.app.zip
+            out/whoosh-rocket-universal.app.tar.gz
             out/whoosh-rocket-universal.dmg
             out/SHA256SUMS.txt
           if-no-files-found: error
@@ -104,3 +106,4 @@ jobs:
         run: |
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --test updater -- --ignored

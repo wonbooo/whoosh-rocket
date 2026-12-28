@@ -1,10 +1,11 @@
-import { desktopOS } from '@/lib/platform';
-import { pendingWork } from '@/lib/usePendingWork';
-import { noteIssue, noteUpdate, useDiagnostics } from '@/store/useDiagnostics';
-import type { Update } from '@tauri-apps/plugin-updater';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpCircle } from 'lucide-react';
-import { isTauriRuntime } from '@/apis/kingdee/transport';
+import {
+  updateHelp,
+  useDesktopUpdate,
+  type UpdateBundle,
+  type UpdateStep,
+} from '@/lib/useDesktopUpdate';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,11 +16,18 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
+const actions = {
+  download: '下载并更新',
+  install: '继续安装',
+  restart: '立即重启',
+};
+
 export function UpdateOffer({
   version,
   notes,
+  bundle,
+  step,
   open,
-  busy,
   status,
   error,
   onOpenChange,
@@ -27,20 +35,30 @@ export function UpdateOffer({
 }: {
   version: string;
   notes: string;
+  bundle: UpdateBundle;
+  step: UpdateStep;
   open: boolean;
-  busy: boolean;
   status: string;
   error: string;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }) {
+  const busy = !!status;
+  const installed = step === 'restart';
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>发现新版本 {version}</DialogTitle>
+          <DialogTitle>
+            {installed ? '已安装新版本 ' : '发现新版本 '}
+            {version}
+          </DialogTitle>
           <DialogDescription>
-            {busy ? status : '确定后会下载并安装，然后重新打开应用。'}
+            {installed
+              ? '重新打开应用后，新版本才会生效。请先保存工作。'
+              : (step === 'install'
+                  ? '更新包已通过签名校验。'
+                  : '请先保存工作。') + updateHelp[bundle]}
           </DialogDescription>
         </DialogHeader>
         {notes ? (
@@ -48,11 +66,16 @@ export function UpdateOffer({
             {notes}
           </p>
         ) : null}
-        {error ? (
+        {busy && (
+          <p role="status" className="text-sm">
+            {status}
+          </p>
+        )}
+        {error && (
           <p role="alert" className="text-sm text-red-600">
             {error}
           </p>
-        ) : null}
+        )}
         <DialogFooter>
           <Button
             type="button"
@@ -60,10 +83,10 @@ export function UpdateOffer({
             disabled={busy}
             onClick={() => onOpenChange(false)}
           >
-            取消
+            稍后再说
           </Button>
           <Button type="button" disabled={busy} onClick={onConfirm}>
-            {busy ? status : '确定'}
+            {busy ? '更新中…' : actions[step]}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -72,76 +95,25 @@ export function UpdateOffer({
 }
 
 export function UpdateButton() {
-  const [attempt, retry] = useState(0);
-  const [update, setUpdate] = useState<Update | null>(null);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const installing = useRef(false);
-  const [status, setStatus] = useState('正在下载…');
-  const [error, setError] = useState('');
-  const state = useDiagnostics((s) => s.check.state);
-  // 当前签名更新清单只发布 NSIS。其他系统使用本平台的安装包更新。
-  const desktop = isTauriRuntime() && desktopOS === 'windows';
-
-  useEffect(() => {
-    if (!desktop) return;
-    let active = true;
-    let resource: Update | null = null;
-    const close = (value: Update | null) => {
-      if (value) void value.close().catch(() => undefined);
-    };
-    noteUpdate('检查中');
-    void (async () => {
-      try {
-        const { check } = await import('@tauri-apps/plugin-updater');
-        if (!active) return;
-        resource = await check({ timeout: 15000 });
-        if (!active) {
-          close(resource);
-          return;
-        }
-        setUpdate(resource);
-        noteUpdate(resource ? '有可用更新' : '已是最新版');
-      } catch {
-        if (active) {
-          noteUpdate('检查失败');
-          noteIssue('应用更新', '检查', '请检查网络和连接配置');
-        }
-      }
-    })();
-    return () => {
-      active = false;
-      close(resource);
-    };
-  }, [attempt, desktop]);
-
-  if (!desktop) return null;
-  const confirm = async () => {
-    if (installing.current || !update) return;
-    if (pendingWork()) {
-      setError('请先处理未完成的工作，暂不能安装。' + pendingWork());
-      return;
-    }
-    installing.current = true;
-    setBusy(true);
-    setError('');
-    setStatus('正在下载…');
-    try {
-      const { relaunch } = await import('@tauri-apps/plugin-process');
-      await update.downloadAndInstall((event) =>
-        setStatus(event.event === 'Finished' ? '正在安装…' : '正在下载…'),
-      );
-      await relaunch();
-    } catch {
-      installing.current = false;
-      setBusy(false);
-      setError('更新没有完成，请检查网络、安装权限和签名后重试。');
-      noteUpdate('安装失败');
-      noteIssue('应用更新', '安装', '请重试或联系管理员');
-    }
-  };
-  const label = update
-    ? '有可用更新'
+  const {
+    desktop,
+    state,
+    offer,
+    status,
+    error,
+    step,
+    confirm,
+    resetError,
+    recheck,
+  } = useDesktopUpdate();
+  if (!desktop || state === '需手动更新') return null;
+  const label = offer
+    ? step === 'restart'
+      ? '已安装，待重启'
+      : step === 'install'
+        ? '继续安装更新'
+        : '有可用更新'
     : state === '检查中'
       ? '正在检查更新'
       : state + '，点击重新检查更新';
@@ -152,34 +124,35 @@ export function UpdateButton() {
         size="icon"
         variant="ghost"
         aria-label={label}
-        title={update ? label + ' ' + update.version : label}
-        disabled={state === '检查中' || busy}
+        title={offer ? label + ' ' + offer.update.version : label}
+        disabled={state === '检查中' || state === '安装程序已启动' || !!status}
         className={
           'relative h-9 w-9 ' +
-          (update
+          (offer
             ? 'text-[var(--metric)]'
             : state === '检查失败'
               ? 'text-amber-600'
               : 'text-muted-foreground')
         }
         onClick={() => {
-          if (update) {
-            setError('');
+          if (offer) {
+            resetError();
             setOpen(true);
-          } else retry((n) => n + 1);
+          } else recheck();
         }}
       >
         <ArrowUpCircle size={18} />
-        {(state === '检查失败' || update) && (
+        {(state === '检查失败' || offer) && (
           <span className="absolute right-0 top-0 rounded-full bg-current p-1" />
         )}
       </Button>
-      {update && (
+      {offer && (
         <UpdateOffer
-          version={update.version}
-          notes={update.body?.trim() ?? ''}
-          open={open}
-          busy={busy}
+          version={offer.update.version}
+          notes={offer.update.body?.trim() ?? ''}
+          bundle={offer.bundle}
+          step={step}
+          open={open && state !== '安装程序已启动'}
           status={status}
           error={error}
           onOpenChange={setOpen}
