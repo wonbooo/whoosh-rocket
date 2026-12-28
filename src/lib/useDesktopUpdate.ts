@@ -123,7 +123,16 @@ export function useDesktopUpdate() {
     try {
       if (next === 'download') {
         setStatus('正在下载…');
-        await update.download(progress(setStatus), { timeout: 10 * 60_000 });
+        // The IPC progress channel can outlive its download promise.
+        let receiving = true;
+        const onProgress = progress((message) => {
+          if (receiving && current.current === update) setStatus(message);
+        });
+        try {
+          await update.download(onProgress, { timeout: 10 * 60_000 });
+        } finally {
+          receiving = false;
+        }
         if (current.current !== update) return;
         // Only a resolved download has passed signature and version checks.
         next = 'install';
@@ -153,9 +162,10 @@ export function useDesktopUpdate() {
       const { relaunch } = await import('@tauri-apps/plugin-process');
       if (!blocked()) await relaunch();
     } catch {
+      if (next === 'download' && current.current !== update) return;
       if (next === 'restart') {
         setError(
-          '新版已安装。请重试重启，或点击电源按钮彻底退出后重新打开应用。',
+          '新版已安装。请再次点击“立即重启”，或点击电源按钮彻底退出后重新打开应用。',
         );
         noteIssue('应用更新', '重启', '请重试或联系管理员');
       } else if (next === 'install') {

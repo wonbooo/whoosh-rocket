@@ -126,6 +126,18 @@ fn installs_signed_unix_package_in_a_temporary_workspace() {
     update.install(&bytes).unwrap();
     assert_eq!(fs::read_to_string(data).unwrap(), "preserve");
     assert!(destination.is_file());
+    #[cfg(target_os = "linux")]
+    assert!(
+        fs::read(&destination).unwrap() == bytes,
+        "AppImage bytes changed during installation"
+    );
+    #[cfg(target_os = "macos")]
+    assert!(Command::new("codesign")
+        .args(["--verify", "--strict"])
+        .arg(work.join("咻咻小火箭.app"))
+        .status()
+        .unwrap()
+        .success());
     let output = Command::new(destination)
         .arg("--print-update-info")
         .env("APPIMAGE_EXTRACT_AND_RUN", "1")

@@ -97,7 +97,7 @@ jobs:
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf rpm rpm2cpio cpio desktop-file-utils xvfb openbox dbus-x11
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf rpm libarchive-tools desktop-file-utils xvfb openbox dbus-x11
       - run: bash scripts/build-unix.sh
       - name: Verify a signed AppImage upgrade in a temporary workspace
         if: github.event_name != 'workflow_dispatch' || hashFiles('src-tauri/tests/updater.rs') != ''

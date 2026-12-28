@@ -37,6 +37,7 @@ case "$platform" in
     ;;
   Linux)
     need pkg-config
+    need bsdtar
     pkg-config --exists webkit2gtk-4.1 gtk+-3.0 ayatana-appindicator3-0.1 || {
       echo '请先按 docs/desktop.md 安装 GTK、WebKitGTK 和 AppIndicator 开发库。' >&2
       exit 1

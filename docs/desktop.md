@@ -124,7 +124,7 @@ chmod +x ./whoosh-rocket_0.0.12_amd64.AppImage
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf rpm rpm2cpio cpio desktop-file-utils
+sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf rpm libarchive-tools desktop-file-utils
 bash scripts/build-unix.sh
 ```
 

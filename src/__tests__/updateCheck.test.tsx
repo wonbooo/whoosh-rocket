@@ -207,6 +207,10 @@ it('下载进度完成仍要等验签结果，校验未通过绝不安装并允�
   expect(screen.getByRole('button', { name: '稍后再说' })).toBeDisabled();
   await act(async () => fail(new Error('private signature details')));
   expect(screen.getByRole('alert')).toHaveTextContent('未安装更新');
+  // 旧下载的进度消息可能晚于失败结果送达，不能再锁住重试按钮。
+  act(() => send({ event: 'Progress', data: { chunkLength: 100 } }));
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '下载并更新' })).toBeEnabled();
   expect(exportDiagnostics('1.2.2', true, false)).not.toContain('private');
   expect(update.install).not.toHaveBeenCalled();
   expect(mocks.relaunch).not.toHaveBeenCalled();

@@ -59,7 +59,9 @@ case "$(uname -s)" in
       test -s "$pkg"
       if command -v rpm >/dev/null;then rpm -qp --queryformat '%{NAME} %{VERSION} %{ARCH}\n' "$pkg";fi
       mkdir -p "$work/rpm"
-      rpm2cpio "$pkg" | (cd "$work/rpm" && cpio --quiet -idm '*usr/bin/whoosh-rocket')
+      # Read the payload directly. The rpm2cpio pipeline can exit with status 1
+      # on Ubuntu 22.04 even when the RPM header is readable.
+      bsdtar -xf "$pkg" -C "$work/rpm" '*usr/bin/whoosh-rocket'
       check_update_info "$work/rpm/usr/bin/whoosh-rocket" rpm
     done
     for pkg in "$dir"/appimage/*.AppImage;do
