@@ -1,5 +1,6 @@
 name: macOS universal
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       host:
@@ -17,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-artifact-${{ github.ref }}
+  group: macos-artifact-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -63,6 +64,12 @@ jobs:
         run: |
           set -euo pipefail
           dir="src-tauri/target/universal-apple-darwin/release/bundle"
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          plist="$dir/macos/咻咻小火箭.app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "v$version" = "$GITHUB_REF_NAME"
+          fi
           mkdir -p out
           ditto -c -k --sequesterRsrc --keepParent "$dir/macos/咻咻小火箭.app" out/whoosh-rocket-universal.app.zip
           cp "$dir"/dmg/*.dmg out/whoosh-rocket-universal.dmg
@@ -88,6 +95,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+          overwrite: true
       - name: Verify frontend behavior on macOS
         run: |
           bun run test --run --maxWorkers 4 --minWorkers 1 --testTimeout 25000

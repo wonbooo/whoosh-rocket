@@ -1,5 +1,6 @@
 import {
   copyFileSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -15,6 +16,11 @@ import assert from 'node:assert/strict';
 export const platform = 'windows-x86_64';
 const read = (file) => readFileSync(file, 'utf8').trim();
 const json = (file) => JSON.parse(read(file));
+const sums = 'SHA256SUMS.txt';
+const digest = (base, file) =>
+  createHash('sha256')
+    .update(readFileSync(path.join(base, file)))
+    .digest('hex');
 function meta(version, repo) {
   assert.match(
     version,
@@ -67,14 +73,26 @@ export function prepare(source, output, version, repo) {
   );
   verify(output, version, repo);
 }
-export function verify(output, version, repo, original) {
-  const { name, url } = meta(version, repo);
-  const files = [name, name + '.sig', 'latest.json'].sort();
+function checkFiles(output, files, original) {
   assert.deepEqual(
     readdirSync(output).sort(),
-    files,
+    [...files].sort(),
     'Unexpected or missing release assets',
   );
+  for (const file of files) {
+    const info = lstatSync(path.join(output, file));
+    assert.ok(info.isFile() && info.size > 0, 'Invalid asset ' + file);
+    if (original)
+      assert.equal(
+        digest(output, file),
+        digest(original, file),
+        file + ' changed after upload',
+      );
+  }
+}
+
+function verifyUpdate(output, version, repo) {
+  const { name, url } = meta(version, repo);
   const manifest = json(path.join(output, 'latest.json'));
   assert.equal(manifest.version, version);
   assert.ok(Number.isFinite(Date.parse(manifest.pub_date)));
@@ -86,25 +104,75 @@ export function verify(output, version, repo, original) {
   const signature = read(installer + '.sig');
   assert.ok(signature);
   assert.equal(entry.signature, signature);
-  if (original) {
-    const digest = (base, file) =>
-      createHash('sha256')
-        .update(readFileSync(path.join(base, file)))
-        .digest('hex');
-    for (const file of files)
-      assert.equal(
-        digest(output, file),
-        digest(original, file),
-        file + ' changed after upload',
-      );
-  }
   return installer;
 }
+
+function assets(version, repo) {
+  const { name } = meta(version, repo);
+  const windows = [name, name + '.sig', 'latest.json'];
+  const macos = {
+    'whoosh-rocket-universal.dmg': `whoosh-rocket_${version}_macos-universal.dmg`,
+    'whoosh-rocket-universal.app.zip': `whoosh-rocket_${version}_macos-universal.app.zip`,
+  };
+  const linux = [
+    `whoosh-rocket_${version}_amd64.deb`,
+    `whoosh-rocket-${version}-1.x86_64.rpm`,
+    `whoosh-rocket_${version}_amd64.AppImage`,
+  ];
+  const all = [...windows, ...Object.values(macos), ...linux].sort();
+  return { windows, macos, linux, all };
+}
+
+export function verify(output, version, repo, original) {
+  checkFiles(output, assets(version, repo).windows, original);
+  return verifyUpdate(output, version, repo);
+}
+
+function checksums(folder, files) {
+  return files.map((file) => `${digest(folder, file)}  ${file}`);
+}
+
+function checkPackages(folder, files) {
+  checkFiles(folder, [...files, sums]);
+  // Derive the allowed paths from the release version, never from a checksum file.
+  assert.deepEqual(
+    read(path.join(folder, sums)).split(/\r?\n/).sort(),
+    checksums(folder, files).sort(),
+    'Installer checksums do not match ' + folder,
+  );
+}
+
+export function addDesktopPackages(output, version, repo, macDir, linuxDir) {
+  verify(output, version, repo);
+  const { macos, linux, all } = assets(version, repo);
+  checkPackages(macDir, Object.keys(macos));
+  checkPackages(linuxDir, linux);
+  for (const [source, target] of Object.entries(macos))
+    copyFileSync(path.join(macDir, source), path.join(output, target));
+  for (const file of linux)
+    copyFileSync(path.join(linuxDir, file), path.join(output, file));
+  writeFileSync(
+    path.join(output, sums),
+    checksums(output, all).join('\n') + '\n',
+  );
+}
+
+export function verifyDesktopRelease(output, version, repo, original) {
+  const { all } = assets(version, repo);
+  checkFiles(output, [...all, sums], original);
+  assert.equal(
+    readFileSync(path.join(output, sums), 'utf8'),
+    checksums(output, all).join('\n') + '\n',
+    'Invalid release checksum list',
+  );
+  return verifyUpdate(output, version, repo);
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const [, , action, folder, original] = process.argv;
+  const [, , action, folder, input, linux] = process.argv;
   const config = json('src-tauri/tauri.conf.json');
   const version = config.version;
   const repo = process.env.GITHUB_REPOSITORY;
@@ -121,14 +189,22 @@ if (
   assert.deepEqual(config.plugins.updater.endpoints, [
     'https://github.com/' + repo + '/releases/latest/download/latest.json',
   ]);
-  if (action === 'prepare')
+  if (action === 'prepare') {
+    assert.ok(input && linux, 'Expected both macOS and Linux packages');
     prepare('src-tauri/target/release/bundle/nsis', folder, version, repo);
-  else
+    addDesktopPackages(folder, version, repo, input, linux);
+  } else {
     assert.ok(
-      action === 'verify' && original,
+      action === 'verify' && input,
       'Expected prepare or verify and original asset directory',
     );
-  const exe = verify(folder, version, repo, original);
+  }
+  const exe = verifyDesktopRelease(
+    folder,
+    version,
+    repo,
+    action === 'verify' ? input : undefined,
+  );
   execFileSync(
     'cargo',
     [

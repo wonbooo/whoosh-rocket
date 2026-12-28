@@ -2,10 +2,12 @@
 
 ## 选择版本
 
+打开 [GitHub Releases 最新版本](https://github.com/wonbooo/whoosh-rocket/releases/latest)，在 **Assets** 里按系统选一个安装包。同一版本的 `SHA256SUMS.txt` 列出了各附件的 SHA-256 校验值。下载后可用 Windows 的 `Get-FileHash`、macOS 的 `shasum -a 256` 或 Linux 的 `sha256sum` 加文件名计算，再与清单中同名文件所在行比对。
+
 | 环境              | 交付形式                                                 | 关闭后恢复                         |
 | ----------------- | -------------------------------------------------------- | ---------------------------------- |
-| Windows x64       | 本地试用 ZIP，现有正式发布流程为 NSIS                    | 任务栏、通知区或再次启动           |
-| macOS 13.5 及以上 | 在 Mac 上构建 Apple 芯片与 Intel 双架构的 .app 和 .dmg   | 程序坞或菜单栏图标                 |
+| Windows x64       | 选择以 `_x64-setup.exe` 结尾的安装包                     | 任务栏、通知区或再次启动           |
+| macOS 13.5 及以上 | Apple 芯片与 Intel 通用的 DMG 或 `.app.zip`              | 程序坞或菜单栏图标                 |
 | Linux x86_64      | DEB、RPM、AppImage，依赖 GTK 3 和 WebKitGTK 4.1 桌面环境 | 窗口列表、再次启动或支持的系统托盘 |
 
 点主窗口的关闭按钮会请求最小化。Windows、Linux 常用 Alt + F4，macOS 可用 ⌘ W。桌宠和已开启的工作提醒会继续运行。要结束所有进程，请点主窗口右上角电源按钮，或在托盘菜单里选 **彻底退出** 并确认。macOS 还可按 ⌘ Q。搜索功能用 Ctrl + K，Mac 用 ⌘ K。
@@ -27,12 +29,15 @@ bun run tauri build --no-bundle
 
 ## macOS
 
-### 从 GitHub Actions 下载
+### 安装正式版本
+
+优先选择以 `_macos-universal.dmg` 结尾的文件，打开后把“咻咻小火箭”拖入“应用程序”。也可以解压同版本的 `_macos-universal.app.zip`，将其中的应用移至“应用程序”。两种文件都兼容 Apple 芯片和 Intel。当前采用临时签名，未经 Apple 公证，系统可能提示无法验证开发者。请核对来源、校验值及所在组织的安装要求。
+
+### 从 GitHub Actions 下载开发构建
 
 1. 在仓库的 **Actions → macOS universal** 中选中与目标提交对应的成功运行。推送分支或打开拉取请求会触发构建。自动构建使用 Intel 运行机。遇到运行机排队，可点 **Run workflow**，选中目标分支并把构建机改为 **Apple Silicon**。两种运行机都构建并检查两种架构。[工作流源码](../.github/workflows/macos.yml)列出了工具版本与校验步骤。
-2. 从页面底部 **Artifacts** 下载以 `whoosh-rocket-macos-universal-` 开头的产物。需要登录 GitHub 并有仓库读取权限。产物保留 14 天，不创建 Release。
+2. 从页面底部 **Artifacts** 下载以 `whoosh-rocket-macos-universal-` 开头的产物。需要登录 GitHub 并有仓库读取权限。开发构建保留 14 天。正式安装包请从 Releases 下载。
 3. 解压外层归档，在包含 `SHA256SUMS.txt` 的目录运行 `shasum -a 256 -c SHA256SUMS.txt`。两项通过后使用 DMG 安装，或解压 `whoosh-rocket-universal.app.zip` 得到应用。
-4. 通用包兼容 Apple 芯片和 Intel。默认使用临时签名，未经 Apple 公证。系统可能拦截下载的应用，请先检查来源和校验结果。正式对外分发需要另配受信任的开发者签名与公证。
 
 ### 在 Mac 上生成通用安装包
 
