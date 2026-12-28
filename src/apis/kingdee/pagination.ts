@@ -49,6 +49,7 @@ export async function collectPages<T>(
     source?: string;
     identity?: (row: T) => string;
     check?: () => void;
+    verifyEnd?: boolean;
   } = {},
 ) {
   const size = options.pageSize ?? PAGE_SIZE;
@@ -97,7 +98,7 @@ export async function collectPages<T>(
       page.nextStartRow !== rows.length
     )
       throw new IncompleteQueryError(rows.length, source, '分页位置不连续');
-    if (page.rows.length < limit)
+    if (page.rows.length < limit && (!options.verifyEnd || page.truncated))
       return { rows, exhausted: !page.truncated, nextStartRow: rows.length };
   }
 }
@@ -135,6 +136,7 @@ export async function completeQuery(
   filterString: string,
   fieldKeys: string,
   signal?: AbortSignal,
+  verifyEnd = false,
 ) {
   const label =
     formId +
@@ -154,6 +156,7 @@ export async function completeQuery(
       }),
     {
       source: label,
+      verifyEnd,
       identity: uniqueEntry(fieldKeys),
       check: queryGuard(signal),
     },

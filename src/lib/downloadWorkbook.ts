@@ -1,37 +1,34 @@
 import { saveFile } from './saveFile';
-import * as XLSX from 'xlsx';
+import type { Sheet } from './excelLayout';
+import { styledWorkbook } from './styledWorkbook';
 
-export interface TemplateSheet {
-  rows: unknown[][];
-  merges?: XLSX.Range[];
-  examples?: unknown[][];
+export interface TemplateSheet extends Omit<Sheet, 'name' | 'role'> {
+  examples?: Sheet['rows'];
+  exampleNotes?: number;
 }
 
 export function workbookBytes(sheet: TemplateSheet): ArrayBuffer {
-  const worksheet = XLSX.utils.aoa_to_sheet(sheet.rows);
-  if (sheet.merges) {
-    worksheet['!merges'] = sheet.merges;
+  const { examples, exampleNotes, ...table } = sheet;
+  const headerRow = table.headerRow ?? (table.merges?.length ? 2 : 1);
+  const sheets: Sheet[] = [
+    {
+      ...table,
+      name: 'Sheet1',
+      headerRow,
+      role: examples ? 'input' : undefined,
+    },
+  ];
+  if (examples) {
+    sheets.push({
+      ...table,
+      name: '填写示例（不导入）',
+      role: 'example',
+      headerRow,
+      rows: examples,
+      footerRows: exampleNotes,
+    });
   }
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Sheet1');
-  if (sheet.examples) {
-    const guide = XLSX.utils.aoa_to_sheet(sheet.examples);
-    guide['!cols'] = Array.from({ length: 10 }, () => ({ wch: 18 }));
-    XLSX.utils.book_append_sheet(workbook, guide, '填写示例（不导入）');
-  }
-  worksheet['!cols'] = Array.from(
-    { length: sheet.rows[0]?.length || 1 },
-    () => ({ wch: 18 }),
-  );
-  const written = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' }) as
-    ArrayBuffer | Uint8Array;
-  if (written instanceof ArrayBuffer) {
-    return written;
-  }
-  return written.buffer.slice(
-    written.byteOffset,
-    written.byteOffset + written.byteLength,
-  ) as ArrayBuffer;
+  return styledWorkbook(sheets);
 }
 
 export function downloadWorkbook(filename: string, sheet: TemplateSheet) {

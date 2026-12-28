@@ -1,4 +1,6 @@
 import { useMemo, useState, useRef, useEffect } from 'react';
+import { CaseLink } from '../management/Kit';
+import { ticketOrigin } from '../management/cases';
 import { ShareButton } from './ShareButton';
 import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import { CalendarPlus, Plus, CheckCheck } from 'lucide-react';
@@ -17,10 +19,23 @@ import { verifyReceipts } from './receipts';
 import { useAction } from './useAction';
 import { Card, Notice, Page, SearchBox, Table } from './Common';
 import { type Ticket, useOffice, updateOffice } from './book';
-import { changes } from './follow';
+import { changes, nextContact, dueTicket } from './follow';
 import { calendarText, taskEvents } from './inbox';
 import { saveSheets, textFile } from './files';
 export default function FollowPage({ todo = false }: { todo?: boolean }) {
+  const location = useLocation();
+  const combined =
+    todo && new URLSearchParams(location.search).get('view') === 'due';
+  return (
+    <Tasks
+      key={String(combined) + '-' + String(todo)}
+      combined={combined}
+      todo={todo}
+    />
+  );
+}
+function Tasks({ todo, combined }: { todo: boolean; combined: boolean }) {
+  const online = useKingdeeStore((s) => !!s.sessionId);
   const today = useBusinessDay(),
     gen = useKingdeeStore((s) => s.generation);
   const { book, ready } = useOffice(),
@@ -29,7 +44,7 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
   const lookup = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => lookup.current?.abort(), []);
   const [needle, search] = useState(''),
-    [state, filter] = useState('进行中');
+    [state, filter] = useState(combined ? '今天及逾期' : '进行中');
   const { state: routeState } = useLocation(),
     navType = useNavigationType(),
     scope = useKingdeeStore(connectionKey);
@@ -67,8 +82,8 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
     [note, changeNote] = useState(''),
     [verified, check] = useState(new Set<string>());
   const subset = useMemo(
-    () => book.tickets.filter((t) => (todo ? !t.bill : !!t.bill)),
-    [book.tickets, todo],
+    () => book.tickets.filter((t) => combined || (todo ? !t.bill : !!t.bill)),
+    [book.tickets, todo, combined],
   );
   const list = subset
     .filter(
@@ -76,15 +91,17 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
         (state === '全部' ||
           (state === '进行中'
             ? t.status !== '已完成'
-            : state === '今天到期'
-              ? t.status !== '已完成' && t.next && t.next <= today
+            : state === '今天及逾期'
+              ? dueTicket(t, today)
               : t.status === state)) &&
         [t.title, t.vendor, t.bill, ...t.logs.map((l) => l.body)]
           .join(' ')
           .toLowerCase()
           .includes(needle.toLowerCase()),
     )
-    .sort((a, b) => (a.next || '9999').localeCompare(b.next || '9999'));
+    .sort((a, b) =>
+      (nextContact(a) || '9999').localeCompare(nextContact(b) || '9999'),
+    );
   const byVendor = todo
     ? []
     : [...group(subset, (t) => t.vendor).entries()]
@@ -117,11 +134,13 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
   }
   return (
     <Page
-      title={todo ? '待办事项' : '采购跟单'}
+      title={combined ? '待跟进' : todo ? '待办事项' : '采购跟单'}
       sub={
-        todo
-          ? '安排个人事务和到期提醒，可导入日历。'
-          : '保留原始交期，单独记录承诺、沟通历史和下次联系时间。'
+        combined
+          ? '合并个人待办和采购跟单，按下次跟进、承诺日、原到期日的顺序确定日期。'
+          : todo
+            ? '安排个人事务和到期提醒，可导入日历。'
+            : '保留原始交期，单独记录承诺、沟通历史和下次联系时间。'
       }
       action={
         todo ? (
@@ -143,7 +162,11 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
     >
       {decision.dialog}
       <Card
-        title={(todo ? '个人事项' : '跟单记录') + ' · ' + list.length}
+        title={
+          (combined ? '待办与跟单' : todo ? '个人事项' : '跟单记录') +
+          ' · ' +
+          list.length
+        }
         action={
           <div className="wo-row">
             <SearchBox
@@ -159,7 +182,7 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
             >
               {[
                 '进行中',
-                '今天到期',
+                '今天及逾期',
                 '全部',
                 ...(todo ? [] : ['待联系', '待回复', '已确认', '已延期']),
                 '已完成',
@@ -173,9 +196,11 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
         <Table
           items={list}
           empty={
-            todo
-              ? '暂无待办，点击上方新增。'
-              : '暂无匹配项。打开到货日历，可按日期或供应商选择分录后加入跟单。'
+            combined
+              ? '当前没有符合条件的跟进事项。'
+              : todo
+                ? '暂无待办，点击上方新增。'
+                : '暂无匹配项。打开到货日历，可按日期或供应商选择分录后加入跟单。'
           }
           columns={[
             '事项',
@@ -186,26 +211,32 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
             '操作',
           ]}
           render={(t) => [
-            t.title,
+            combined ? (
+              <span>
+                <span className="wo-badge">
+                  {t.bill ? '采购跟单' : '个人待办'}
+                </span>{' '}
+                {t.title}
+              </span>
+            ) : (
+              t.title
+            ),
             ...(todo ? [] : [t.vendor, t.due, t.promise || '—', changes(t)]),
-            <span
-              className={
-                t.next && t.next <= today && t.status !== '已完成'
-                  ? 'wo-warn'
-                  : ''
-              }
-            >
-              {t.next || '—'}
+            <span className={dueTicket(t, today) ? 'wo-warn' : ''}>
+              {nextContact(t) || '—'}
             </span>,
             verified.has(t.id) && t.status !== '已完成'
               ? '已无待收量 · 请确认'
-              : todo && t.status !== '已完成'
+              : !t.bill && t.status !== '已完成'
                 ? '待办'
                 : t.status,
             t.logs.at(-1)?.body.slice(0, 40) || '—',
-            <button className="wo-btn sm" onClick={() => open(t)}>
-              记录 / 编辑
-            </button>,
+            <div className="wo-row">
+              <button className="wo-btn sm" onClick={() => open(t)}>
+                记录 / 编辑
+              </button>
+              <CaseLink origin={ticketOrigin(t)} />
+            </div>,
           ]}
         />
         <div className="wo-row mt-4">
@@ -330,10 +361,14 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
           {edit && (
             <>
               <DialogHeader>
-                <DialogTitle>{todo ? '编辑待办' : '跟进记录'}</DialogTitle>
+                <DialogTitle>
+                  {!edit.bill ? '编辑待办' : '跟进记录'}
+                </DialogTitle>
                 <DialogDescription>
-                  {todo
-                    ? '保存到本机，按当前账号区分。'
+                  {!edit.bill
+                    ? online
+                      ? '保存到本机，按当前账号区分。'
+                      : '离线临时记录，刷新页面、连接或退出后清除。'
                     : edit.vendor +
                       ' · ' +
                       edit.title +
@@ -341,7 +376,7 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
                       edit.due}
                 </DialogDescription>
               </DialogHeader>
-              {todo && (
+              {!edit.bill && (
                 <label className="wo-label">
                   事项名称
                   <input
@@ -355,7 +390,7 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
                 </label>
               )}
               <div className="wo-row">
-                {!todo && (
+                {!!edit.bill && (
                   <label className="wo-label">
                     最新承诺日期
                     <input
@@ -389,12 +424,12 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
                       })
                     }
                   >
-                    {(todo
+                    {(!edit.bill
                       ? ['待联系', '已完成']
                       : ['待联系', '待回复', '已确认', '已延期', '已完成']
                     ).map((s) => (
                       <option key={s} value={s}>
-                        {todo && s === '待联系' ? '待办' : s}
+                        {!edit.bill && s === '待联系' ? '待办' : s}
                       </option>
                     ))}
                   </select>
@@ -445,13 +480,21 @@ export default function FollowPage({ todo = false }: { todo?: boolean }) {
                   ]
                     .filter(Boolean)
                     .join('\n')}
-                  context={todo ? '待办' : '采购跟进'}
+                  context={!edit.bill ? '待办' : '采购跟进'}
                 />
                 <button
                   className="wo-btn primary"
                   disabled={!!busy}
                   onClick={() =>
-                    run('保存', submit, todo ? '已保存待办' : '已保存跟进记录')
+                    run(
+                      '保存',
+                      submit,
+                      !online
+                        ? '已临时保存，刷新、连接或退出后清除'
+                        : !edit.bill
+                          ? '已保存待办'
+                          : '已保存跟进记录',
+                    )
                   }
                 >
                   保存

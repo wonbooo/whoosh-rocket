@@ -11,6 +11,12 @@ export const orderLabels = {
   aftersale: { title: '售后包材下单', form: '采购申请单' },
 } as const;
 export type OrderKind = keyof typeof orderLabels;
+export const batchLabels = {
+  ...orderLabels,
+  purchase: { title: '普通采购订单', form: '采购订单' },
+  request: { title: '通用采购申请', form: '采购申请单' },
+} as const;
+export type BatchKind = keyof typeof batchLabels;
 export type OrderRow = AftersaleRow | SubcontractRow | PackagingDetail;
 export type OrderLine = OrderRow & { sourceRow: number; unit: string };
 export interface ImportIssue {

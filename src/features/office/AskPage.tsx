@@ -1,10 +1,11 @@
 import { findScenes } from '../scenarios/find';
 import { scenarioPath } from '../scenarios/sections';
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { questionRange } from '../scenarios/flowContext';
+import { Link, useLocation } from 'react-router-dom';
 import { Sparkles, ArrowRight } from 'lucide-react';
 import { useBusinessDay } from '@/lib/useBusinessDay';
-import { useKingdeeStore } from '@/store/useKingdeeStore';
+import { useKingdeeStore, connectionKey } from '@/store/useKingdeeStore';
 import { useAction } from './useAction';
 import { Card, Page, Notice } from './Common';
 import { useOffice, updateOffice } from './book';
@@ -47,8 +48,22 @@ function Description({ o, day }: { o: InsightSettings; day: string }) {
   }
 }
 export default function AskPage() {
-  const [q, type] = useState(''),
-    [o, set] = useState<InsightSettings>(),
+  const { state } = useLocation();
+  const scope = useKingdeeStore(connectionKey);
+  const day = useBusinessDay();
+  const [q, type] = useState<string>(() =>
+      state?.scope === scope && typeof state?.question === 'string'
+        ? state.question.slice(0, 100)
+        : '',
+    ),
+    [o, set] = useState<InsightSettings | undefined>(() => {
+      if (q)
+        try {
+          return planQuestion(q, day);
+        } catch {
+          return;
+        }
+    }),
     [ai, advice] = useState(''),
     [name, rename] = useState('');
   const [answer, give] = useState<{
@@ -58,10 +73,10 @@ export default function AskPage() {
     safe: string;
   }>();
   const [saved, save] = useState(''),
-    [kind, from] = useState('');
+    [kind, from] = useState('本地识别');
   const { run, busy, error, setError } = useAction();
   const online = useKingdeeStore((s) => !!s.sessionId),
-    day = useBusinessDay(),
+    requested = questionRange(q, day, o),
     plans = useOffice((s) => s.book.plans);
   const suggestions = useMemo(() => findScenes(q), [q]);
   const controller = useRef<AbortController | undefined>(undefined);
@@ -85,11 +100,21 @@ export default function AskPage() {
     set(undefined);
     void run('识别', () => {
       const matches = findScenes(query);
-      if (matches[0] && query.includes(matches[0].name)) return;
+      if (
+        matches[0] &&
+        query.includes(matches[0].name) &&
+        !questionRange(query, day).error
+      )
+        return;
       try {
         plan(planQuestion(query, day), '本地识别');
       } catch (e) {
-        if (!matches.length) throw e;
+        if (
+          !matches.length ||
+          questionRange(query, day).error ||
+          !String(e).includes('暂时无法判断')
+        )
+          throw e;
       }
     });
   }
@@ -206,20 +231,30 @@ export default function AskPage() {
         {!!suggestions.length && (
           <div className="wo-stack mt-3 sc-divider">
             <div className="wo-sub">
-              本机匹配的业务场景 · 点击后确认查询范围，问题内容不会随链接传递。
+              本机匹配的业务场景 ·{' '}
+              {requested.error ||
+                (requested.range
+                  ? '带入日期 ' +
+                    requested.range.from +
+                    ' 至 ' +
+                    requested.range.to +
+                    '，请核对日期字段。'
+                  : '点击后确认查询范围，问题内容不会随链接传递。')}
             </div>
             <div className="wo-row">
-              {suggestions.map((s) => (
-                <Link
-                  key={s.id}
-                  className="wo-btn sm"
-                  to={scenarioPath(s)}
-                  title={s.purpose}
-                >
-                  {s.name}
-                  <ArrowRight size={13} />
-                </Link>
-              ))}
+              {!requested.error &&
+                suggestions.map((s) => (
+                  <Link
+                    key={s.id}
+                    className="wo-btn sm"
+                    to={scenarioPath(s)}
+                    state={{ questionRange: requested.range }}
+                    title={s.purpose}
+                  >
+                    {s.name}
+                    <ArrowRight size={13} />
+                  </Link>
+                ))}
             </div>
           </div>
         )}

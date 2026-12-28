@@ -135,6 +135,51 @@ fn destination(server: &str, service: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
+pub const GUARD_NAMESPACE: &str = "kingdee-account-mode";
+fn guard_key(server: &str, account: &str) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(format!("{}\0{}", server, account.trim().to_lowercase()).as_bytes())
+    )
+}
+fn account_guard(
+    app: &AppHandle,
+    server: &str,
+    account: &str,
+    enabled: Option<bool>,
+) -> Result<bool, String> {
+    let key = guard_key(server, account);
+    super::with_db(app, |store| {
+        match enabled {
+            Some(true) => store.put(GUARD_NAMESPACE, &key, "locked")?,
+            Some(false) => store.delete(GUARD_NAMESPACE, &key)?,
+            None => (),
+        }
+        Ok(store.get(GUARD_NAMESPACE, &key)?.is_some())
+    })
+}
+#[tauri::command]
+pub async fn kingdee_default_read_only(
+    window: WebviewWindow,
+    app: AppHandle,
+    server: String,
+    account: String,
+    enabled: Option<bool>,
+) -> Result<bool, String> {
+    super::require_business(&window, &app, None).await?;
+    destination(&server, LOGIN)?;
+    if account.trim().is_empty() {
+        return Err("未选择账套".into());
+    }
+    if enabled == Some(true) {
+        ACCESS
+            .lock()
+            .map_err(|_| "无法确认金蝶访问模式")?
+            .mode(Some(true))?;
+    }
+    account_guard(&app, &server, &account, enabled)
+}
+
 fn entry(account: &str) -> Result<keyring::Entry, String> {
     let user = format!("{:x}", Sha256::digest(account.as_bytes()));
     keyring::Entry::new("whoosh-rocket.kingdee", &user)
@@ -200,6 +245,15 @@ pub async fn kingdee_request(
     let (_guard, cancelled) = RequestGuard::register(Service::Erp, rid)?;
     let send = async move {
         super::require_business(&window, &app, None).await?;
+        if service == LOGIN {
+            let account = body["parameters"][0].as_str().ok_or("缺少账套")?;
+            if account_guard(&app, &server, account, None)? {
+                ACCESS
+                    .lock()
+                    .map_err(|_| "无法确认金蝶访问模式")?
+                    .mode(Some(true))?;
+            }
+        }
         if service == LOGIN && body["parameters"][2].is_null() {
             let key = login_key(&server, &body)?;
             body["parameters"][2] = Value::String(
@@ -298,6 +352,13 @@ mod tests {
         assert!(RequestGuard::register(Service::Erp, "request-1").is_ok());
     }
 
+    #[test]
+    fn guard_is_scoped_to_the_server_and_account() {
+        let key = guard_key("https://example.org/", "Books");
+        assert_eq!(key, guard_key("https://example.org/", "books "));
+        assert_ne!(key, guard_key("https://other.example.org/", "books"));
+        assert_ne!(key, guard_key("https://example.org/", "Books2"));
+    }
     #[test]
     fn restricts_destination_and_binds_to_login() {
         let base = "https://example.org/k3cloud/";

@@ -32,7 +32,7 @@ function group(roots) {
     deferredDependencies: selected
       .flatMap((c) => Object.keys(c.modules))
       .filter((id) =>
-        /node_modules[\\/](xlsx|three|@antv[\\/](s2|g2|g-plugin-rough-canvas-renderer))[\\/]|(BuzzScene|SettingsDialog|IssueLicenseDialog)\.tsx$|orders[\\/]OrderWorkspace\.tsx$/.test(
+        /node_modules[\\/](xlsx|three|@antv[\\/](s2|g2|g-plugin-rough-canvas-renderer))[\\/]|(BuzzScene|SettingsDialog|IssueLicenseDialog)\.tsx$|orders[\\/]OrderWorkspace\.tsx$|management[\\/](?:\w+Page|PlanningPanel|SceneStudio|LinkedPlot)\.tsx$/.test(
           id,
         ),
       ),
@@ -47,9 +47,24 @@ assert.deepEqual(
   [],
   'Keep 3D, XLSX, AntV, settings and license generation off the light homepage',
 );
-const orders = group(['main', 'Orders']);
+// HomeSummary loads as soon as the landing page renders, even before a click.
+const workbench = group(['main', 'Home', 'HomeSummary']);
 assert.deepEqual(
-  orders.deferredDependencies.filter(
+  workbench.deferredDependencies,
+  [],
+  'Keep report, management, chart and Excel engines off the role shortcuts',
+);
+// The default route immediately opens the center. The three legacy import modes
+// and the analytics and workbook engines must stay out of that import graph.
+const orders = group(['main', 'Orders', 'Center']);
+assert.deepEqual(
+  orders.deferredDependencies,
+  [],
+  'Keep legacy order import, chart engines and workbooks off the order center',
+);
+const quickImport = group(['main', 'Orders', 'OrderWorkspace']);
+assert.deepEqual(
+  quickImport.deferredDependencies.filter(
     (file) => !file.endsWith('OrderWorkspace.tsx'),
   ),
   [],
@@ -61,12 +76,21 @@ assert.deepEqual(
   [],
   'Keep chart engines and Excel parsing off the supplier page until required',
 );
+const supply = group(['main', 'SupplyPage']);
+assert.deepEqual(
+  supply.deferredDependencies,
+  [],
+  'Keep chart engines, 3D and Excel parsing off the supply workspace until required',
+);
 const result = {
   entry: group(['main']),
   lightHome,
+  workbench,
   darkHome: group(['main', 'Home', 'BuzzScene']),
   orders,
+  quickImport,
   supplier,
+  supply,
   allJS: [...chunks.values()].reduce(
     (sum, c) => sum + Buffer.byteLength(c.code),
     0,

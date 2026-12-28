@@ -1,0 +1,674 @@
+/* The order workbench follows the active scene, including user palettes. */
+.oc {
+  --oc-amber: #9b5808;
+  --oc-blue: #2566ac;
+  --oc-green: #067756;
+  --oc-table: color-mix(in srgb, var(--wo-panel) 91%, var(--buzz-void));
+  --oc-header: color-mix(in srgb, var(--wo-mark) 6%, var(--oc-table));
+  container: orders / inline-size;
+  scroll-margin-top: 12px;
+}
+.dark .oc {
+  --oc-amber: #ffd08a;
+  --oc-blue: #99c7ff;
+  --oc-green: #75e7be;
+  --oc-table: color-mix(in srgb, var(--wo-panel) 10%, var(--buzz-void));
+}
+.oc :is(input, button, select, textarea):focus-visible {
+  outline: 2px solid var(--wo-mark);
+  outline-offset: 2px;
+}
+.oc :is(input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--wo-mark);
+  vertical-align: middle;
+  width: 15px;
+  height: 15px;
+}
+.oc button:not(:disabled),
+.oc input[type='checkbox']:not(:disabled) {
+  cursor: pointer;
+}
+.oc .wo-btn[aria-pressed='true'] {
+  border-color: var(--wo-mark);
+  background: var(--wo-faint);
+  color: var(--wo-mark);
+}
+.oc fieldset,
+.oc .wo-row > *,
+.oc .wo-card > * {
+  min-width: 0;
+}
+.oc :is(.oc-stack, .oc-inputs, .oc-body, .oc-quick) {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.oc-body {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.oc-head .wo-row {
+  gap: 12px;
+}
+.oc-head .wo-title {
+  letter-spacing: 0;
+}
+.oc-emblem {
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--wo-mark) 26%, transparent);
+  border-radius: 14px;
+  color: var(--wo-mark);
+  background: var(--wo-faint);
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+}
+.oc-save {
+  font-size: 0.75rem;
+}
+.oc-state,
+.oc-red,
+.oc-orange,
+.oc-check,
+.oc-busy {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  border-radius: 8px;
+  font-size: 0.79rem;
+  padding: 5px 9px;
+  line-height: 1.55;
+  text-align: left;
+}
+.oc-busy {
+  position: sticky;
+  top: 4px;
+  z-index: 15;
+  background: var(--oc-table);
+  box-shadow: var(--wo-shade);
+  border: 1px solid var(--wo-line);
+  color: var(--wo-mark);
+  padding: 9px 14px;
+}
+.oc-state,
+.oc-orange {
+  color: var(--oc-amber);
+  background: color-mix(in srgb, var(--oc-amber) 10%, transparent);
+}
+.oc-red {
+  color: var(--wo-danger);
+  background: color-mix(in srgb, var(--wo-danger) 10%, transparent);
+}
+.oc-check {
+  border: 1px solid var(--wo-line);
+  background: var(--wo-fill);
+}
+.oc-check:has(input:checked) {
+  border-color: color-mix(in srgb, var(--wo-mark) 42%, var(--wo-line));
+  background: var(--wo-faint);
+}
+.oc-check:has(input:disabled) {
+  color: var(--wo-muted);
+}
+.oc-menu,
+.oc-steps,
+.oc-summary,
+.oc-tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.oc-menu {
+  flex-wrap: wrap;
+  gap: 2px 5px;
+  border-bottom: 1px solid var(--wo-line);
+  padding-bottom: 6px;
+}
+.oc-menu button,
+.oc-steps button,
+.oc-options button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--wo-muted);
+  font-weight: 500;
+  min-width: 0;
+  white-space: nowrap;
+  border-radius: 9px;
+  padding: 9px 11px;
+  font-size: 0.835rem;
+  transition:
+    color 0.15s,
+    background 0.15s,
+    border-color 0.15s;
+}
+.oc-menu button {
+  flex: 1 auto;
+}
+.oc-menu small {
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  padding: 1px 6px;
+  font-size: 0.72rem;
+}
+.oc-menu button:enabled:hover,
+.oc-options button:enabled:hover,
+.oc-steps button:enabled:hover,
+.oc-quick button:hover {
+  background: var(--wo-fill);
+  color: var(--buzz-white);
+}
+.oc-menu button[aria-pressed='true'],
+.oc-options button[aria-pressed='true'],
+.oc-steps button[aria-current='step'] {
+  background: var(--wo-faint);
+  font-weight: 650;
+  color: var(--wo-mark);
+}
+.oc-steps {
+  border-radius: var(--wo-r);
+  background: var(--wo-panel);
+  border: 1px solid var(--wo-line);
+  padding: 6px;
+  gap: 3px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  box-shadow: var(--wo-shade);
+}
+.oc-steps button {
+  gap: 9px;
+  padding: 9px 4px;
+  font-size: 0.82rem;
+}
+.oc-steps button:disabled {
+  opacity: 0.66;
+}
+.oc-steps button > span {
+  display: grid;
+  place-items: center;
+  height: 23px;
+  width: 23px;
+  border-radius: 50%;
+  border: 1px solid var(--wo-line);
+  font-size: 0.75rem;
+  background: var(--wo-fill);
+  font-variant-numeric: tabular-nums;
+}
+.oc-steps button[aria-current='step'] > span {
+  color: var(--wo-ink);
+  background: var(--wo-mark);
+  border-color: var(--wo-mark);
+}
+.oc-steps button.past > span {
+  color: var(--wo-mark);
+  background: var(--wo-faint);
+}
+.oc-layout,
+.oc-options,
+.oc-pair {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 2.35fr) minmax(268px, 1fr);
+}
+.oc-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.oc-options {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.oc-claims {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.oc-options button {
+  border: 1px solid var(--wo-line);
+  padding: 10px 6px;
+}
+.oc-options button[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--wo-mark) 53%, var(--wo-line));
+}
+.oc-hint,
+.oc-upload,
+.oc-tools,
+.oc-issues {
+  border-radius: 11px;
+  font-size: 0.816rem;
+  color: var(--wo-muted);
+  line-height: 1.7;
+}
+.oc-hint,
+.oc-issues {
+  padding: 12px 15px;
+  background: var(--wo-fill);
+}
+.oc-hint > span,
+.oc-hint b {
+  color: var(--buzz-white);
+  font-weight: 600;
+}
+.oc-hint > :is(p, div) + div,
+.oc-hint > span + p {
+  margin-top: 5px;
+}
+.oc-upload {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: clamp(20px, 3.1vw, 44px) 18px;
+  text-align: center;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--wo-mark) 5%, transparent),
+    transparent 85%
+  );
+  border: 1px dashed color-mix(in srgb, var(--wo-mark) 40%, var(--wo-line));
+}
+.oc-upload > svg,
+.oc-quick button > svg:first-child {
+  color: var(--wo-mark);
+  flex-shrink: 0;
+}
+.oc-upload b {
+  font-size: 0.98rem;
+  color: var(--buzz-white);
+  font-weight: 600;
+}
+.oc-upload > p {
+  max-width: 42ch;
+}
+.oc-upload > .wo-row {
+  justify-content: center;
+}
+.oc-upload > .wo-btn,
+.oc-upload > .wo-row {
+  margin-top: 5px;
+}
+.oc .oc-quick {
+  gap: 6px;
+}
+.oc-quick button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  text-align: left;
+  padding: 10px;
+  border-radius: 10px;
+}
+.oc-quick button > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.oc-quick button > span > strong {
+  font-weight: 600;
+}
+.oc-quick button > svg:last-child,
+.oc-quick small {
+  color: var(--wo-muted);
+  font-size: 0.78rem;
+}
+.oc-quick button:hover > svg:last-child {
+  color: var(--wo-mark);
+}
+.oc-legend {
+  gap: 6px;
+}
+.oc-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-left: 5px;
+  background: var(--oc-accent);
+}
+.oc-tools {
+  background: var(--wo-fill);
+  padding: 9px 12px;
+  gap: 6px;
+}
+.oc .oc-tools .wo-btn {
+  background: var(--wo-panel);
+}
+.oc .oc-tools .wo-btn:hover:enabled {
+  border-color: var(--wo-mark);
+}
+.oc .bad {
+  --oc-accent: var(--wo-danger);
+}
+.oc .warn {
+  --oc-accent: var(--oc-amber);
+}
+.oc .edited {
+  --oc-accent: var(--oc-blue);
+}
+.oc .ok {
+  --oc-accent: var(--oc-green);
+}
+.oc-match {
+  box-shadow: none;
+}
+.oc-issues,
+.oc-break {
+  margin-top: 8px;
+  max-height: 300px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.oc-issues {
+  list-style: decimal;
+  padding-left: 32px;
+}
+.oc-issues li + li,
+.oc-break p + p {
+  margin-top: 6px;
+}
+.oc-scroll {
+  max-width: 100%;
+  min-width: 0;
+  max-height: clamp(240px, 47vh, 610px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 40px 4px 4px 225px;
+  isolation: isolate;
+  border: 1px solid var(--wo-line);
+  border-radius: 11px;
+  scrollbar-width: thin;
+}
+.oc-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.816rem;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  background: var(--oc-table);
+}
+.oc-grid :is(th, td) {
+  border-right: 1px solid var(--wo-line);
+  border-bottom: 1px solid var(--wo-line);
+  white-space: nowrap;
+  min-width: 138px;
+  max-width: 138px;
+  width: 138px;
+  box-sizing: border-box;
+  padding: 0;
+}
+.oc-grid th {
+  background: var(--oc-header);
+  font-size: 0.8rem;
+  padding: 10px 9px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  color: var(--wo-muted);
+  font-weight: 550;
+}
+.oc-grid th sup {
+  color: var(--wo-danger);
+  font-weight: 600;
+  top: 0;
+  margin-right: 3px;
+  font-size: 0.85rem;
+}
+.oc-grid td {
+  background: color-mix(
+    in srgb,
+    var(--oc-accent, transparent) 8%,
+    var(--oc-table)
+  );
+}
+.oc-grid td:is(.bad, .warn, .edited, .ok) {
+  box-shadow: inset 2.5px 0 var(--oc-accent);
+}
+.oc-grid tr:is(:hover, [data-focus='true']) td {
+  background: color-mix(
+    in srgb,
+    var(--oc-accent, var(--wo-mark)) 12%,
+    var(--oc-table)
+  );
+}
+.oc-grid tr:last-child td {
+  border-bottom: 0;
+}
+.oc-grid tr > :nth-child(-n + 2),
+.oc-grid tr > [data-frozen='true'] {
+  position: sticky;
+  z-index: 1;
+}
+.oc-grid tr > :nth-child(-n + 2) {
+  min-width: 40px;
+  max-width: 40px;
+  width: 40px;
+  text-align: center;
+  font-size: 0.77rem;
+  color: var(--wo-muted);
+  background: var(--oc-header);
+}
+.oc-grid tr > :first-child {
+  left: 0;
+}
+.oc-grid tr > :nth-child(2) {
+  left: 40px;
+}
+.oc-grid tr > :nth-child(3) {
+  left: 80px;
+  border-right: 1px solid color-mix(in srgb, var(--wo-mark) 28%, var(--wo-line));
+}
+.oc-grid thead tr > th:nth-child(-n + 2),
+.oc-grid thead tr > th[data-frozen='true'] {
+  z-index: 4;
+}
+.oc-grid td :is(.oc-cell, select, input:not([type='checkbox'])) {
+  width: 100%;
+  min-width: 0;
+  height: 37px;
+  padding: 7px 9px;
+  display: block;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: transparent;
+  color: inherit;
+}
+.oc-grid
+  td
+  :is(
+    .oc-cell[data-current='true'],
+    .oc-cell:focus-visible,
+    select,
+    input:not([type='checkbox'])
+  ) {
+  outline: 2px solid var(--wo-mark);
+  outline-offset: -2px;
+}
+.oc-grid td :is(select, input:not([type='checkbox'])) {
+  background: var(--oc-table);
+}
+.oc-grid td select option {
+  background: var(--buzz-void);
+}
+.oc-plot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  height: clamp(310px, 48vh, 540px);
+}
+@container orders (max-width:960px) {
+  .oc-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .oc-quick {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .oc-menu button {
+    padding: 7px 10px;
+    flex: 0 auto;
+  }
+}
+@container orders (max-width:740px) {
+  .oc-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .oc-steps button {
+    font-size: 0.76rem;
+    gap: 4px;
+  }
+  .oc-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .oc-tools {
+    padding: 8px;
+  }
+  .oc-head .wo-row {
+    gap: 7px;
+  }
+}
+@container orders (max-width:525px) {
+  .oc-pair,
+  .oc-quick {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .oc-grid tr > :nth-child(3) {
+    left: auto;
+    position: static;
+  }
+  .oc-grid thead tr > :nth-child(3) {
+    position: sticky;
+    z-index: 2;
+  }
+  .oc-scroll {
+    scroll-padding-left: 82px;
+  }
+  .oc-menu {
+    gap: 3px;
+  }
+  .oc-menu button {
+    font-size: 0.8rem;
+    padding: 6px 8px;
+  }
+  .oc-steps button {
+    flex-direction: column;
+  }
+  .oc .wo-card {
+    padding: 12px;
+  }
+  .oc .wo-btn {
+    white-space: normal;
+  }
+  .oc-emblem {
+    display: none;
+  }
+  .oc-head .wo-sub.oc-save {
+    flex-basis: 100%;
+  }
+  .oc-upload {
+    padding: 18px 10px;
+  }
+}
+
+.oc-grid td[data-frozen='false'] {
+  position: relative;
+}
+.oc-grid .oc-cell,
+.oc-grid th {
+  user-select: none;
+}
+.oc-grid tr[data-same='true'] td {
+  background: color-mix(in srgb, var(--wo-mark) 9%, var(--oc-table));
+}
+.oc-grid tr td:is([data-range='true'], [data-sweep='true']) {
+  background: color-mix(in srgb, var(--wo-mark) 19%, var(--oc-table));
+  outline: 1px solid color-mix(in srgb, var(--wo-mark) 48%, var(--wo-line));
+  outline-offset: -1px;
+}
+.oc-size,
+.oc-drag {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+  cursor: crosshair;
+  background: var(--wo-mark);
+}
+.oc-size {
+  width: 6px;
+  top: 0;
+  height: 100%;
+  background: transparent;
+  cursor: col-resize;
+}
+.oc-size:hover {
+  background: var(--wo-mark);
+}
+.oc-grid .oc-sort {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.oc-grid-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  gap: 6px;
+  max-height: 210px;
+  overflow: auto;
+  padding-block: 8px;
+}
+.oc-grid-cols label {
+  flex: 1;
+}
+.oc-grid-tools {
+  font-size: 0.82rem;
+}
+.oc-grid-tools .wo-field[type='number'] {
+  max-width: 75px;
+}
+
+.oc-cell-help {
+  border-radius: 9px;
+  background: var(--wo-faint);
+  padding: 8px 12px;
+  line-height: 1.65;
+  font-size: 0.84rem;
+}
+.oc-cell-help summary {
+  font-weight: 600;
+  color: var(--wo-mark);
+  cursor: pointer;
+  width: fit-content;
+}
+.oc-cell-help:not([open]) {
+  padding-block: 4px;
+}
+.oc-cell-help[open] span {
+  display: block;
+  margin-top: 3px;
+  color: var(--buzz-white);
+}
+@media (min-width: 1024px) {
+  .oc-cell-help[open] summary {
+    display: inline list-item;
+    list-style-position: inside;
+    margin-right: 10px;
+  }
+  .oc-cell-help[open] span {
+    display: inline;
+  }
+}

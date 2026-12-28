@@ -7,6 +7,8 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { rankedMatches } from '@/features/office/searchIntents';
+import { scenarioPath, sections } from '@/features/scenarios/sections';
 import { navigation } from '@/features/office/routes';
 import { useOffice } from '@/features/office/book';
 import { useBatches } from '@/features/orders/batches';
@@ -44,31 +46,24 @@ export function Spotlight({ close }: { close: () => void }) {
     let live = true;
     void Promise.all([
       import('@/features/scenarios/registry'),
-      import('@/features/scenarios/sections'),
       import('@/features/scenarios/flows'),
     ])
-      .then(
-        ([
-          { scenarios, searchable },
-          { scenarioPath, sections },
-          { workflows, workflowLink },
-        ]) => {
-          if (live)
-            fill([
-              ...workflows.map((x) => [
-                x.title,
-                workflowLink(x),
-                '流程 · ' + x.team,
-              ]),
-              ...scenarios.map((x) => [
-                x.name,
-                scenarioPath(x),
-                '场景 · ' + sections[x.section][0],
-                searchable(x),
-              ]),
-            ]);
-        },
-      )
+      .then(([{ scenarios, searchable }, { workflows, workflowLink }]) => {
+        if (live)
+          fill([
+            ...workflows.map((x) => [
+              x.title,
+              workflowLink(x),
+              '流程 · ' + x.team,
+            ]),
+            ...scenarios.map((x) => [
+              x.name,
+              scenarioPath(x),
+              '场景 · ' + sections[x.section][0],
+              searchable(x),
+            ]),
+          ]);
+      })
       .catch(() => {});
     return () => {
       live = false;
@@ -109,24 +104,7 @@ export function Spotlight({ close }: { close: () => void }) {
           '本机批次',
         ]);
     }
-  const matches = rows
-    .filter((r) => r.join(' ').toLowerCase().includes(term))
-    .sort((a, b) => {
-      const score = (label: string) =>
-        label.toLowerCase() === term
-          ? 0
-          : label.toLowerCase().includes(term)
-            ? 1
-            : 2;
-      return score(a[0]) - score(b[0]);
-    })
-    .slice(0, 36);
-  if (term)
-    matches.unshift([
-      '在金蝶查询 “' + q.trim() + '”',
-      '/work/find',
-      '单号 / 物料 / 供应商',
-    ]);
+  const matches = rankedMatches(rows, q);
   return (
     <Dialog
       open
@@ -137,7 +115,7 @@ export function Spotlight({ close }: { close: () => void }) {
       <DialogContent className="sm:max-w-xl">
         <DialogTitle>全局搜索</DialogTitle>
         <DialogDescription>
-          查找功能、看板和本机记录。选择金蝶检索后手动查询。
+          搜功能或本机记录，也能问「怎么下单」「回执是什么意思」。金蝶查询需要手动确认。
         </DialogDescription>
         <label className="wo-search !w-full">
           <Search size={16} />
@@ -176,7 +154,13 @@ export function Spotlight({ close }: { close: () => void }) {
             <Link
               key={url + i}
               id={'result-' + i}
-              state={url === '/work/find' ? { keyword: q, scope } : undefined}
+              state={
+                url === '/work/find'
+                  ? { keyword: q, scope }
+                  : url === '/work/ask' && kind.startsWith('本地识别')
+                    ? { question: q, scope }
+                    : undefined
+              }
               onClick={close}
               to={url}
               className={'wo-nav-link ' + (index === i ? 'active' : '')}

@@ -129,6 +129,7 @@ async function fetchExtension(
   org: number,
   signal: AbortSignal,
   period: number,
+  verifyEnd = false,
 ) {
   const guard = queryGuard(signal);
   checkMapping(t, m);
@@ -197,6 +198,7 @@ async function fetchExtension(
       filter,
       keys.join(','),
       signal,
+      verifyEnd,
     );
     guard();
     readCount += records.length;
@@ -274,6 +276,10 @@ async function fetchExtension(
       rows.push(row);
     }
   }
+  if (excluded && verifyEnd)
+    throw new Error(
+      fields[t].title + ' 有 ' + excluded + ' 行来源不匹配，无法确认分摊范围',
+    );
   if (excluded)
     data.notes.push(
       fields[t].title +
@@ -289,6 +295,7 @@ export async function liveBook(
   bill: string,
   o: TradeOptions,
   signal: AbortSignal,
+  verifyEnd = false,
 ) {
   const guard = queryGuard(signal),
     state = useKingdeeStore.getState(),
@@ -322,6 +329,7 @@ export async function liveBook(
     await attach('stock', async () => {
       const report = await readData(defaultSettings('stock'), signal, {
         today,
+        verifyEnd,
       });
       data.notes.push(...report.notes);
       return report.rows.flatMap((r) => {
@@ -332,7 +340,7 @@ export async function liveBook(
     });
   } else if (op === 'procurement') {
     await attach('steps', async () => {
-      const trail = await traceOrder('purchase', bill, signal);
+      const trail = await traceOrder('purchase', bill, signal, verifyEnd);
       for (const s of trail)
         if (s.warning) data.notes.push(s.stage + ' · ' + s.warning);
       data.unverified = trail.filter((s) => s.warning).map((s) => s.stage);
@@ -354,6 +362,7 @@ export async function liveBook(
         const source = await readData(defaultSettings(id), signal, {
           today,
           range: { from, to: today },
+          verifyEnd,
         });
         data.notes.push(
           ...source.notes.map((v) => fields[t].title + ' · ' + v),
@@ -375,7 +384,9 @@ export async function liveBook(
     guard();
     const m = office.book.mapping[mappingKey(t)];
     if (m?.form)
-      await attach(t, () => fetchExtension(t, m, data, org, signal, o.period));
+      await attach(t, () =>
+        fetchExtension(t, m, data, org, signal, o.period, verifyEnd),
+      );
   }
   guard();
   if (

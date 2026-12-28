@@ -223,6 +223,29 @@ export function SettingsDialog({
           onSubmit={handleSubmit((values) => save(values, true))}
         >
           <div className="space-y-4 overflow-y-auto pr-1">
+            <details className="rounded-xl bg-muted px-3 py-2 text-sm leading-6">
+              <summary className="cursor-pointer font-medium">
+                第一次连接？这几项去哪找
+              </summary>
+              <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted-foreground">
+                <li>
+                  向管理员要金蝶登录地址和账套
+                  ID。按原样填写，核对正式或测试环境。
+                </li>
+                <li>
+                  用分配给你本人的用户名和密码。请勿把密码发给别人，共用电脑请勿勾选记住密码。
+                </li>
+                <li>
+                  {store.sessionId
+                    ? '切换前请先保存工作。'
+                    : '「保存」只保留配置。'}
+                  点「测试并连接」会登录，成功后先看顶部的账套和组织。
+                </li>
+              </ol>
+              <p className="mt-1 text-muted-foreground">
+                只想练习？取消后到工作台点「开始练习」，无需账号。
+              </p>
+            </details>
             <Field
               id="serverUrl"
               label="金蝶URL"

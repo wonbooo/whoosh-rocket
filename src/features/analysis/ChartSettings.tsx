@@ -47,11 +47,13 @@ export function TableSettings({
 export function ChartSettings({
   type,
   theme,
+  paletteOnly = false,
   look = defaultChartStyle,
   choose,
 }: {
   type: ChartType;
   theme: BoardTheme;
+  paletteOnly?: boolean;
   look?: ChartStyle;
   choose: (v: ChartStyle) => void;
 }) {
@@ -71,10 +73,14 @@ export function ChartSettings({
         <button
           className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
           type="button"
-          onClick={() => choose(defaultChartStyle)}
+          onClick={() =>
+            paletteOnly
+              ? patch({ palette: defaultChartStyle.palette })
+              : choose(defaultChartStyle)
+          }
         >
           <RotateCcw size={13} />
-          还原样式
+          {paletteOnly ? '还原配色' : '还原样式'}
         </button>
       </div>
       <div
@@ -106,7 +112,7 @@ export function ChartSettings({
           );
         })}
       </div>
-      {!metric && (
+      {!paletteOnly && !metric && (
         <div
           className="flex flex-wrap items-center gap-1.5"
           role="group"
@@ -131,7 +137,7 @@ export function ChartSettings({
           )}
         </div>
       )}
-      {!metric && (
+      {!paletteOnly && !metric && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
           {(['labels', 'grid', 'animation'] as const).map(
             (id, i) =>

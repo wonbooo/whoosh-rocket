@@ -118,10 +118,13 @@ export function Header() {
       <div className="flex h-16 items-center justify-between gap-2 px-3 xl:px-6">
         <Link
           to="/"
-          className="flex items-center gap-2 text-[15px] font-semibold tracking-tight"
+          data-guide="brand"
+          className="flex h-12 items-center gap-2 text-[15px] font-semibold tracking-tight"
         >
           <LogoMark />
-          咻咻小火箭
+          <span className="sr-only whitespace-nowrap sm:not-sr-only">
+            咻咻小火箭
+          </span>
         </Link>
         {connected && (
           <div
@@ -169,6 +172,7 @@ export function Header() {
             </div>
           ) : null}
           <span
+            data-guide="connection"
             className={
               connected
                 ? 'wo-connected text-sm text-emerald-600'
@@ -207,6 +211,7 @@ export function Header() {
             variant="ghost"
             size="icon"
             aria-label="设置"
+            data-guide="settings-entry"
             className="h-9 w-9 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
             onClick={() => setSettingsOpen(true)}
           >

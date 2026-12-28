@@ -102,7 +102,7 @@ export async function parseBackup(raw: string, id: string): Promise<Bundle> {
     },
   };
 }
-function snapshot() {
+export function businessSnapshot() {
   const state = useKingdeeStore.getState(),
     identity = identityKey(state);
   const workspace = workspaceSnapshot(),
@@ -120,7 +120,7 @@ export async function createBackup(includeBusiness: boolean): Promise<Bundle> {
     appearance: appearanceSchema.parse(useAppearance.getState().saved),
   };
   if (!includeBusiness) return base;
-  const { workspace, office, identity } = snapshot();
+  const { workspace, office, identity } = businessSnapshot();
   const scope = await accountTag(identity);
   const book = officeSchema.parse(office.value);
   assertGeneration(generation);
@@ -169,7 +169,7 @@ export async function prepareRestore(file: File) {
   const initial = useKingdeeStore.getState();
   const data = await parseBackup(await file.text(), identityKey(initial));
   assertGeneration(initial.generation);
-  const current = data.records ? snapshot() : undefined;
+  const current = data.records ? businessSnapshot() : undefined;
   return {
     data,
     current,
@@ -200,7 +200,9 @@ export async function applyRestore(p: Preview, withTheme: boolean) {
   if (withTheme && useAppearance.getState().saved !== p.appearance)
     throw new Error('预览后外观已经改变，请重新选择备份');
   if (records && current) {
-    const fresh = snapshot();
+    await (await import('../team/orderPolicy')).requireCapability('restore');
+    assertGeneration(generation);
+    const fresh = businessSnapshot();
     if (
       fresh.identity !== current.identity ||
       fresh.workspace.raw !== current.workspace.raw ||

@@ -1,3 +1,4 @@
+import { useProtection } from '../team/orderGuard';
 import { useWriteBlocked } from '@/apis/kingdee/access';
 import { quoteDraft, forgetQuote } from './quoteDraft';
 import { useDecision } from '@/components/shared/useDecision';
@@ -22,12 +23,16 @@ import { PreviewTable } from './PreviewTable';
 import { BatchDetails } from './BatchDetails';
 import { checkMasters, type MasterCheck } from './masterData';
 
-export function OrderWorkspace({ kind }: { kind: OrderKind }) {
-  return <ScopedOrderForm key={kind} kind={kind} />;
+type EditOption = { onEdit?: (data: OrderImport) => Promise<void> };
+export function OrderWorkspace({
+  kind,
+  onEdit,
+}: { kind: OrderKind } & EditOption) {
+  return <ScopedOrderForm key={kind} kind={kind} onEdit={onEdit} />;
 }
 
 // 只有这个页面本次离线读取的文件可移交给第一次登录。绝不传递勾选和核验结果。
-function ScopedOrderForm({ kind }: { kind: OrderKind }) {
+function ScopedOrderForm({ kind, onEdit }: { kind: OrderKind } & EditOption) {
   const account = useKingdeeStore(connectionKey);
   const connected = useKingdeeStore((s) => !!s.sessionId);
   const [offline, setOffline] = useState<OrderImport>();
@@ -38,6 +43,7 @@ function ScopedOrderForm({ kind }: { kind: OrderKind }) {
     <OrderForm
       kind={kind}
       key={connected ? account : 'offline'}
+      onEdit={onEdit}
       restore={connected ? offline : undefined}
       remember={connected ? undefined : setOffline}
     />
@@ -48,7 +54,8 @@ function OrderForm({
   kind,
   restore,
   remember,
-}: {
+  onEdit,
+}: EditOption & {
   kind: OrderKind;
   restore?: OrderImport;
   remember?: (file: OrderImport | undefined) => void;
@@ -104,6 +111,7 @@ function OrderForm({
     !!chosen.length &&
     !disabled;
   const writeBlocked = useWriteBlocked();
+  const guard = useProtection();
   const canSend =
     !writeBlocked &&
     canCheck &&
@@ -233,6 +241,14 @@ function OrderForm({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 text-sm">
       {decision.dialog}
+      {(guard.protection || guard.error) && (
+        <div className="text-xs text-muted-foreground">
+          {guard.error ||
+            '已启用团队防重 · ' +
+              guard.protection?.team +
+              ' · 下单前将核对业务摘要及步骤'}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <input
           ref={input}
@@ -250,10 +266,20 @@ function OrderForm({
         <Button
           variant="outline"
           disabled={working}
+          data-guide="quick-upload"
           onClick={() => input.current?.click()}
         >
           {data || batchId ? '更换 Excel' : '上传 Excel'}
         </Button>
+        {onEdit && data && !data.issues.length && (
+          <Button
+            variant="outline"
+            disabled={working}
+            onClick={() => void handle(() => onEdit(data))}
+          >
+            移交可编辑草稿
+          </Button>
+        )}
         {loading && (
           <Button
             variant="ghost"
@@ -342,7 +368,7 @@ function OrderForm({
             <b>在系统中新增{orderLabels[kind].form}</b>
             <p className="mt-2 text-muted-foreground">
               先检查工作表，再核对分单和金蝶资料。仅导入首张表，支持 .xlsx 和
-              .xls，最大 16 MB。
+              .xls，最大 16 MB。多文件和手工编辑请从下单中心进入。
             </p>
             {kind === 'packaging' && (
               <p className="mt-2">

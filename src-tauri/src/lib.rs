@@ -52,12 +52,16 @@ pub fn run() {
             db_delete,
             db_list,
             db_compare_exchange,
+            db_commit_records,
             office::restore_office,
             office::send_office_message,
+            team::team_request,
             export::save_export,
+            export::show_export,
             kingdee::kingdee_credential,
             kingdee::kingdee_request,
             kingdee::kingdee_read_only,
+            kingdee::kingdee_default_read_only,
             kingdee::kingdee_cancel,
             freelm::freelm_complete,
             freelm::freelm_destination,
@@ -176,6 +180,7 @@ mod stock;
 mod store;
 mod stt;
 mod system;
+mod team;
 mod todos;
 mod tools;
 mod voice;
@@ -253,7 +258,10 @@ async fn require_business(
 ) -> Result<(), String> {
     require_main(window)?;
     if namespace.is_some_and(|value| {
-        value == license::LICENSE_NAMESPACE || value == desktop::NAMESPACE || value.is_empty()
+        value == license::LICENSE_NAMESPACE
+            || value == desktop::NAMESPACE
+            || value == kingdee::GUARD_NAMESPACE
+            || value.is_empty()
     }) {
         return Err("该命名空间不开放".into());
     }
@@ -261,6 +269,21 @@ async fn require_business(
     tauri::async_runtime::spawn_blocking(move || require_license(&handle))
         .await
         .map_err(|_| "无法检查授权".to_string())?
+}
+
+#[tauri::command]
+async fn db_commit_records(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    changes: Vec<store::RecordChange>,
+    checks: Vec<store::NamespaceCheck>,
+) -> Result<bool, String> {
+    require_business(&window, &app, None).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        with_db(&app, |store| store.commit_records(&changes, &checks))
+    })
+    .await
+    .map_err(|_| "本机批量保存失败".to_owned())?
 }
 
 #[tauri::command]

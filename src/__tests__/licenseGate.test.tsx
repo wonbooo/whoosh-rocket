@@ -30,6 +30,11 @@ describe('LicenseGate', () => {
 
   it('文件损坏或为空时可继续选择文件，不尝试校验无效内容', async () => {
     render(<LicenseImportPage title="需要授权" />);
+    expect(
+      screen.getByText('第一次用，授权文件从哪里来？').closest('details'),
+    ).toHaveAttribute('open');
+    expect(screen.getByLabelText('导入授权')).toHaveValue('');
+    expect(mocks.importLicense).not.toHaveBeenCalled();
     const input = screen.getByLabelText('选择授权文件');
     fireEvent.change(input, {
       target: {

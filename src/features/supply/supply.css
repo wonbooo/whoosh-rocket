@@ -1,0 +1,374 @@
+.sp-desk,
+.sp-stack,
+.sp-data .wo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.sp-nav,
+.sp-strip,
+.sp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sp-nav {
+  border-bottom: 1px solid hsl(var(--border));
+  padding-bottom: 10px;
+}
+.sp-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 13px;
+}
+.sp-nav a:hover,
+.sp-nav a[aria-current='page'] {
+  color: var(--wo-mark);
+  background: var(--wo-faint);
+  font-weight: 600;
+}
+.sp-strip {
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--wo-mark);
+}
+.sp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 14px;
+}
+.sp-module,
+.sp-highlight,
+.sp-detail,
+.sp-data {
+  background: var(--wo-panel);
+  border-radius: 14px;
+  border: 1px solid hsl(var(--border));
+  padding: 16px 18px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sp-module {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  position: relative;
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 0.18s,
+    background 0.18s;
+}
+.sp-module svg {
+  color: var(--wo-mark);
+}
+.sp-module .sp-arrow {
+  position: absolute;
+  right: 16px;
+  top: 18px;
+}
+.sp-desk h3 {
+  font-weight: 650;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.sp-desk p {
+  font-size: 13px;
+  line-height: 1.8;
+  opacity: 0.85;
+}
+.sp-module:hover,
+.sp-module:focus-visible {
+  background: var(--wo-faint);
+  border-color: var(--wo-mark);
+}
+.sp-highlight {
+  background: color-mix(in srgb, var(--wo-mark) 6%, var(--wo-panel));
+  border-color: color-mix(in srgb, var(--wo-mark) 28%, transparent);
+}
+.sp-desk summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 2px 0;
+}
+.sp-desk details[open] > summary {
+  color: var(--wo-mark);
+  margin-bottom: 10px;
+}
+.sp-desk
+  :is(.wo-row, .wo-filter, .wo-table, .sp-detail, .sp-data)
+  + :is(.wo-row, .wo-filter, .wo-table, .sp-detail, .sp-data, .mg-stats) {
+  margin-top: 12px;
+}
+.sp-desk .wo-row,
+.sp-desk .wo-filter {
+  align-items: end;
+}
+.sp-desk .wo-btn[aria-pressed='true'] {
+  color: var(--wo-mark);
+  border-color: var(--wo-mark);
+  background: var(--wo-faint);
+}
+.sp-desk input {
+  accent-color: var(--wo-mark);
+}
+.sp-desk .wo-table td {
+  max-width: 450px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sp-desk .wo-table .wo-btn {
+  white-space: nowrap;
+}
+.sp-desk input[type='checkbox'] {
+  margin-right: 5px;
+}
+.sp-desk :is(button, a, input, select):focus-visible {
+  outline: 2px solid var(--wo-mark);
+  outline-offset: 2px;
+}
+@media (max-width: 700px) {
+  .sp-module,
+  .sp-data,
+  .sp-detail {
+    padding: 12px;
+  }
+  .sp-nav a {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .sp-nav {
+    flex-wrap: nowrap;
+    overflow: auto;
+    white-space: nowrap;
+  }
+}
+.sp-bars {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+}
+.sp-bars > div {
+  display: grid;
+  grid-template-columns: 85px minmax(100px, 1fr) 95px;
+  gap: 12px;
+  font-size: 13px;
+  align-items: center;
+}
+.sp-bars > div > div {
+  height: 14px;
+  background: var(--wo-faint);
+  position: relative;
+  border-radius: 4px;
+}
+.sp-bars i {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 3px;
+}
+.sp-bars b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sp-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  margin: 15px 0;
+}
+.sp-calendar b {
+  text-align: center;
+  font-weight: 500;
+}
+.sp-calendar button {
+  border: 1px solid hsl(var(--border));
+  border-radius: 9px;
+  min-height: 58px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  overflow: hidden;
+}
+.sp-calendar button:disabled {
+  opacity: 0.32;
+}
+.sp-calendar button[aria-pressed='true'] {
+  border-color: var(--wo-mark);
+  background: var(--wo-faint);
+}
+.sp-calendar button span {
+  font-size: 11px;
+  color: var(--wo-mark);
+  line-height: 1.5;
+}
+.sp-timeline {
+  margin: 18px 0 0 12px;
+  padding-left: 22px;
+  border-left: 2px solid var(--wo-mark);
+}
+.sp-timeline a {
+  display: grid;
+  grid-template-columns: 105px repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  position: relative;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sp-timeline a:before {
+  content: '';
+  position: absolute;
+  left: -28px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--wo-mark);
+}
+.sp-timeline time,
+.sp-timeline small {
+  opacity: 0.74;
+}
+.sp-paper-box {
+  overflow: auto;
+  padding: 14px;
+  background: #dce3ee;
+  margin-top: 12px;
+}
+.sp-paper {
+  color: #192938;
+  background: white;
+  margin: 0 auto;
+  width: 794px;
+  padding: 34px;
+  min-height: 1080px;
+  font-family: Arial, 'Noto Sans SC', sans-serif;
+}
+.sp-paper h2 {
+  font-size: 24px;
+  text-align: center;
+  line-height: 2.2;
+  font-weight: 600;
+}
+.sp-paper p {
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+.sp-paper table {
+  margin: 18px 0;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.sp-paper :is(th, td) {
+  border: 1px solid #96a7bf;
+  padding: 7px;
+  overflow-wrap: anywhere;
+}
+.sp-paper th {
+  background: #ebf1fb;
+}
+.sp-paper img {
+  max-height: 68px;
+  object-fit: contain;
+  float: right;
+}
+@media print {
+  body:has(.sp-paper) * {
+    visibility: hidden;
+  }
+  body:has(.sp-paper) .sp-paper,
+  body:has(.sp-paper) .sp-paper * {
+    visibility: visible;
+  }
+  .sp-paper {
+    position: absolute;
+    inset: 0 auto auto 0;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: auto;
+  }
+  .sp-paper-box {
+    overflow: visible;
+  }
+  .sp-paper tr {
+    break-inside: avoid;
+  }
+}
+
+.sp-focus {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid hsl(var(--border));
+  padding-block: 14px;
+  gap: 4px;
+}
+.sp-focus a {
+  display: grid;
+  gap: 4px;
+  padding: 4px 16px;
+  border-inline-start: 1px solid hsl(var(--border));
+  color: inherit;
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.sp-focus a:first-child {
+  border: 0;
+}
+.sp-focus a:hover,
+.sp-focus a:focus-visible {
+  color: var(--wo-mark);
+}
+.sp-focus a div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.sp-focus svg,
+.sp-focus strong {
+  color: var(--wo-mark);
+}
+.sp-focus strong {
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.sp-focus small {
+  font-size: 12px;
+  opacity: 0.8;
+}
+.sp-highlight a {
+  margin-top: 9px;
+}
+@media (max-width: 1040px) {
+  .sp-focus {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 14px;
+  }
+  .sp-focus a:nth-child(3) {
+    border: 0;
+  }
+}
+@media (max-width: 620px) {
+  .sp-focus a {
+    padding: 4px 10px;
+  }
+  .sp-focus a small {
+    overflow-wrap: anywhere;
+  }
+}

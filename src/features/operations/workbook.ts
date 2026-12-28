@@ -1,3 +1,4 @@
+import type { ExcelColumn, ExcelFormat } from '@/lib/excelLayout';
 import { excelSerialToYmd } from '@/lib/businessDate';
 import { sheetRange } from '@/lib/excel';
 import { MAX_FILE_BYTES } from '@/lib/excelLimits';
@@ -38,6 +39,17 @@ const intFields: Column[] = [
   'bay',
   'level',
 ];
+const movementKinds = ['入库', '退回入库', '消耗', '其他出库'];
+const purchaseStages = [
+  '采购申请',
+  '采购订单',
+  '收料通知',
+  '采购入库',
+  '采购退料',
+];
+const approvalStates = ['已审核', '待核对', '已作废'];
+const offerKinds = ['报价', '合同'];
+
 export function normalizeRow(
   t: TableId,
   raw: Partial<Record<Column, unknown>>,
@@ -98,17 +110,9 @@ export function normalizeRow(
     if (!(row.amount! > 0)) throw new Error('成交金额应为正数');
     row.price = row.amount! / row.qty!;
   }
-  if (
-    t === 'moves' &&
-    !['入库', '退回入库', '消耗', '其他出库'].includes(row.kind!)
-  )
+  if (t === 'moves' && !movementKinds.includes(row.kind!))
     throw new Error('无法识别流水类型');
-  if (
-    t === 'steps' &&
-    !['采购申请', '采购订单', '收料通知', '采购入库', '采购退料'].includes(
-      row.stage!,
-    )
-  )
+  if (t === 'steps' && !purchaseStages.includes(row.stage!))
     throw new Error('请核对采购环节');
   if (t === 'payables' || t === 'payments') row.stage = spec.title;
   if (row.status)
@@ -116,11 +120,11 @@ export function normalizeRow(
       ({ C: '已审核', A: '待核对', B: '待核对' } as Record<string, string>)[
         row.status
       ] ?? row.status;
-  if (row.status && !['已审核', '待核对', '已作废'].includes(row.status))
+  if (row.status && !approvalStates.includes(row.status))
     throw new Error('请核对审核或作废状态');
   if (
     t === 'offers' &&
-    (!['报价', '合同'].includes(row.kind!) || row.due! < row.date)
+    (!offerKinds.includes(row.kind!) || row.due! < row.date)
   )
     throw new Error('请核对基准类型及有效期');
   if (
@@ -151,10 +155,46 @@ export function validateTable(t: TableId, rows: Row[]) {
   }
   return rows;
 }
-export function tableSheet(t: TableId, rows: Row[] = []): Sheet {
+function fieldFormat(key: Column): ExcelFormat {
+  if (dates.has(key)) return 'date';
+  if (!numeric.has(key)) return 'text';
+  if (intFields.includes(key)) return 'integer';
+  if (key === 'cost' || key === 'price') return 'price';
+  if (key === 'amount' || key === 'balance') return 'amount';
+  return 'quantity';
+}
+
+function fieldOptions(t: TableId): Partial<Record<Column, ExcelColumn>> {
+  return {
+    kind: { choices: t === 'moves' ? movementKinds : offerKinds },
+    stage: { choices: purchaseStages },
+    status: { choices: approvalStates },
+    parent: {
+      choices:
+        t === 'payments'
+          ? ['应付分录']
+          : t === 'payables'
+            ? ['采购入库', '采购订单']
+            : purchaseStages,
+      hint: '有来源时，请一起填写来源环节、来源单据内码和来源分录内码。',
+    },
+    priority: { hint: '同一天有不同方向的流水时，按发生顺序填整数。' },
+  };
+}
+
+export function tableSheet(t: TableId, rows: Row[] = [], input = false): Sheet {
   const columns = fields[t].columns;
+  const options = fieldOptions(t);
   return {
     name: fields[t].title,
+    role: input ? 'input' : undefined,
+    columns: columns.map((key) => ({
+      format: fieldFormat(key),
+      ...(input && {
+        required: fields[t].required.includes(key),
+        ...options[key],
+      }),
+    })),
     rows: [
       columns.map((k) => columnName(t, k)),
       ...rows.map((r) => columns.map((k) => r[k])),
@@ -172,12 +212,15 @@ export function sourceSheets(
   return [
     {
       name: '填表说明',
+      role: 'guide',
+      inputs: { B2: { format: 'date' } },
+      columns: [{ width: 19 }, { width: 54 }, { width: 54 }],
       rows: [
         ['工作表', '说明', '必填列'],
         [
           '核对基准日',
           data?.day ?? '',
-          '可填 YYYY-MM-DD。留空时按导入日，库存以快照日为准。',
+          '深蓝列必填。黄色格留空时按导入日，库存按快照日。',
         ],
         ...tabs.map((t) => [
           fields[t].title,
@@ -200,7 +243,7 @@ export function sourceSheets(
         ],
       ],
     },
-    ...tabs.map((t) => tableSheet(t, data?.tables[t] ?? [])),
+    ...tabs.map((t) => tableSheet(t, data?.tables[t] ?? [], true)),
   ];
 }
 

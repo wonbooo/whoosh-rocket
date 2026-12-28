@@ -47,15 +47,18 @@ describe('页面使用引导与图表选择', () => {
       </MemoryRouter>,
     );
     const guide = screen.getByLabelText('分步引导');
-    expect(guide).toHaveTextContent('第 1 / 4 步');
+    expect(guide).toHaveTextContent('带入业务数据');
+    expect(guide).toHaveTextContent('双轴对比');
+    expect(guide).toHaveTextContent('第 1 / 5 步');
     fireEvent.keyDown(document.body, { key: 'ArrowRight' });
-    expect(guide).toHaveTextContent('第 2 / 4 步');
+    expect(guide).toHaveTextContent('选一个业务问题');
+    expect(guide).toHaveTextContent('第 2 / 5 步');
     fireEvent.keyDown(screen.getByLabelText('试填字段'), { key: 'ArrowRight' });
-    expect(guide).toHaveTextContent('第 2 / 4 步');
+    expect(guide).toHaveTextContent('第 2 / 5 步');
     fireEvent.keyDown(screen.getByRole('button', { name: '上一步' }), {
       key: 'ArrowLeft',
     });
-    expect(guide).toHaveTextContent('第 1 / 4 步');
+    expect(guide).toHaveTextContent('第 1 / 5 步');
     const modal = document.createElement('div');
     modal.setAttribute('role', 'dialog');
     container.append(modal);

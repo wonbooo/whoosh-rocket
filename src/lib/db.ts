@@ -8,7 +8,17 @@ export interface DbEntry {
 
 export type Replacement = { expected: string | null; value: string };
 
+export type RecordChange = {
+  namespace: string;
+  key: string;
+  expected: string | null;
+  value: string | null;
+};
+export type NamespaceCheck = { namespace: string; keys: string[] };
 export const db = {
+  commit(changes: RecordChange[], checks: NamespaceCheck[]): Promise<boolean> {
+    return invoke('db_commit_records', { changes, checks });
+  },
   isAvailable: isTauriRuntime,
 
   restoreOffice(

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { unpackOrder } from '../procurement/storage';
+import { ticketSchema, validTicket } from '../procurement/ticket';
 import { normalizeArrivalDate } from '@/lib/businessDate';
 import { groupKey, orderDate } from './types';
 import type { OrderBatch } from './batches';
@@ -39,7 +41,14 @@ const schema = z
   .object({
     id: required,
     scope: required,
-    kind: z.enum(['packaging', 'subcontract', 'aftersale']),
+    kind: z.enum([
+      'packaging',
+      'subcontract',
+      'aftersale',
+      'purchase',
+      'request',
+    ]),
+    center: ticketSchema.optional(),
     operator: text,
     createdAt: text.datetime(),
     documentDate: text.regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -59,12 +68,22 @@ const schema = z
           .object({
             id: required,
             stage: z.enum(['new', 'created', 'submitted', 'audited', 'pushed']),
-            status,
+            status: z.union([status, z.literal('replanned')]),
+            replan: z
+              .object({
+                id: z.string().uuid(),
+                at: text.datetime(),
+                actor: required,
+                reason: required.max(2048),
+              })
+              .strict()
+              .optional(),
             action,
             lines: z.array(line).min(1),
             bills: z.array(bill).max(1),
             candidates: z.array(bill).optional(),
             targetBills: z.array(required).optional(),
+            entries: z.array(required).optional(),
             verified: z.boolean().optional(),
             message: text,
             attempts: z.array(
@@ -72,6 +91,7 @@ const schema = z
                 .object({
                   id: required,
                   at: text.datetime(),
+                  finishedAt: text.datetime().optional(),
                   action,
                   result: status,
                   message: text.optional(),
@@ -90,16 +110,21 @@ export function decodeBatch(raw: string) {
   const invalid = () => {
     throw new Error('批次记录不完整或版本不支持');
   };
-  const batch: OrderBatch = JSON.parse(raw);
+  const batch: OrderBatch = JSON.parse(unpackOrder(raw));
   if (!schema.safeParse(batch).success) invalid();
   normalizeArrivalDate(batch.documentDate);
+  if (!validTicket(batch)) invalid();
   const groups = new Set<string>();
   const sources = new Set<number>();
   const ids = new Set<string>();
   for (const item of batch.items) {
     const key = groupKey(item.lines[0]);
     if (
-      groups.has(key) ||
+      (!batch.center && groups.has(key)) ||
+      (batch.center && item.verified && !item.entries) ||
+      (item.entries &&
+        (item.entries.length !== item.lines.length ||
+          new Set(item.entries).size !== item.lines.length)) ||
       ids.has(item.id) ||
       item.lines.some((v) => groupKey(v) !== key)
     )
@@ -109,6 +134,8 @@ export function decodeBatch(raw: string) {
     const fresh = item.stage === 'new';
     if (
       fresh !== (item.bills.length === 0) ||
+      (item.status === 'replanned') !== !!item.replan ||
+      (!!item.replan && (!fresh || !batch.center || item.candidates?.length)) ||
       (fresh &&
         (item.verified ||
           item.action !== 'create' ||
@@ -135,7 +162,8 @@ export function decodeBatch(raw: string) {
       'keeper' in row !== (batch.kind === 'packaging') ||
       'planFinishDate' in row !== (batch.kind === 'subcontract') ||
       'materialName' in row !== (batch.kind === 'subcontract') ||
-      'arrivalDate' in row !== (batch.kind === 'aftersale')
+      'arrivalDate' in row !==
+        ['aftersale', 'purchase', 'request'].includes(batch.kind)
     )
       invalid();
     if (normalizeArrivalDate(orderDate(row)) !== orderDate(row)) invalid();

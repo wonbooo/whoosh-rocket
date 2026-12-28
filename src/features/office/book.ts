@@ -1,3 +1,4 @@
+import { managedFields } from '../management/records';
 import { z } from 'zod';
 import { create } from 'zustand';
 import {
@@ -62,6 +63,7 @@ const dictionary = z
   .refine((v) => !['__proto__', 'constructor', 'prototype'].includes(v));
 const record = <T extends z.ZodTypeAny>(s: T) => z.record(dictionary, s);
 export const officeSchema = z.object({
+  ...managedFields,
   version: z.literal(1),
   tickets: z.array(ticketSchema).max(20000),
   alarms: record(alarm),
@@ -86,7 +88,9 @@ export const officeSchema = z.object({
       alerts: z.boolean(),
     })
     .optional(),
-  schedule: z.array(z.enum(['日报', '周报', '月报'])),
+  schedule: z.array(
+    z.enum(['日报', '周报', '月报', '经营日报', '经营周报', '经营月报']),
+  ),
 });
 export type Office = z.infer<typeof officeSchema>;
 export function emptyOffice(): Office {

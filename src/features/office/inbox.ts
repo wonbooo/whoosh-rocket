@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { applyAlarms } from '../management/cases';
 import { businessDay } from '@/lib/businessDate';
 import { connectionKey, useKingdeeStore } from '@/store/useKingdeeStore';
 import { isTauriRuntime } from '@/apis/kingdee/transport';
@@ -26,6 +27,7 @@ import {
   updateOffice,
   message,
 } from './book';
+import { nextContact } from './follow';
 export type Alarm = {
   id: string;
   source: Subject | 'task';
@@ -78,7 +80,7 @@ export function taskEvents(tickets: Ticket[], today: string) {
     if (t.status === '已完成') continue;
     const event = {
       id: 'task-' + t.id,
-      day: t.next || t.promise || t.due,
+      day: nextContact(t),
       title: t.title,
       kind: t.bill ? '采购跟单' : '个人待办',
       link: t.bill ? '/work/follow' : '/work/todos',
@@ -398,6 +400,16 @@ export async function refreshInbox(localOnly = false) {
       }
     }
     if (!ctl.signal.aborted) {
+      if (!localOnly && book.autoCase && next.alerts.length) {
+        try {
+          await updateOffice((d) => {
+            applyAlarms(d, next.alerts, today);
+          });
+        } catch {
+          next.errors.push('自动分派未完成，请在异常处理中心检查本机记录。');
+        }
+      }
+      if (ctl.signal.aborted) return;
       next.at = Date.now();
       useInbox.setState(next, true);
     }

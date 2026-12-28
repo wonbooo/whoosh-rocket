@@ -1,0 +1,213 @@
+.learn-helper {
+  position: fixed;
+  z-index: 48;
+  pointer-events: auto;
+  bottom: 16px;
+  right: 16px;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font-size: 0.87rem;
+  line-height: 1.65;
+  background: var(--buzz-void);
+  color: var(--buzz-white);
+  border: 1px solid color-mix(in srgb, var(--wo-mark) 36%, var(--wo-line));
+  box-shadow:
+    0 8px 44px #132c3c28,
+    0 1px 5px #0001;
+  border-radius: 18px;
+  padding: 13px 17px;
+}
+.learn-helper:is(.top-right, .top-left) {
+  top: 74px;
+  bottom: auto;
+}
+.learn-helper:is(.bottom-left, .top-left) {
+  left: 16px;
+  right: auto;
+}
+.learn-helper.small {
+  padding: 0;
+  width: auto;
+  border: 0;
+  border-radius: 11px;
+}
+.learn-bar,
+.learn-index,
+.learn-nav,
+.learn-helper-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.learn-bar {
+  gap: 3px;
+  color: var(--wo-mark);
+}
+.learn-bar strong {
+  font-size: 0.87rem;
+  margin: 0 auto 0 5px;
+  font-weight: 640;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.learn-bar button {
+  padding: 7px;
+  border-radius: 8px;
+  color: var(--wo-muted);
+}
+.learn-bar button:hover,
+.learn-modes button:hover {
+  color: var(--wo-mark);
+  background: var(--wo-faint);
+}
+.learn-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: var(--wo-fill);
+  border-radius: 11px;
+  padding: 4px;
+  margin: 8px 0 14px;
+}
+.learn-modes button {
+  padding: 5px;
+  border-radius: 8px;
+  font-weight: 560;
+  color: var(--wo-muted);
+}
+.learn-modes button[aria-pressed='true'] {
+  background: var(--wo-panel);
+  color: var(--wo-mark);
+  box-shadow: 0 1px 4px #172d4521;
+}
+.learn-index {
+  font-size: 0.77rem;
+  color: var(--wo-muted);
+  gap: 12px;
+}
+.learn-index > div {
+  flex: 1;
+  display: flex;
+  gap: 4px;
+}
+.learn-index i {
+  height: 4px;
+  background: var(--wo-line);
+  border-radius: 6px;
+  flex: 1;
+}
+.learn-index i.seen {
+  background: var(--wo-mark);
+}
+.learn-copy h2 {
+  font-size: 1.07rem;
+  line-height: 1.45;
+  font-weight: 640;
+  margin: 12px 0 7px;
+}
+.learn-copy p {
+  font-size: 0.9rem;
+  line-height: 1.8;
+}
+.learn-copy small {
+  display: block;
+  background: var(--wo-fill);
+  border-radius: 7px;
+  padding: 5px 8px;
+  margin-top: 8px;
+  color: var(--wo-muted);
+  font-size: 0.81rem;
+}
+.learn-nav {
+  justify-content: flex-end;
+  margin: 16px 0 12px;
+}
+.learn-nav span {
+  font-size: 0.78rem;
+  color: var(--wo-muted);
+  margin-right: auto;
+}
+.learn-helper-foot {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--wo-line);
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.learn-helper .learn-link {
+  font-size: 0.8rem;
+}
+.learn-pocket .learn-chips {
+  margin: 10px 0;
+}
+.learn-pocket .learn-chips button {
+  padding: 3px 10px;
+  font-size: 0.8rem;
+}
+.learn-pocket-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(43dvh, 365px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.learn-pocket-results:focus-visible {
+  outline: 2px solid var(--wo-mark);
+  outline-offset: 3px;
+}
+.learn-pocket .learn-term,
+.learn-pocket .learn-problem summary {
+  padding: 12px;
+}
+.learn-pocket .learn-problem > div {
+  padding: 0 12px 12px;
+}
+.learn-pocket .learn-problem .learn-link {
+  margin-top: 8px;
+}
+@media (max-width: 760px) {
+  .learn-helper {
+    max-height: min(66dvh, calc(100dvh - 100px));
+    padding: 10px 13px;
+    bottom: 72px;
+  }
+  .learn-helper.small {
+    padding: 0;
+  }
+  .learn-modes {
+    margin: 6px 0 9px;
+  }
+  .learn-nav,
+  .learn-helper-foot {
+    margin: 9px 0 0;
+  }
+  .learn-nav span {
+    display: none;
+  }
+  .learn-bar button {
+    padding: 9px;
+  }
+  .learn-copy h2 {
+    margin: 7px 0 4px;
+  }
+  .learn-copy p {
+    line-height: 1.65;
+  }
+  .learn-pocket-results {
+    max-height: max(125px, 25dvh);
+  }
+}
+@media (max-height: 530px) {
+  .learn-helper {
+    top: 70px;
+    bottom: auto;
+    max-height: calc(100dvh - 82px);
+  }
+}

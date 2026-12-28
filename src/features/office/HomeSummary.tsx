@@ -1,3 +1,4 @@
+import RoleHome from '../management/RoleHome';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -15,6 +16,7 @@ import { useBusinessDay } from '@/lib/useBusinessDay';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 import { useAnalysisStore } from '../analysis/store';
 import { useOffice } from './book';
+import { dueTicket } from './follow';
 import { useEvents } from './useEvents';
 import { marks, refreshInbox } from './inbox';
 import { Card, Notice } from './Common';
@@ -37,18 +39,16 @@ export default function HomeSummary({ pending }: { pending: number }) {
   const current = !!at && !localOnly && !errors.length;
   const due = calendar.filter((e) => e.day === day);
   const fresh = alerts.filter((a) => marks(a, book) === '新提醒');
-  const todo = book.tickets.filter(
-    (t) => t.status !== '已完成' && (t.next || t.due) <= day,
-  );
+  const todo = book.tickets.filter((t) => dueTicket(t, day));
   const stats = [
     [
       '今日应到',
       current ? due.filter((e) => e.kind === '计划到货').length : '—',
       '行',
-      '/work/insight/arrivals',
+      '/work/insight/arrivals?due=' + day,
     ],
-    ['待跟进', todo.length, '项', '/work/follow'],
-    ['待核实批次组', online ? pending : '—', '组', '/batches'],
+    ['待跟进', todo.length, '项', '/work/todos?view=due'],
+    ['待核实批次组', online ? pending : '—', '组', '/batches?review=1'],
     ['未读预警', online ? fresh.length : '—', '条', '/work/alerts'],
   ] as const;
   return (
@@ -104,6 +104,7 @@ export default function HomeSummary({ pending }: { pending: number }) {
           </Link>
         ))}
       </div>
+      <RoleHome day={day} />
       <div className="wo-pair">
         <Card
           title="今日日程"

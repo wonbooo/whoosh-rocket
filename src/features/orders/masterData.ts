@@ -1,3 +1,4 @@
+import { freshReads } from '@/apis/kingdee/readPool';
 import { kingdeeApi } from '@/apis/kingdee/api';
 import { assertGeneration, useKingdeeStore } from '@/store/useKingdeeStore';
 import type { OrderLine } from './types';
@@ -14,6 +15,7 @@ export async function checkMasters(
   const { generation, sessionId, orgId } = useKingdeeStore.getState();
   if (!sessionId || !orgId || !Number.isSafeInteger(orgId))
     throw new Error('请先连接金蝶并确认当前组织');
+  signal = freshReads(signal ?? new AbortController().signal);
   const result: MasterCheck = { issues: [], unverified: [], checked: 0 };
   const sources = [
     ['BD_Supplier', 'supplier', '供应商'],

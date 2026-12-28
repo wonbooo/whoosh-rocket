@@ -15,7 +15,8 @@ import {
   fmt,
   type DataSet,
 } from '../insights/lines';
-import { rangeFor, addMonths, move, iso } from '../insights/dates';
+import { rangeFor } from '../insights/dates';
+import { integer, questionSubject, withQuestionPeriod } from './inquiryPeriod';
 export const examples = [
   '明天哪些供应商需要到货？',
   '采购逾期还没收料的有哪些？',
@@ -36,36 +37,6 @@ export const examples = [
   '本月到期的应收款',
   '委外领料进度',
 ];
-const rules: [RegExp, Subject][] = [
-  [/应收|收款计划|回款/, 'receivable'],
-  [/效期|保质期|批次.*到期|临期|过期库存/, 'expiry'],
-  [/包材.*入库|包材申请/, 'packages'],
-  [/采购申请|请购|申请.*转单/, 'requests'],
-  [/收料通知|实收.*入库|收料滞留/, 'receipts'],
-  [/(委外|外协|加工商).*领料|领料.*(进度|委外)/, 'feeding'],
-  [/应付|未核销|付款计划/, 'payable'],
-  [/委外|外协|加工商/, 'subcontract'],
-  [/销售|客户交付|待发货|发货缺口/, 'sales'],
-  [/低库存|在库|库存|补货|可用量/, 'stock'],
-  [/批次|分单|下单失败|操作耗时/, 'batches'],
-  [/售后|客诉|赔付|索赔/, 'claims'],
-  [/退料|采购退货|退货复发/, 'returns'],
-  [/涨价|价格|价差|降价|成本变化|涨幅/, 'prices'],
-  [/入库差|收料.*入库|待入库|入库.*收料/, 'variance'],
-  [/来料|合格|检验|质量|不良/, 'quality'],
-  [/支出|采购额|采购金额|集中度|单一供方|采购占比|花了|花费/, 'spend'],
-  [/到货|交期|待收|逾期|催货|催单|收料|送货/, 'arrivals'],
-];
-function integer(input: string) {
-  const digits = '零一二三四五六七八九';
-  if (/^\d+$/.test(input)) return Number(input);
-  if (input === '两') return 2;
-  if (input.includes('十')) {
-    const [t, u] = input.split('十');
-    return (t ? digits.indexOf(t) : 1) * 10 + (u ? digits.indexOf(u) : 0);
-  }
-  return digits.indexOf(input);
-}
 export function validatePlan(o: InsightSettings, today: string) {
   const parsed = insightSchema.parse(o);
   if (
@@ -99,73 +70,10 @@ export function planQuestion(raw: string, today: string) {
     )
   )
     throw new Error('仅支持只读问数，试试下方示例或手动选择分析主题');
-  const subject = rules.find(([regex]) =>
-    regex.test(q.replace(/[“"「][^”"」]+[”"」]/g, '')),
-  )?.[1];
+  const subject = questionSubject(q);
   if (!subject)
     throw new Error('暂时无法判断要查询的数据，请选择分析主题或参考下方示例');
-  const o = defaultSettings(subject),
-    future = catalog[subject].cadence === 'future';
-  const days = q.match(
-    /(?:近|最近|过去|未来|接下来)([\d零一二三四五六七八九十两]+)[天日]/,
-  );
-  const months = q.match(/(?:近|最近|过去)([\d一二三四五六七八九十两]+)个?月/);
-  const month = today.slice(0, 7) + '-01',
-    week = rangeFor({ id: 'spend', period: 'week' }, today).from;
-  const between = (start: string, end: string) =>
-    Object.assign(o, { period: 'custom', start, end });
-  const dates = [
-    ...q.matchAll(/(20\d\d)[年/-](\d{1,2})[月/-](\d{1,2})日?/g),
-  ].map(([, y, m, d]) => iso([y, m, d].join('-')));
-  if (subject !== 'stock') {
-    if (dates.length) between(dates[0], dates[1] ?? dates[0]);
-    else if (days) {
-      const n = integer(days[1]);
-      if (n < 1 || n > 365) throw new Error('天数请设置为 1 至 365');
-      if (/未来|接下来/.test(days[0])) {
-        if (!future) throw new Error('该主题使用历史记录，不能预测未来数据');
-        o.days = n;
-        o.basis = 'pending';
-      } else between(move(today, 1 - n), today);
-    } else if (months) {
-      const n = integer(months[1]);
-      if (n < 1 || n > 36) throw new Error('月数请设置为 1 至 36');
-      between(addMonths(month, 1 - n), today);
-    } else if (/明天|明日/.test(q)) {
-      if (future) Object.assign(o, { days: 1, basis: 'pending', offset: 1 });
-      else between(move(today, 1), move(today, 1));
-    } else if (/昨天|昨日/.test(q)) between(move(today, -1), move(today, -1));
-    else if (/今天|今日/.test(q)) {
-      if (future) Object.assign(o, { days: 1, basis: 'pending' });
-      else o.period = 'today';
-    } else if (/下周/.test(q)) between(move(week, 7), move(week, 13));
-    else if (/上周/.test(q)) between(move(week, -7), move(week, -1));
-    else if (/近半年|近半年来|过去半年/.test(q))
-      between(addMonths(month, -5), today);
-    else if (/上个?月/.test(q)) between(addMonths(month, -1), move(month, -1));
-    else if (/下个?月/.test(q))
-      between(addMonths(month, 1), move(addMonths(month, 2), -1));
-    else if (/本周|这周/.test(q)) {
-      if (future) between(week, move(week, 6));
-      else o.period = 'week';
-    } else if (/本月|这个月/.test(q)) {
-      if (future) between(month, move(addMonths(month, 1), -1));
-      else o.period = 'month';
-    } else if (/本季/.test(q)) {
-      const start = rangeFor({ id: 'spend', period: 'quarter' }, today).from;
-      if (future) between(start, move(addMonths(start, 3), -1));
-      else o.period = 'quarter';
-    } else if (/今年|本年/.test(q)) {
-      if (future)
-        between(today.slice(0, 4) + '-01-01', today.slice(0, 4) + '-12-31');
-      else o.period = 'year';
-    }
-    if (future && /逾期|已超期|已过期|过期库存/.test(q)) {
-      if (o.period === 'custom' && o.end && o.end >= today)
-        o.end = move(today, -1);
-      else if (o.period !== 'custom') o.basis = 'overdue';
-    }
-  }
+  const o = withQuestionPeriod(defaultSettings(subject), raw, today);
   const percent = q.match(/(\d+(?:\.\d+)?)[%％]/);
   if (percent && ['prices', 'quality', 'spend'].includes(subject))
     o.threshold = Number(percent[1]);
@@ -217,7 +125,11 @@ export function parseSuggestion(raw: string, question: string, today: string) {
   if ([result.text, result.buyer].some((v) => v && !question.includes(v)))
     throw new Error('模型建议包含问题之外的筛选值，已拒绝');
   return validatePlan(
-    { ...defaultSettings(result.id), ...result, scope: 'current' },
+    withQuestionPeriod(
+      { ...defaultSettings(result.id), ...result, scope: 'current' },
+      question,
+      today,
+    ),
     today,
   );
 }

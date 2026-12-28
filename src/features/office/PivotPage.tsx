@@ -219,7 +219,7 @@ export function PivotDisplay({
     rows: [grid.headers, ...items],
   });
   return (
-    <section className="wo-stack" ref={area}>
+    <section className="wo-stack" ref={area} data-guide="pivot-display">
       <Card
         title={title}
         sub={
@@ -453,7 +453,17 @@ export default function PivotPage({
   }, [dashboard?.pivot, allLive]);
   const grid = merged?.grid;
   const view = (
-    <div className="wo-stack">
+    <div
+      className="wo-stack"
+      data-help-screen={
+        !a && !dashboard && o.left.kind !== 'scenario'
+          ? 'pivot-start'
+          : grid && content?.matrix
+            ? 'pivot-result'
+            : 'pivot-fields'
+      }
+      data-help-detail={minimized ? 'minimized' : 'full'}
+    >
       <div className="wo-row spread">
         <div className="wo-row">
           {!dashboard && (
@@ -543,7 +553,7 @@ export default function PivotPage({
       )}
       {(!minimized || !grid || !content?.matrix) && (
         <>
-          <div className="wo-grid">
+          <div className="wo-grid" data-guide="pivot-source">
             <Source
               side="left"
               grid={a}
@@ -608,7 +618,11 @@ export default function PivotPage({
             )}
           </div>
           {o.right && a && b && <JoinKeys a={a} b={b} o={o} edit={edit} />}
-          {grid && <PivotControls grid={grid} o={o} edit={edit} />}
+          {grid && (
+            <div className="wo-stack" data-guide="pivot-controls">
+              <PivotControls grid={grid} o={o} edit={edit} />
+            </div>
+          )}
         </>
       )}
       {merged?.joined && (

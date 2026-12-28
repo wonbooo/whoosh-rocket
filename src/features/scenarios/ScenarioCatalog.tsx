@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import type { Scenario } from './definition';
+import { sources } from './sources';
 import { FlowList } from './FlowGuide';
 import { workflows } from './flows';
 import {
@@ -14,7 +16,14 @@ import {
 } from 'lucide-react';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 import { Page, Card, Notice, SearchBox, Table } from '../office/Common';
-import { editOffice, toggle, useOffice, message } from '../office/book';
+import {
+  editOffice,
+  updateOffice,
+  type Office,
+  toggle,
+  useOffice,
+  message,
+} from '../office/book';
 import {
   businessForms,
   checkForm,
@@ -37,36 +46,83 @@ const names: Record<Status, string> = {
 };
 function CoverageTable() {
   const online = useKingdeeStore((s) => !!s.sessionId && !!s.orgId);
-  const [results, setResults] = useState<Record<string, Coverage>>({}),
-    [progress, show] = useState(''),
+  const access = useOffice((s) => s.book.availability);
+  type Snapshot = Coverage & { when: string };
+  const previous = useMemo(() => {
+    const result: Record<string, Snapshot> = {};
+    for (const item of access ?? []) {
+      const spec = businessForms.find((s) => s.form === item.form);
+      if (!item.state || !spec) continue;
+      const blocked = new Set(item.blocked);
+      result[item.form] = {
+        state: item.state,
+        when: item.when,
+        issues: spec.scenes
+          .filter((s) => blocked.has(s.id))
+          .map((s) => ({ name: s.name, reason: '重新核对可查看字段详情' })),
+      };
+    }
+    return result;
+  }, [access]);
+  const [recent, setResults] = useState<Record<string, Snapshot>>({}),
+    [progress, show] = useState<{
+      label: string;
+      done: number;
+      total: number;
+    }>(),
     [filter, choose] = useState<Status>('all'),
     [search, setSearch] = useState(''),
     [error, fail] = useState('');
+  const results = { ...previous, ...recent };
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   function stop() {
     controller.current?.abort();
     controller.current = null;
-    show('');
+    show(undefined);
   }
   async function check(items: FormSummary[]) {
     if (controller.current) return;
     const c = new AbortController();
+    const generation = useKingdeeStore.getState().generation;
+    const changes: NonNullable<Office['availability']> = [];
     controller.current = c;
     fail('');
-    setResults((previous) =>
-      Object.fromEntries(
-        Object.entries(previous).filter(
-          ([k]) => !items.some((item) => item.form === k),
-        ),
-      ),
-    );
     try {
       for (const [i, spec] of items.entries()) {
-        show(i + 1 + ' / ' + items.length + ' · ' + spec.label);
+        show({
+          label:
+            '正在核对 ' + (i + 1) + ' / ' + items.length + ' · ' + spec.label,
+          done: i,
+          total: items.length,
+        });
         const value = await checkForm(spec, c.signal);
         if (c.signal.aborted) return;
-        setResults((previous) => ({ ...previous, [spec.form]: value }));
+        const when = new Date().toISOString();
+        setResults((prev) => ({ ...prev, [spec.form]: { ...value, when } }));
+        changes.push({
+          form: spec.form,
+          state: value.state,
+          when,
+          readable: value.state === 'sample' || value.state === 'empty',
+          blocked: spec.scenes
+            .filter((s) => value.issues.some((x) => x.name === s.name))
+            .map((s) => s.id),
+        });
+      }
+      if (changes.length && !c.signal.aborted) {
+        show({
+          label: '正在保存本批覆盖状态',
+          done: items.length,
+          total: items.length,
+        });
+        const touched = new Set(changes.map((c) => c.form));
+        await updateOffice((b) => {
+          b.availability = [
+            ...changes.slice().reverse(),
+            ...(b.availability ?? []).filter((s) => !touched.has(s.form)),
+          ];
+        }, generation);
       }
     } catch (e) {
       if (!c.signal.aborted) fail(message(e));
@@ -93,11 +149,19 @@ function CoverageTable() {
   return (
     <Card
       title="当前组织的表单覆盖"
-      sub="手动核对每张表的字段结构，最多读取一行组织内码。这里只检查可见性，不保存业务记录。"
+      sub="手动核对每张表的字段结构，最多读取一行组织内码。完成本批后更新可读筛选。仅保存覆盖状态，不保存业务记录。"
       action={
         <div className="wo-row">
           {progress ? (
-            <button className="wo-btn" onClick={stop}>
+            <button
+              className="wo-btn"
+              disabled={progress.done === progress.total}
+              onClick={() => {
+                stop();
+                setResults({});
+                fail('已停止，本批结果未保存，筛选沿用上次完整检查。');
+              }}
+            >
               <Square size={13} />
               停止核对
             </button>
@@ -135,11 +199,11 @@ function CoverageTable() {
         </div>
         {progress && (
           <div role="status">
-            正在核对 {progress}
+            {progress.label}
             <progress
               className="sc-progress"
-              value={Object.keys(results).length}
-              max={businessForms.length}
+              value={progress.done}
+              max={progress.total}
             />
           </div>
         )}
@@ -178,11 +242,17 @@ function CoverageTable() {
                 <span className="wo-badge">
                   {names[result?.state ?? 'idle']}
                 </span>
+                {result && (
+                  <div className="wo-sub">
+                    {recent[item.form] ? '本次' : '上次'} ·{' '}
+                    {new Date(result.when).toLocaleString()}
+                  </div>
+                )}
                 {result?.issues.length ? (
                   <details className="mt-1">
                     <summary>字段待核 · {result.issues.length}</summary>
-                    {result.issues.map((x) => (
-                      <div key={x.name} className="wo-sub">
+                    {result.issues.map((x, i) => (
+                      <div key={x.name + '-' + i} className="wo-sub">
                         {x.name} · {x.reason}
                       </div>
                     ))}
@@ -230,12 +300,26 @@ export default function ScenarioCatalog() {
           : 'browse',
     );
   const saved = useOffice((s) => s.book.templates);
+  const access = useOffice((s) => s.book.availability),
+    available = useOffice((s) =>
+      Boolean(s.book.availableOnly && s.book.availability?.length),
+    );
+  const coverage = useMemo(
+    () => new Map(access?.map((item) => [item.form, item])),
+    [access],
+  );
+  const readable = (scene: Scenario) =>
+    scene.sources.every((id) => {
+      const found = coverage.get(sources[id].form);
+      return found?.readable && !found.blocked.includes(scene.id);
+    });
   const needle = query.toLowerCase().trim();
   const visible = businessSections
     .map((s) => ({
       ...s,
       scenes: s.scenes.filter(
         (x) =>
+          (!available || readable(x)) &&
           (!favorites || saved.includes(x.id)) &&
           (!needle || searchable(x).includes(needle)),
       ),
@@ -288,6 +372,20 @@ export default function ScenarioCatalog() {
         </div>
         {mode === 'browse' && (
           <div className="wo-row">
+            {!!access?.length && (
+              <button
+                className="wo-btn"
+                aria-pressed={!!available}
+                onClick={() =>
+                  editOffice((b) => {
+                    b.availableOnly = !b.availableOnly;
+                  })
+                }
+              >
+                {available ? '显示全部' : '仅已核对可读'} · {coverage.size}/
+                {businessForms.length} 表已查
+              </button>
+            )}
             <SearchBox
               value={query}
               onChange={setQuery}
@@ -311,7 +409,11 @@ export default function ScenarioCatalog() {
       {mode === 'browse' && (
         <>
           <p className="wo-sub">
-            从具体业务进入，先看示例，再查询当前组织。点选分组可追到来源明细，常用场景可保存为看板。
+            {available && access?.length
+              ? '仅显示所有来源均通过可读检查的场景。最近检查于 ' +
+                new Date(access[0].when).toLocaleString() +
+                '，权限或配置变化后请重新检查。'
+              : '从具体业务进入，先看示例，再查询当前组织。点选分组可追到来源明细，常用场景可保存为看板。'}
           </p>
           <div className="sc-list">
             {visible.map(({ id, title, scenes }) => (
@@ -319,7 +421,7 @@ export default function ScenarioCatalog() {
                 <h2>
                   <Link
                     to={
-                      needle || favorites
+                      needle || favorites || available
                         ? scenarioPath(scenes[0])
                         : sectionPath(id)
                     }

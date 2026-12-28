@@ -27,6 +27,25 @@ export const useErpAccess = create<{
   error: string;
 }>(() => ({ locked: false, busy: false, error: '' }));
 
+export async function accountProtection(
+  server: string,
+  account: string,
+  enabled?: boolean,
+) {
+  if (!server || !account.trim()) throw new Error('请先选择账套');
+  if (isTauriRuntime())
+    return invoke<boolean>('kingdee_default_read_only', {
+      server,
+      account,
+      enabled: enabled ?? null,
+    });
+  const key =
+    'whoosh:read-only:' +
+    JSON.stringify([server, account.trim().toLowerCase()]);
+  if (enabled === true) localStorage.setItem(key, '1');
+  else if (enabled === false) localStorage.removeItem(key);
+  return localStorage.getItem(key) === '1';
+}
 export function requireWriteAccess() {
   const state = useErpAccess.getState();
   if (state.busy || state.error)
@@ -38,7 +57,7 @@ export function useWriteBlocked() {
   return useErpAccess((s) => s.locked || s.busy || !!s.error);
 }
 
-// 只影响当前进程，不写入账套设置或备份。切换账号后继续保护。
+// 本次运行的保护与默认登录偏好分开。没有偏好的新账号不会自动解除当前保护。
 export async function changeErpAccess(enabled?: boolean) {
   const state = useErpAccess.getState();
   if (state.busy) return;

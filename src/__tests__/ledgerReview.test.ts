@@ -169,6 +169,12 @@ describe('账套抽查的业务口径', () => {
     expect(events('stock', trial).alerts).toEqual([]);
     expect(
       events('stock', prepareRows('stock', [{ ...a, available: 8 }])).alerts,
+    ).toHaveLength(0);
+    expect(
+      events(
+        'stock',
+        prepareRows('stock', [{ ...a, stockState: '正常', available: 8 }]),
+      ).alerts,
     ).toHaveLength(1);
     expect(
       prepareRows(

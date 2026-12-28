@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { connectionKey, useKingdeeStore } from '@/store/useKingdeeStore';
 import { useState, useMemo } from 'react';
 import { CircleDashed, CircleCheck, TriangleAlert } from 'lucide-react';
 import { Card, Notice, Table } from '../office/Common';
@@ -114,6 +116,7 @@ function Trail({
   bill: string;
   data: Book;
 }) {
+  const scope = useKingdeeStore(connectionKey);
   const { list, connected, reconciliation, missing } = report;
   const [selected, choose] = useState(1);
   const current = list[selected],
@@ -126,7 +129,18 @@ function Trail({
     <Report
       title={'采购全链路 · ' + bill}
       data={data}
-      action={<Task data={data} title={'复核采购链路 ' + bill} />}
+      action={
+        <div className="wo-row">
+          <Link
+            to="/work/matching"
+            state={data.source === '金蝶' ? { scope, bill } : undefined}
+            className="wo-btn sm"
+          >
+            采购全流程对账
+          </Link>
+          <Task data={data} title={'复核采购链路 ' + bill} />
+        </div>
+      }
       sheets={() => exportChain(report)}
       settings={[
         ['采购订单', bill],

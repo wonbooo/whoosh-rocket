@@ -1,3 +1,4 @@
+import { packOrder, unpackOrder } from '../procurement/storage';
 import { decodeBatch } from './batchValidation';
 import { registerPendingWork } from '@/lib/usePendingWork';
 import { businessDay } from '@/lib/businessDate';
@@ -18,12 +19,13 @@ import {
   groupLines,
   type OrderLine,
   type OrderImport,
-  type OrderKind,
+  type BatchKind,
 } from './types';
 
 export type Action = 'create' | BillAction;
 export type Stage = 'new' | 'created' | 'submitted' | 'audited' | 'pushed';
-export type Status = 'ready' | 'sending' | 'failed' | 'unknown' | 'done';
+export type Status =
+  'ready' | 'sending' | 'failed' | 'unknown' | 'done' | 'replanned';
 export interface BatchItem {
   id: string;
   lines: OrderLine[];
@@ -37,16 +39,20 @@ export interface BatchItem {
   attempts: {
     id: string;
     at: string;
+    finishedAt?: string;
     action: Action;
     result: Status;
     message?: string;
   }[];
   targetBills?: string[];
+  entries?: string[];
+  replan?: { id: string; at: string; actor: string; reason: string };
 }
 export interface OrderBatch {
+  center?: import('../procurement/ticket').Ticket;
   id: string;
   scope: string;
-  kind: OrderKind;
+  kind: BatchKind;
   operator: string;
   createdAt: string;
   documentDate: string;
@@ -72,6 +78,26 @@ export const actionLabels: Record<Action, string> = {
   push: '下推',
 };
 
+export const statusText = (item: BatchItem) => {
+  switch (item.status) {
+    case 'replanned':
+      return '已转新草稿';
+    case 'ready':
+      return '未发送';
+    case 'unknown':
+      return actionLabels[item.action] + '结果待核实';
+    case 'sending':
+      return actionLabels[item.action] + '中';
+    case 'failed':
+      return actionLabels[item.action] + '失败';
+    case 'done':
+      return (
+        stageLabels[item.stage] +
+        (item.verified || item.stage === 'pushed' ? '' : ' · 待回读')
+      );
+  }
+};
+
 const subscribers = new Set<() => void>();
 let revision = 0;
 const subscribe = (notify: () => void) => {
@@ -80,6 +106,9 @@ const subscribe = (notify: () => void) => {
     subscribers.delete(notify);
   };
 };
+export function refreshBatchHistory() {
+  notify();
+}
 function notify() {
   revision++;
   subscribers.forEach((f) => f());
@@ -163,12 +192,18 @@ export async function persistBatch(
     throw new Error('此文件已创建批次，请打开批次记录');
   if (
     previous &&
-    current !== JSON.stringify(previous) &&
+    (!current || unpackOrder(current) !== JSON.stringify(previous)) &&
     JSON.stringify(recover(current, true)) !== JSON.stringify(previous)
   )
     throw new Error('批次已更新，请刷新后核对');
+  const serialized = JSON.stringify(batch);
   if (
-    !(await replaceIfCurrent(record, batch.id, current, JSON.stringify(batch)))
+    !(await replaceIfCurrent(
+      record,
+      batch.id,
+      current,
+      batch.center ? packOrder(serialized) : serialized,
+    ))
   )
     throw new Error('批次存在更新，请重新核对');
   notify();
@@ -191,7 +226,7 @@ function recover(value: string | null, interrupted = false): OrderBatch | null {
 // 页面刷新只重解码内容变化的批次。切换身份即弃用旧缓存，避免重复解析整份历史。
 const decoded = new Map<
   string,
-  { raw: string; busy: boolean; batch: OrderBatch }
+  { raw: string; busy: boolean; batch: OrderBatch; cost: number }
 >();
 let lastScope = '';
 let cachedSize = 0;
@@ -217,7 +252,7 @@ export function readBatchHistory(): { batches: OrderBatch[]; error?: string } {
     }
     if (entry) {
       decoded.delete(key);
-      cachedSize -= entry.raw.length;
+      cachedSize -= entry.cost;
     }
     try {
       const batch = recover(raw);
@@ -225,9 +260,12 @@ export function readBatchHistory(): { batches: OrderBatch[]; error?: string } {
         damaged++;
         continue;
       }
-      if (cachedSize + raw.length <= 16_000_000) {
-        decoded.set(key, { raw, busy, batch });
-        cachedSize += raw.length;
+      const cost = raw.startsWith('order-z1:')
+        ? Number(raw.split(':', 2)[1])
+        : raw.length;
+      if (cachedSize + cost <= 16_000_000) {
+        decoded.set(key, { raw, busy, batch, cost });
+        cachedSize += cost;
       }
       batches.push(batch);
     } catch {
@@ -247,6 +285,7 @@ export function listBatches() {
   if (history.error) throw new Error(history.error);
   return history.batches;
 }
+const emptyBatches: OrderBatch[] = [];
 export function useBatches() {
   const identity = useKingdeeStore(identityKey);
   const version = useSyncExternalStore(subscribe, () => revision);
@@ -276,10 +315,15 @@ export function useBatches() {
   }, [identity, version]);
   return state?.identity === identity
     ? { ...state, ready: true }
-    : { batches: [], ready: !identity, error: undefined };
+    : { batches: emptyBatches, ready: !identity, error: undefined };
 }
-export function canRun(kind: OrderKind, item: BatchItem, action: Action) {
-  if (item.status === 'sending' || item.status === 'unknown') return false;
+export function canRun(kind: BatchKind, item: BatchItem, action: Action) {
+  if (
+    item.status === 'sending' ||
+    item.status === 'unknown' ||
+    item.status === 'replanned'
+  )
+    return false;
   if (item.status === 'failed' && item.action !== action) return false;
   if (action === 'create')
     return (
@@ -293,6 +337,15 @@ export function canRun(kind: OrderKind, item: BatchItem, action: Action) {
   return kind === 'subcontract' && item.stage === 'audited';
 }
 
+export function verifiedItem(i: BatchItem) {
+  return (
+    !!i.verified &&
+    i.stage !== 'new' &&
+    i.bills.length === 1 &&
+    i.status !== 'sending' &&
+    i.status !== 'unknown'
+  );
+}
 export function pendingVerification(item: BatchItem) {
   return (
     item.status === 'unknown' ||

@@ -51,7 +51,7 @@ export function OfficeStatus({
     return (
       <Notice tone="info">
         离线模式 ·
-        可使用本地工具、预览模板。临时记录在连接、切换账号或退出后清除。
+        可使用本地工具、预览模板。临时记录在刷新页面、连接、切换账号或退出后清除。
       </Notice>
     );
   return null;
@@ -90,7 +90,9 @@ export function Card({
   children,
   className = '',
   anchor,
+  guide,
 }: {
+  guide?: string;
   title?: string;
   sub?: ReactNode;
   action?: ReactNode;
@@ -101,6 +103,7 @@ export function Card({
   return (
     <section
       ref={anchor}
+      data-guide={guide}
       tabIndex={anchor ? -1 : undefined}
       className={'wo-card ' + className}
     >

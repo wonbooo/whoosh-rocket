@@ -595,7 +595,12 @@ export function DashboardView({
     <LinkCharts.Provider
       value={editing ? {} : { link: linked, set: setLinked }}
     >
-      <div ref={area} className="flex flex-col gap-4">
+      <div
+        ref={area}
+        className="flex flex-col gap-4"
+        data-help-screen={editing ? 'board-edit' : 'board-view'}
+        data-help-detail={dashboard.widgets.length ? 'with-cards' : 'blank'}
+      >
         {decision.dialog}
         {!editing && linked && (
           <div className="wo-row">

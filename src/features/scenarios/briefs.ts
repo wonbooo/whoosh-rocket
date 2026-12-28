@@ -3,7 +3,7 @@ import type { Sheet } from '../office/files';
 import { sceneById } from './registry';
 import { detailKeys, labelOf } from './settings';
 import type { Scenario } from './definition';
-import { gridOf, rangeText } from './output';
+import { gridOf, originStatus, rangeText } from './output';
 import type { Run } from './run';
 import { aggregate, display, partitionOf } from './aggregate';
 
@@ -47,6 +47,7 @@ export function packsFor(mode: BriefMode) {
 export interface BriefItem {
   scene: Scenario;
   run: Run;
+  failure?: string;
 }
 export function briefItem(
   scene: Scenario,
@@ -63,7 +64,8 @@ export function briefItem(
   });
   return { scene, run: { ...run, rows } };
 }
-export function summarizeBrief({ scene, run }: BriefItem) {
+export function summarizeBrief({ scene, run, failure }: BriefItem) {
+  const status = failure || originStatus(scene, run).note;
   const parts = new Map<string, Run['rows']>();
   for (const r of run.rows) {
     const name = partitionOf(scene.metric, r);
@@ -83,7 +85,19 @@ export function summarizeBrief({ scene, run }: BriefItem) {
       metric:
         scene.metric.label + (scene.metric.kind === 'rate' ? '（%）' : ''),
       ...stats,
-      formatted: display(stats.value, scene.metric),
+      status:
+        status ||
+        (!stats.rows
+          ? '筛选后无匹配行'
+          : stats.skipped
+            ? '有未参与计算的行'
+            : '已读取'),
+      rows: failure ? null : stats.rows,
+      docs: failure ? null : stats.docs,
+      attention: failure ? null : stats.attention,
+      skipped: failure ? null : stats.skipped,
+      value: status ? null : stats.value,
+      formatted: status ? '—' : display(stats.value, scene.metric),
     };
   });
 }
@@ -120,6 +134,7 @@ export function briefSheets(
         '记录数',
         '关注行数',
         '未计入指标',
+        '来源情况',
       ],
       ...items
         .flatMap(summarizeBrief)
@@ -133,17 +148,22 @@ export function briefSheets(
           x.rows,
           x.attention,
           x.skipped,
+          x.status,
         ]),
     ],
   };
   return [
     summary,
-    ...items.map(({ scene, run }) => {
+    ...items.map(({ scene, run, failure }) => {
       const g = gridOf(scene, run.rows);
       return {
         name: scene.name,
         headerRow: 2,
-        rows: [[scene.purpose], g.headers, ...g.rows],
+        rows: [
+          [scene.purpose, failure || originStatus(scene, run).note],
+          g.headers,
+          ...g.rows,
+        ],
       };
     }),
   ];

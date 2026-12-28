@@ -1,6 +1,7 @@
 import { useWriteBlocked } from '@/apis/kingdee/access';
 import { useDecision } from '@/components/shared/useDecision';
-import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   actionLabels,
@@ -8,6 +9,7 @@ import {
   canRun,
   pendingVerification,
   stageLabels,
+  statusText,
   type Action,
   type BatchItem,
   type OrderBatch,
@@ -15,26 +17,10 @@ import {
 import { executeBatch, resolveItem, viewOriginal } from './operations';
 import { RangePager } from '@/components/shared/RangePager';
 import { BatchLines } from './BatchLines';
-import { orderLabels, quantityText } from './types';
+import { batchLabels, quantityText } from './types';
 import { checkMasters } from './masterData';
 
-const statusText = (item: BatchItem) => {
-  switch (item.status) {
-    case 'ready':
-      return '未发送';
-    case 'unknown':
-      return actionLabels[item.action] + '结果待核实';
-    case 'sending':
-      return actionLabels[item.action] + '中';
-    case 'failed':
-      return actionLabels[item.action] + '失败';
-    case 'done':
-      return (
-        stageLabels[item.stage] +
-        (item.verified || item.stage === 'pushed' ? '' : ' · 待回读')
-      );
-  }
-};
+const TicketDetails = lazy(() => import('../procurement/TicketDetails'));
 
 export function BatchDetails({
   batch,
@@ -46,6 +32,7 @@ export function BatchDetails({
   const decision = useDecision();
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState('');
+  const [expanded, expand] = useState(false);
   const [checking, setChecking] = useState(false);
   const busy = batchBusy(batch.id) || checking;
   const writeBlocked = useWriteBlocked();
@@ -109,7 +96,9 @@ export function BatchDetails({
       const lines = batch.items
         .filter((i) => targets.has(i.id))
         .flatMap((i) => i.lines);
-      const data = await checkMasters(lines);
+      const data = batch.center
+        ? { issues: [], unverified: [] }
+        : await checkMasters(lines);
       if (data.issues.length) throw new Error(data.issues.join('，'));
       if (
         !(await decision.confirm(
@@ -120,7 +109,11 @@ export function BatchDetails({
               batch.operator +
               ' · 原业务日 ' +
               batch.documentDate,
-            batch.kind === 'aftersale' ? '估价和含税单价使用默认值 0.01' : '',
+            batch.center
+              ? '将按冻结快照重新检查资料、在途、价格及审批。'
+              : batch.kind === 'aftersale'
+                ? '估价和含税单价使用默认值 0.01'
+                : '',
             ...data.unverified,
             '请确认已核对金蝶原单、组织、仓库和数量。',
           ].join('\n'),
@@ -191,7 +184,7 @@ export function BatchDetails({
       {decision.dialog}
       <header>
         <p className="font-semibold">
-          {orderLabels[batch.kind].form} · {batch.filename}
+          {batchLabels[batch.kind].form} · {batch.filename}
         </p>
         <p className="mt-1 break-all text-xs text-muted-foreground">
           {batch.sheet} · {batch.operator} · 业务日 {batch.documentDate} ·{' '}
@@ -202,7 +195,14 @@ export function BatchDetails({
         role="status"
         className="flex flex-wrap gap-4 rounded-lg bg-muted/60 p-3"
       >
-        <span>原表 {batch.sourceRows} 行</span>
+        {batch.center ? (
+          <span>
+            原始需求 {batch.center.draft.rows.length} 行 · 分单后{' '}
+            {batch.sourceRows} 行
+          </span>
+        ) : (
+          <span>原表 {batch.sourceRows} 行</span>
+        )}
         <span>排除 {batch.excluded.length} 行</span>
         <span>
           已创建 {batch.items.filter((i) => i.bills.length).length} 组
@@ -217,6 +217,38 @@ export function BatchDetails({
         )}
         {busy && <b>正在处理，离开页面不会撤销已发送的操作。</b>}
       </div>
+      {batch.center && (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              size="sm"
+              variant="outline"
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => expand(!expanded)}
+            >
+              {expanded ? '收起批次快照' : '查看快照与价格'}
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              版本 {batch.center.draft.rev} ·{' '}
+              {batch.center.approval ? '已关联主管复核' : '无需团队复核'}
+            </span>
+            {pending.length > 0 && !busy && (
+              <Link
+                className="text-xs underline"
+                to="/orders?center=exceptions"
+              >
+                前往异常处理
+              </Link>
+            )}
+          </div>
+          {expanded && (
+            <Suspense fallback={<p>正在读取快照…</p>}>
+              <TicketDetails batch={batch} />
+            </Suspense>
+          )}
+        </>
+      )}
       {error && (
         <p className="text-destructive" role="alert">
           {error}
@@ -354,10 +386,13 @@ export function BatchDetails({
                         <summary className="cursor-pointer">操作记录</summary>
                         {item.attempts.map((a) => (
                           <p key={a.id} className="break-all">
+                            <span className="select-all">尝试编号 {a.id}</span>
+                            {' · '}
                             {new Date(a.at).toLocaleString()} ·{' '}
                             {actionLabels[a.action]} ·{' '}
                             {
                               {
+                                replanned: '已转新草稿',
                                 ready: '未发送',
                                 sending: '处理中',
                                 failed: '失败',
@@ -383,26 +418,28 @@ export function BatchDetails({
                           {item.status === 'ready' ? '继续创建' : '重试本组'}
                         </Button>
                       )}
-                      {item.status === 'failed' && item.action === 'create' && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          onClick={async () => {
-                            const warehouse = await decision.prompt(
-                              '输入本组全部明细的新仓库编码，变更将记入本批次',
-                              '修正仓库',
-                              item.lines[0]?.warehouse,
-                            );
-                            if (warehouse)
-                              void handle(() =>
-                                resolveItem(batch, item.id, { warehouse }),
+                      {!batch.center &&
+                        item.status === 'failed' &&
+                        item.action === 'create' && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={async () => {
+                              const warehouse = await decision.prompt(
+                                '输入本组全部明细的新仓库编码，变更将记入本批次',
+                                '修正仓库',
+                                item.lines[0]?.warehouse,
                               );
-                          }}
-                        >
-                          修正仓库
-                        </Button>
-                      )}
+                              if (warehouse)
+                                void handle(() =>
+                                  resolveItem(batch, item.id, { warehouse }),
+                                );
+                            }}
+                          >
+                            修正仓库
+                          </Button>
+                        )}
                       {item.status === 'unknown' && item.action === 'push' && (
                         <Button
                           size="sm"

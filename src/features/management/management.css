@@ -1,0 +1,220 @@
+.mg-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+}
+.mg-stat {
+  background: var(--wo-panel);
+  border: 1px solid hsl(var(--border));
+  padding: 14px 16px;
+  border-radius: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mg-stat strong {
+  font-size: clamp(19px, 2vw, 25px);
+  font-weight: 600;
+  line-height: 1.8;
+  letter-spacing: -0.02em;
+  color: var(--wo-mark);
+  font-variant-numeric: tabular-nums;
+}
+.mg-fields {
+  display: grid;
+  gap: 12px;
+  align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(min(184px, 100%), 1fr));
+}
+.mg-fields .wo-field,
+.mg-fields label {
+  width: 100%;
+  min-width: 0;
+}
+.mg-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.mg-tabs .wo-btn:not([aria-pressed='true']) {
+  background: transparent;
+  border-color: transparent;
+  color: inherit;
+}
+.mg-tabs .wo-btn[aria-pressed='true'] {
+  box-shadow: inset 0 -2px 0 var(--wo-mark);
+}
+.mg-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  color: var(--wo-mark);
+  font-weight: 500;
+}
+.mg-jump:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mg-upload {
+  position: relative;
+  cursor: pointer;
+}
+.mg-upload[aria-disabled='true'] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.mg-upload:focus-within,
+.mg-fields summary:focus-visible {
+  outline: 2px solid var(--wo-mark);
+  outline-offset: 2px;
+}
+.mg-fold {
+  border-top: 1px solid hsl(var(--border));
+  padding: 12px 0 0;
+  font-size: 13px;
+}
+.mg-fold > summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.mg-fold[open] > summary {
+  margin-bottom: 14px;
+}
+.mg-panel {
+  padding: 14px;
+  background: color-mix(in srgb, var(--wo-mark) 5%, var(--wo-panel));
+  border: 1px solid color-mix(in srgb, var(--wo-mark) 20%, transparent);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.mg-evidence {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+  font-size: 13px;
+}
+.mg-fine {
+  font-size: 12px;
+  color: var(--wo-mark);
+}
+.mg-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mg-dot:before {
+  content: '';
+  height: 7px;
+  width: 7px;
+  border-radius: 100%;
+  background: currentColor;
+}
+.mg-cardgrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+}
+.mg-route {
+  border-radius: 12px;
+  border: 1px solid hsl(var(--border));
+  display: flex;
+  align-items: center;
+  padding: 14px;
+  gap: 12px;
+  background: var(--wo-panel);
+  font-size: 13px;
+  text-align: left;
+}
+.mg-route:hover {
+  border-color: var(--wo-mark);
+}
+.mg-route > svg {
+  color: var(--wo-mark);
+  flex-shrink: 0;
+}
+.mg-route small {
+  display: block;
+  opacity: 0.75;
+  margin-top: 4px;
+  font-weight: 400;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.mg-route strong {
+  font-weight: 600;
+}
+.mg-fieldset {
+  display: contents;
+}
+.mg-fieldset .wo-field:disabled {
+  opacity: 0.72;
+}
+.mg-progress {
+  accent-color: var(--wo-mark);
+  width: min(320px, 100%);
+  height: 8px;
+}
+.mg-log {
+  position: relative;
+  margin-left: 6px;
+  padding: 0 0 18px 22px;
+  border-left: 1px solid hsl(var(--border));
+}
+.mg-log:before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: -5px;
+  border-radius: 50%;
+  width: 9px;
+  height: 9px;
+  background: var(--wo-mark);
+}
+.mg-log:last-of-type {
+  padding-bottom: 0;
+  border-color: transparent;
+}
+.mg-log small {
+  font-size: 12px;
+  opacity: 0.72;
+}
+.mg-log p {
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 5px;
+}
+@media (max-width: 640px) {
+  .mg-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mg-stat {
+    padding: 10px;
+  }
+  .mg-fields {
+    grid-template-columns: 1fr;
+  }
+  .mg-tabs {
+    gap: 4px;
+  }
+}
+
+.mg-plot {
+  height: clamp(16rem, 38vh, 30rem);
+  min-width: 0;
+  margin-top: 8px;
+}
+.mg-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(390px, 100%), 1fr));
+  gap: 24px;
+}
+.mg-comparison > * {
+  min-width: 0;
+}
+.mg-jump[aria-pressed='true'] {
+  font-weight: 700;
+  text-decoration: underline;
+}

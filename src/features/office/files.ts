@@ -1,12 +1,9 @@
 import { saveFile } from '@/lib/saveFile';
+import { excelTask, estimateSize } from '@/lib/excelTask';
 import { assertGeneration, useKingdeeStore } from '@/store/useKingdeeStore';
-export type Cell = string | number | boolean | undefined | null;
-export type Sheet = {
-  name: string;
-  rows: Cell[][];
-  /** Excel 表头行号，从 1 起。默认第 1 行，说明页可用 null 关闭筛选。 */
-  headerRow?: number | null;
-};
+import type { Sheet } from '@/lib/excelLayout';
+export type { Sheet, Cell } from '@/lib/excelLayout';
+
 export function cleanName(name: string) {
   return (
     name
@@ -23,72 +20,32 @@ export function download(
   assertGeneration(expected);
   return saveFile(name, data, () => assertGeneration(expected));
 }
-function columnWidth(value: Cell, header: boolean) {
-  // 留出单元格边距及筛选箭头的位置。避免对长备注扫描整个字符串。
-  let width = header ? 6 : 3;
-  for (const ch of String(value ?? '')) {
-    width += ch.charCodeAt(0) > 255 ? 2 : 1;
-    if (width >= 60) return 60;
-  }
-  return width;
-}
-export async function excelBytes(sheets: Sheet[]) {
-  const x = await import('xlsx'),
-    book = x.utils.book_new();
-  if (!sheets.length) throw new Error('没有可导出的工作表');
-  for (const block of sheets) {
-    if (block.rows.length > 1048576)
-      throw new Error('结果过大，请按月拆分导出');
-    const ws = x.utils.aoa_to_sheet(block.rows);
-    if (ws['!ref']) {
-      const range = x.utils.decode_range(ws['!ref']);
-      const index = block.headerRow === null ? -1 : (block.headerRow ?? 1) - 1;
-      const header = block.rows[index];
-      // 场景报表会在表格前加说明。列数取实际范围，列宽只采样前 60 行。
-      const widths = Array<number>(range.e.c + 1).fill(14);
-      const sample = block.rows.slice(0, 60);
-      if (header && index >= sample.length) sample.push(header);
-      for (const row of sample) {
-        row.forEach((cell, col) => {
-          if (col < widths.length)
-            widths[col] = Math.max(
-              widths[col],
-              columnWidth(cell, row === header),
-            );
-        });
-      }
-      ws['!cols'] = widths.map((wch) => ({ wch }));
-      if (header?.length === widths.length && range.e.r > index) {
-        ws['!autofilter'] = {
-          ref: x.utils.encode_range({
-            s: { r: index, c: 0 },
-            e: range.e,
-          }),
-        };
-      }
-    }
-    x.utils.book_append_sheet(
-      book,
-      ws,
-      cleanName(block.name).replace(/[[\]]/g, '_').slice(0, 30),
-      true,
-    );
-  }
-  return x.write(book, {
-    bookType: 'xlsx',
-    type: 'array',
-    compression: true,
-  }) as ArrayBuffer;
+export async function excelBytes(
+  sheets: Sheet[],
+  signal?: AbortSignal,
+  progress?: (percent: number) => void,
+) {
+  return excelTask(
+    sheets.map((sheet) => ({
+      ...sheet,
+      name: cleanName(sheet.name).replace(/[[\]]/g, '_').slice(0, 30),
+    })),
+    signal,
+    progress,
+  );
 }
 export async function saveSheets(title: string, sheets: Sheet[]) {
   const s = useKingdeeStore.getState().generation;
-  const bytes = await excelBytes(sheets);
-  return download(
+  return saveFile(
     cleanName(title) + '.xlsx',
-    new Blob([bytes], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    }),
-    s,
+    async (signal, progress) => {
+      const bytes = await excelBytes(sheets, signal, progress);
+      return new Blob([bytes], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+    },
+    () => assertGeneration(s),
+    estimateSize(sheets),
   );
 }
 export function textFile(filename: string, text: string, type = 'text/plain') {

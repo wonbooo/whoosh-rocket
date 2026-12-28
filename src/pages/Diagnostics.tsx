@@ -156,7 +156,9 @@ function Support() {
         </p>
       </section>
       <section className="space-y-3 rounded-xl border p-5">
-        <h2 className="font-semibold">近期错误</h2>
+        <h2 data-guide="diagnostic-errors" className="font-semibold">
+          近期错误
+        </h2>
         <p className="text-xs text-muted-foreground">
           仅保留本次连接最近 40 条分类记录。切换身份或关闭应用后清空。
         </p>

@@ -16,6 +16,26 @@ const pickingLabel: Record<string, string> = {
   '4': '超额领料',
 };
 
+export function stockConstraint(
+  qty?: number,
+  locked?: number,
+  available?: number,
+  state?: string,
+) {
+  if (qty != null && locked != null && locked > qty) return '预留超过账面';
+  if (
+    [qty, locked, available].some(
+      (v) => v != null && (!Number.isFinite(v) || v < 0),
+    )
+  )
+    return '库存或预留需核实';
+  if (
+    (available ?? 0) > 1e-7 &&
+    /^(冻结|待检|不合格|禁用|不可用|隔离|报废)/.test(state?.trim() ?? '')
+  )
+    return '限制状态下仍有可用量';
+  return '';
+}
 export function inventoryValues(row: Line) {
   const book =
     row.qty == null || row.reserved == null
@@ -30,7 +50,7 @@ export function inventoryValues(row: Line) {
       ? '缺少库存核对字段'
       : Math.abs(delta) > 1e-7
         ? '来源可用量与账面减预留不一致'
-        : '';
+        : stockConstraint(row.qty, row.reserved, row.available, row.stockState);
   return { book: book == null ? undefined : clean(book), delta, issue };
 }
 
@@ -55,7 +75,11 @@ export function stockGroup(
   ).join('、');
   const unreliable = rows.some((r) => !!inventoryCheck(r));
   const base = estimate
-    ? qty == null || reserved == null
+    ? qty == null ||
+      reserved == null ||
+      rows.some(
+        (r) => !!stockConstraint(r.qty, r.reserved, r.available, r.stockState),
+      )
       ? undefined
       : clean(qty - reserved)
     : unreliable

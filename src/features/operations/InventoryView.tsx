@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { offerDraft, quickRestock } from '../procurement/sources';
 import { Card, Notice, SearchBox, Table } from '../office/Common';
 import type { Cell, Sheet } from '../office/files';
 import { fmt, group, match, sum } from '../insights/lines';
@@ -23,6 +25,7 @@ import {
   type StockPoint,
   pointLabel,
 } from './inventory';
+import Planning from '../management/PlanningPanel';
 import { tableSheet } from './workbook';
 
 const n = (x?: number) => fmt(x, 6);
@@ -683,6 +686,8 @@ export default function InventoryView({
   options: PlanOptions;
   apply: (v: PlanOptions) => void;
 }) {
+  const navigate = useNavigate();
+  const [chosen, choose] = useState<Set<string>>(new Set());
   const [error, warn] = useState('');
   const [q, search] = useState(''),
     [wh, warehouse] = useState(''),
@@ -712,6 +717,11 @@ export default function InventoryView({
           (oldest(b) ?? 0) - (oldest(a) ?? 0),
     );
   const selected = rows.find((g) => g.id === id) ?? rows[0];
+  const handoff = plan && data.source !== '示例';
+  const candidates = rows.filter(
+    (g) => !!g.plan.suggestion && !g.plan.issues.length,
+  );
+  const picked = candidates.filter((v) => chosen.has(v.id));
   const params: Cell[][] = plan
     ? [
         ['消耗天数', o.history],
@@ -831,12 +841,37 @@ export default function InventoryView({
                 onChange={setFilter}
                 choices={list.map(status)}
               />
+              {handoff && (
+                <>
+                  <button
+                    className="wo-btn sm"
+                    disabled={!candidates.length}
+                    onClick={() => choose(new Set(candidates.map((g) => g.id)))}
+                  >
+                    全选已核建议
+                  </button>
+                  <button
+                    className="wo-btn sm primary"
+                    disabled={!picked.length}
+                    onClick={() => {
+                      try {
+                        navigate(offerDraft(quickRestock(data, picked)));
+                      } catch (e) {
+                        warn((e as Error).message);
+                      }
+                    }}
+                  >
+                    所选 {picked.length} 组转草稿
+                  </button>
+                </>
+              )}
             </div>
             <Table
               key={JSON.stringify([q, wh, filter])}
               items={rows}
               size={8}
               columns={[
+                ...(handoff ? ['转草稿'] : []),
                 '物料 / 基本单位',
                 '仓库 / 货主',
                 '库存',
@@ -847,6 +882,25 @@ export default function InventoryView({
                 '追溯',
               ]}
               render={(g) => [
+                ...(handoff
+                  ? [
+                      <input
+                        type="checkbox"
+                        key={g.id}
+                        aria-label={
+                          '选择补货 ' + g.r.item + ' ' + g.r.warehouse
+                        }
+                        disabled={!g.plan.suggestion || !!g.plan.issues.length}
+                        checked={chosen.has(g.id)}
+                        onChange={(e) => {
+                          const next = new Set(chosen);
+                          if (e.target.checked) next.add(g.id);
+                          else next.delete(g.id);
+                          choose(next);
+                        }}
+                      />,
+                    ]
+                  : []),
                 <Dimension r={g.r} />,
                 g.r.warehouse + ' / ' + g.r.owner,
                 n(g.qty),
@@ -887,7 +941,7 @@ export default function InventoryView({
             />
           </Card>
           {selected && (
-            <div ref={proof}>
+            <div ref={proof} className="wo-stack">
               <ItemDetail
                 key={selected.id}
                 data={data}
@@ -895,6 +949,13 @@ export default function InventoryView({
                 plan={plan}
                 o={o}
               />
+              {plan && (
+                <Planning
+                  key={data.time + selected.id}
+                  data={data}
+                  g={selected}
+                />
+              )}
             </div>
           )}
         </Report>

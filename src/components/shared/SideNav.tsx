@@ -61,7 +61,7 @@ function Mode({ className }: { className: string }) {
   );
 }
 export function SideNav() {
-  const { pinned, hidden } = useOffice((s) => s.book);
+  const { pinned, hidden, simple } = useOffice((s) => s.book);
   const [active, open] = useState(false),
     [settings, manage] = useState(false);
   const [folded, fold] = useState<string[]>(() => {
@@ -82,14 +82,42 @@ export function SideNav() {
     window.addEventListener('keydown', hotkey);
     return () => window.removeEventListener('keydown', hotkey);
   }, []);
+  const simpleLinks = [
+    '/',
+    '/orders',
+    '/batches',
+    '/work/supply',
+    '/work/insight/stock',
+    '/work/price',
+    '/work/todos',
+    '/work/follow',
+    '/work/reports',
+    '/work/settings',
+    '/work/guide',
+  ];
   const visible = (item: RouteItem) =>
-    !hidden.includes(item.to) ||
     item.to === '/' ||
-    item.to === '/work/settings';
+    item.to === '/work/settings' ||
+    (!hidden.includes(item.to) &&
+      (!simple || simpleLinks.includes(item.to) || pinned.includes(item.to)));
+  const toggleMode = (
+    <button
+      className="wo-btn sm"
+      aria-pressed={!!simple}
+      onClick={() =>
+        editOffice((b) => {
+          b.simple = !b.simple;
+        })
+      }
+    >
+      {simple ? '切到专业模式' : '切到简洁模式'}
+    </button>
+  );
   const pins = navigation.filter((i) => pinned.includes(i.to) && visible(i));
   return (
     <>
       <nav
+        data-guide="nav"
         aria-label="主导航"
         className="buzz-chrome pointer-events-auto sticky top-16 hidden h-[calc(100vh-4rem)] w-[204px] shrink-0 flex-col gap-2 border-r px-3 py-3 lg:flex"
       >
@@ -105,6 +133,7 @@ export function SideNav() {
             {shortcuts.search}
           </kbd>
         </button>
+        {toggleMode}
         <div className="flex-1 overflow-y-auto pr-1 wo-scroll">
           {pins.length > 0 && (
             <div className="mb-2 border-b pb-2">
@@ -165,6 +194,7 @@ export function SideNav() {
         </div>
       </nav>
       <nav
+        data-guide="nav"
         aria-label="移动端主导航"
         className="buzz-chrome pointer-events-auto flex gap-2 overflow-x-auto px-4 py-2 lg:hidden"
       >
@@ -181,6 +211,7 @@ export function SideNav() {
         ].map((i) => (
           <Entry item={i} mobile key={i.to} />
         ))}
+        {toggleMode}
         <Mode className="ml-auto flex shrink-0 gap-1" />
         <button className="wo-btn sm" onClick={() => manage(true)}>
           自定义导航

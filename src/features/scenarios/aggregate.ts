@@ -96,6 +96,7 @@ export interface SliceOptions {
   measure: ScenarioSettings['measure'];
   only?: boolean;
   search?: string;
+  filters?: Record<string, string>;
   partition?: string;
   category?: string;
   source?: string;

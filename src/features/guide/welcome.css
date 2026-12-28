@@ -1,0 +1,78 @@
+.learn-welcome {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 18px 44px 18px 18px;
+  position: relative;
+  background: linear-gradient(114deg, var(--wo-faint), var(--wo-panel));
+  color: var(--buzz-white);
+  border: 1px solid color-mix(in srgb, var(--wo-mark) 23%, var(--wo-line));
+  border-radius: 14px;
+}
+.learn-intro {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+.learn-intro h2 {
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.learn-intro p {
+  font-size: 0.84rem;
+  line-height: 1.7;
+  margin-top: 4px;
+  color: var(--wo-muted);
+}
+.learn-insignia {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  background: var(--wo-panel);
+  color: var(--wo-mark);
+  border: 1px solid var(--wo-line);
+}
+.learn-welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.learn-dismiss {
+  position: absolute;
+  top: 9px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--wo-muted);
+  border-radius: 8px;
+}
+.learn-dismiss:hover {
+  background: var(--wo-fill);
+  color: var(--buzz-white);
+}
+@media (max-width: 630px) {
+  .learn-welcome {
+    padding: 14px;
+  }
+  .learn-intro {
+    padding-right: 24px;
+    flex-basis: 100%;
+  }
+  .learn-insignia {
+    display: none;
+  }
+  .learn-welcome-actions {
+    gap: 6px;
+  }
+  .learn-welcome-actions .wo-btn {
+    font-size: 0.79rem;
+    padding: 7px 9px;
+  }
+}

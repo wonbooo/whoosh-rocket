@@ -75,7 +75,14 @@ export default function OperationsPage({ op }: { op: Operation }) {
           period: Number(period),
           previous: Number(previous),
         };
-        const next = await liveBook(op, today, query, options, abort.signal);
+        const next = await liveBook(
+          op,
+          today,
+          query,
+          options,
+          abort.signal,
+          op === 'replenishment' || op === 'procurement',
+        );
         if (!abort.signal.aborted) {
           setStockOptions(planDefaults);
           setLoaded(options);

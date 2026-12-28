@@ -41,6 +41,7 @@ import {
   BookOpenCheck,
   LandPlot,
   FolderCheck,
+  Download,
   Tags,
   ShoppingBag,
   Truck,
@@ -58,6 +59,12 @@ import {
   Link2,
   LibraryBig,
   PanelsTopLeft,
+  ClipboardCheckIcon,
+  ListTree,
+  ListTodo,
+  ContactRound,
+  BadgeDollarSign,
+  UsersRound,
   type LucideIcon,
 } from 'lucide-react';
 import { sections, sectionPath, type Section } from '../scenarios/sections';
@@ -73,8 +80,10 @@ export const groups: { name: string; links: RouteItem[] }[] = [
   {
     name: '采购管理',
     links: [
-      item('/orders', '下单', ClipboardList),
+      item('/orders', '下单中心', ClipboardList),
+      item('/work/supply', '供应与履约', LandPlot),
       item('/batches', '批次记录', Files),
+      item('/work/recovery', '回执恢复中心', LifeBuoy),
       item('/work/follow', '采购跟单', CalendarClock),
       item('/work/quotes', '询价比价', Handshake),
       item('/work/price', '历史价格', CircleDollarSign),
@@ -86,6 +95,8 @@ export const groups: { name: string; links: RouteItem[] }[] = [
     name: '供应商管理',
     links: [
       item('/analysis/supplier', '供应商评价', ChartNoAxesCombined),
+      item('/work/vendors', '供应商全周期管理', ContactRound),
+      item('/work/supply/statements', '供应商月度对账', BookOpenCheck),
       item('/work/supplier', '供应商画像', HeartHandshake),
       business('partners', FolderCheck),
       item('/work/material', '物料画像', PackageSearch),
@@ -133,8 +144,10 @@ export const groups: { name: string; links: RouteItem[] }[] = [
   {
     name: '采购分析',
     links: [
+      item('/work/matching', '采购全流程对账', ListTree),
       item('/work/procurement', operations.procurement[0], Route),
       item('/work/supplierRisk', operations.supplierRisk[0], ShieldAlert),
+      item('/work/cost', '采购成本与降本', BadgeDollarSign),
       item('/work/deviations', operations.deviations[0], ChartCandlestick),
       item('/work/network', operations.network[0], Network),
     ],
@@ -150,6 +163,7 @@ export const groups: { name: string; links: RouteItem[] }[] = [
       item('/work/screen', '数据大屏', MonitorPlay),
       item('/work/reports', '报表中心', BookOpen),
       item('/work/maturities', '收付对照', CalendarRange),
+      item('/work/accuracy', '数据准确性核对', ClipboardCheckIcon),
       item('/work/review', '账套核对', ListChecks),
     ],
   },
@@ -157,6 +171,8 @@ export const groups: { name: string; links: RouteItem[] }[] = [
     name: '智能办公',
     links: [
       item('/work/ask', 'AI 智能问数', MessagesSquare),
+      item('/work/cases', '异常处理中心', ListTodo),
+      item('/work/team', '团队协作', UsersRound),
       item('/work/alerts', '预警中心', Bell),
       item('/work/calendar', '工作日历', CalendarCheck),
       item('/work/todos', '待办事项', CheckSquare),
@@ -178,6 +194,8 @@ export const groups: { name: string; links: RouteItem[] }[] = [
     name: '偏好设置',
     links: [
       item('/work/appearance', '外观与主题', Palette),
+      item('/work/compatibility', '账套自检', ScanSearch),
+      item('/work/downloads', '导出中心', Download),
       item('/work/settings', '系统设置', Settings),
       item('/work/guide', '使用指南', Compass),
       item('/diagnostics', '本机诊断', LifeBuoy),

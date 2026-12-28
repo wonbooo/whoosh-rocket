@@ -41,10 +41,20 @@ function context(signal: AbortSignal) {
   check();
   return { orgId, check, generation };
 }
-const failure = (label: string) =>
-  new Error(
+const failure = (label: string, cause?: unknown) => {
+  const detail = cause instanceof Error ? cause.message : '';
+  if (/无权限|没有权限|权限不足|未授权|无权访问/.test(detail))
+    return new Error(label + '权限受限，请核对当前组织和查询权限。');
+  if (
+    /模块.*(?:未启用|未使用|未购买|没有启用)|(?:未启用|没有启用|未使用).*模块/.test(
+      detail,
+    )
+  )
+    return new Error(label + '模块不可用，请核对启用范围。');
+  return new Error(
     label + '读取失败，请检查连接、组织权限和来源字段。未使用部分结果。',
   );
+};
 async function catalogFor(form: string, label: string, signal: AbortSignal) {
   try {
     const meta = parseCatalog(
@@ -64,8 +74,36 @@ export async function readScenario(
   onProgress?: Progress,
   exact?: string,
   probe = false,
+  verifyEnd = false,
 ): Promise<Run> {
-  return execute(options, signal, onProgress, exact, probe);
+  return execute(
+    options,
+    signal,
+    onProgress,
+    exact,
+    probe,
+    undefined,
+    verifyEnd,
+  );
+}
+// Reuse field definitions only within one scan. Keep the session guard and
+// re-read every row, even when two scenes refer to the same document.
+export function createScenarioScan(signal: AbortSignal) {
+  const { check } = context(signal);
+  const catalogs = new Map<string, FieldCatalog>();
+  return async (options: ScenarioSettings, onProgress?: Progress) => {
+    check();
+    return execute(
+      options,
+      signal,
+      onProgress,
+      undefined,
+      false,
+      undefined,
+      true,
+      catalogs,
+    );
+  };
 }
 export async function readRelated(
   selection: Selection,
@@ -89,6 +127,8 @@ async function execute(
   exact?: string,
   probe = false,
   selection?: Selection,
+  verifyEnd = false,
+  catalogs?: Map<string, FieldCatalog>,
 ): Promise<Run> {
   const { orgId, check, generation } = context(signal);
   const o = scenarioSchema.parse(options),
@@ -116,8 +156,10 @@ async function execute(
     const s = sources[id],
       label = s.label;
     onProgress?.('核对' + label + '字段');
-    const catalog = await catalogFor(s.form, label, signal);
+    const saved = catalogs?.get(s.form);
+    const catalog = saved ?? (await catalogFor(s.form, label, signal));
     check();
+    if (!saved) catalogs?.set(s.form, catalog);
     const plan = planFor(scene, id, catalog, orgId, range, exact);
     const p = ref ? restrictDocument(plan, ref) : plan;
     const request = async (startRow: number, limit: number) => {
@@ -142,9 +184,9 @@ async function execute(
         });
         check();
         return page;
-      } catch {
+      } catch (e) {
         check();
-        throw failure(label);
+        throw failure(label, e);
       }
     };
     if (remaining <= 0) throw new IncompleteQueryError(budget, label);
@@ -155,6 +197,7 @@ async function execute(
           maxRows: remaining,
           source: label,
           identity: identify(p),
+          verifyEnd,
           check,
         });
     check();

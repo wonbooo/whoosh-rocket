@@ -11,6 +11,21 @@ CREATE TABLE IF NOT EXISTS kv (
 );
 ";
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordChange {
+    pub namespace: String,
+    pub key: String,
+    pub expected: Option<String>,
+    pub value: Option<String>,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamespaceCheck {
+    pub namespace: String,
+    pub keys: Vec<String>,
+}
+
 pub struct Store {
     connection: Connection,
 }
@@ -77,6 +92,86 @@ impl Store {
         }
         .map_err(|err| err.to_string())?;
         Ok(affected == 1)
+    }
+
+    pub fn commit_records(
+        &self,
+        changes: &[RecordChange],
+        checks: &[NamespaceCheck],
+    ) -> Result<bool, String> {
+        let mut identity = None;
+        let allowed = changes
+            .iter()
+            .map(|c| c.namespace.as_str())
+            .chain(checks.iter().map(|c| c.namespace.as_str()))
+            .all(|ns| {
+                let Some((base, suffix)) = ns.split_once('@') else {
+                    return false;
+                };
+                if suffix.is_empty() || identity.is_some_and(|s| s != suffix) {
+                    return false;
+                }
+                identity = Some(suffix);
+                matches!(
+                    base,
+                    "analysis"
+                        | "procurement-office"
+                        | "compatibility"
+                        | "order-center"
+                        | "order-batches"
+                        | "supply"
+                        | "rule-events"
+                ) || base.strip_prefix("supply-file-").is_some_and(|id| {
+                    !id.is_empty()
+                        && id.len() <= 256
+                        && id.bytes().all(|v| v.is_ascii_alphanumeric() || v == b'-')
+                })
+            });
+        let mut seen = std::collections::HashSet::new();
+        if changes.is_empty()
+            || changes.len() > 20000
+            || checks.len() > 2000
+            || !allowed
+            || changes
+                .iter()
+                .any(|c| c.key.is_empty() || !seen.insert((&c.namespace, &c.key)))
+        {
+            return Err("批量记录范围无效或账套不一致".into());
+        }
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        for check in checks {
+            let mut statement = tx
+                .prepare("SELECT key FROM kv WHERE namespace = ?1")
+                .map_err(|e| e.to_string())?;
+            let keys = statement
+                .query_map([&check.namespace], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<std::collections::HashSet<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            if keys.len() != check.keys.len() || check.keys.iter().any(|key| !keys.contains(key)) {
+                return Ok(false);
+            }
+        }
+        for c in changes {
+            let ok = if c.expected == c.value {
+                self.get(&c.namespace, &c.key)? == c.expected
+            } else {
+                self.compare_exchange(
+                    &c.namespace,
+                    &c.key,
+                    c.expected.as_deref(),
+                    c.value.as_deref(),
+                )?
+            };
+            if !ok {
+                return Ok(false);
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(true)
     }
 
     pub fn restore_office(
@@ -263,5 +358,54 @@ mod tests {
         let path = dir.path().join("nested").join("whoosh.db");
         Store::open(&path).unwrap();
         assert!(path.is_file());
+    }
+}
+
+#[cfg(test)]
+mod commit_tests {
+    use super::*;
+    fn change(ns: &str, key: &str, value: &str) -> RecordChange {
+        RecordChange {
+            namespace: ns.into(),
+            key: key.into(),
+            expected: None,
+            value: Some(value.into()),
+        }
+    }
+    #[test]
+    fn atomic_batch_rollback_and_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(&dir.path().join("atomic.db")).unwrap();
+        let a = "order-center@demo";
+        let b = "order-batches@demo";
+        db.put(b, "busy", "pending").unwrap();
+        assert!(!db
+            .commit_records(&[change(a, "draft", "new"), change(b, "busy", "late")], &[])
+            .unwrap());
+        assert_eq!(db.get(a, "draft").unwrap(), None);
+        let guard = NamespaceCheck {
+            namespace: b.into(),
+            keys: vec![],
+        };
+        assert!(!db
+            .commit_records(&[change(a, "draft", "new")], &[guard])
+            .unwrap());
+        assert!(db
+            .commit_records(
+                &[
+                    change(a, "draft", "new"),
+                    change("supply@another", "key", "val")
+                ],
+                &[]
+            )
+            .is_err());
+        assert!(db
+            .commit_records(&[change("private@demo", "bad", "x")], &[])
+            .is_err());
+        assert!(db
+            .commit_records(&[change(a, "draft", "new"), change(b, "second", "ok")], &[])
+            .unwrap());
+        assert_eq!(db.get(b, "busy").unwrap().as_deref(), Some("pending"));
+        assert_eq!(db.get(a, "draft").unwrap().as_deref(), Some("new"));
     }
 }

@@ -371,7 +371,7 @@ export function FindPage() {
               {busy ? '正在查询…' : '查询金蝶'}
             </button>
           </div>
-          <div className="wo-row">
+          <div className="wo-row" data-guide="find-scope">
             {Object.entries(names).map(([k, v]) => (
               <label className="wo-row" key={k}>
                 <input

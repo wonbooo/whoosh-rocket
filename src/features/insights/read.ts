@@ -13,7 +13,7 @@ import {
   batchNamespace,
   readBatchHistory,
 } from '../orders/batches';
-import { orderLabels } from '../orders/types';
+import { batchLabels } from '../orders/types';
 import { useOffice } from '../office/book';
 import {
   type Field,
@@ -253,7 +253,7 @@ async function local(
           org,
           date,
           vendor: i.lines[0]?.supplier,
-          category: orderLabels[batch.kind].title,
+          category: batchLabels[batch.kind].title,
           stage: stageLabels[i.stage] + ' / ' + actionLabels[i.action],
           status: pendingVerification(i)
             ? '待核实'
@@ -261,6 +261,7 @@ async function local(
                 ready: '待处理',
                 done: '完成',
                 failed: '失败',
+                replanned: '已转新草稿',
                 sending: '处理中',
                 unknown: '待核实',
               }[i.status],
@@ -381,6 +382,7 @@ export async function readData(
     today?: string;
     range?: Range;
     preview?: boolean;
+    verifyEnd?: boolean;
     lookup?: Lookup;
     edits?: Record<string, string>;
   } = {},
@@ -435,6 +437,7 @@ export async function readData(
           q.filterString,
           q.fieldKeys,
           signal,
+          opts.verifyEnd,
         );
     check();
     const parsed = parseRows(id, p, fields, q.keys, raw, today);

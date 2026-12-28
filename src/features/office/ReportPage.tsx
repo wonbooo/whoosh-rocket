@@ -1,3 +1,4 @@
+import { CaseLink, FindBill } from '../management/Kit';
 import BusinessBrief from '../scenarios/BusinessBrief';
 import { useEffect, useState, useRef } from 'react';
 import { ShareButton } from './ShareButton';
@@ -88,7 +89,7 @@ function ReportView({ report: r }: { report: Report }) {
         </div>
         <Notice>{error}</Notice>
       </Card>
-      <div className="wo-stack" ref={area}>
+      <div className="wo-stack" ref={area} data-guide="report-view">
         <Card
           title={r.title}
           sub={
@@ -115,7 +116,8 @@ function ReportView({ report: r }: { report: Report }) {
             title={b.title}
             sub={b.rule}
             action={
-              b.sheet && (
+              b.sheet &&
+              !b.actions && (
                 <button
                   className="wo-btn sm"
                   data-no-export=""
@@ -141,7 +143,35 @@ function ReportView({ report: r }: { report: Report }) {
                 ? b.statement.split('\n').slice(1).join('\n')
                 : b.statement}
             </p>
-            {b.sheet && (!b.stats || open === n) && (
+            {b.actions && b.actions.length > 0 && (
+              <Table
+                items={b.actions}
+                columns={['风险', '建议岗位', '跟进建议', '原单', '操作']}
+                render={(a, i) => [
+                  a.risk,
+                  a.role,
+                  a.step,
+                  <FindBill value={a.bill ?? ''} example={r.demo} />,
+                  <div className="wo-row" data-no-export="">
+                    <Link className="wo-btn sm" to={a.route}>
+                      核对
+                    </Link>
+                    <CaseLink
+                      origin={{
+                        type: '预警',
+                        key: JSON.stringify([r.title, a.risk, i]),
+                        title: a.risk,
+                        evidence: a.step,
+                        day: r.period.to,
+                        demo: r.demo,
+                        bill: a.bill,
+                      }}
+                    />
+                  </div>,
+                ]}
+              />
+            )}
+            {!b.actions && b.sheet && (!b.stats || open === n) && (
               <GridPreview data={b.sheet.rows} limit={12} />
             )}
             {open === n && b.traces && (
@@ -165,6 +195,7 @@ export default function ReportPage() {
   const [source, pick] = useState<'receive' | 'instock'>('instock'),
     [grace, set] = useState(2),
     [q, query] = useState('');
+  const [progress, step] = useState('');
   const [report, load] = useState<Report>(),
     [selected, view] = useState('');
   const { busy, run, error } = useAction(),
@@ -173,6 +204,7 @@ export default function ReportPage() {
   const scores = ['到货及时率', '供应商月度评价'].includes(name);
   useEffect(() => () => ctl.current?.abort(), []);
   const generate = async (demo = false) => {
+    step('');
     const c = new AbortController();
     ctl.current = c;
     load(undefined);
@@ -180,7 +212,7 @@ export default function ReportPage() {
     if (scores && (!Number.isInteger(grace) || grace < 0 || grace > 30))
       throw new Error('请填写 0 至 30 天的整数宽限期');
     const d = await prepareReport(
-      { name, period, demo, today: day, source, grace },
+      { name, period, demo, today: day, source, grace, progress: step },
       c.signal,
     );
     c.signal.throwIfAborted();
@@ -201,7 +233,12 @@ export default function ReportPage() {
       {decision.dialog}
       <BusinessBrief mode="report" />
       <Card title="选择报告" sub={contents[name]}>
-        <fieldset className="wo-stack" disabled={!!busy}>
+        <fieldset
+          className="wo-stack"
+          disabled={!!busy}
+          data-help-screen={report ? 'report-ready' : 'report-start'}
+          data-help-detail={scores ? 'scores' : 'standard'}
+        >
           <div className="wo-row">
             {reportNames.map((n) => (
               <button
@@ -219,7 +256,7 @@ export default function ReportPage() {
             ))}
           </div>
           <div className="wo-filter">
-            {name === '日报' || name === '周报' ? (
+            {name.endsWith('日报') || name.endsWith('周报') ? (
               <label className="wo-label">
                 截至日期
                 <input
@@ -298,7 +335,7 @@ export default function ReportPage() {
               disabled={!online || !period.from || period.to > day}
               onClick={() => run('生成', () => generate())}
             >
-              {busy === '生成' ? '查询核算中…' : '生成报告'}
+              {busy === '生成' ? progress || '查询核算中…' : '生成报告'}
             </button>
             {!scores && (
               <button
@@ -321,7 +358,7 @@ export default function ReportPage() {
       {report && <ReportView report={report} key={report.at} />}
       <Card
         title="自动生成"
-        sub="按当前账号保存。启用后在应用运行并已连接时，自动汇总上一自然日、上一整周或上月。每期保留一份本机摘要，不调用模型或自动外发。"
+        sub="按当前账号保存。启用后在应用运行并已连接时，自动汇总上一自然日、上一整周或上月。经营报告额外读取对照期、库存及当前往来。每期保留一份本机摘要，不调用模型或自动外发。"
         action={<CalendarClock size={19} />}
       >
         <div className="wo-row">

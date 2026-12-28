@@ -18,7 +18,8 @@ import { supplierScores } from './supplierMetrics';
 import { message, updateOffice, useOffice, type Office } from './book';
 import type { Sheet } from './files';
 import { insightsText } from './questions';
-export const cycles = ['日报', '周报', '月报'] as const;
+import { cyclesForLeaders, type Action } from '../management/briefing';
+export const cycles = ['日报', '周报', '月报', ...cyclesForLeaders] as const;
 export const reportNames = [
   ...cycles,
   '供应商月度评价',
@@ -34,6 +35,9 @@ export const reportNames = [
 export type ReportName = (typeof reportNames)[number];
 export type Cycle = (typeof cycles)[number];
 const sources: Record<ReportName, Subject[]> = {
+  经营日报: [],
+  经营周报: [],
+  经营月报: [],
   日报: ['spend', 'arrivals', 'quality', 'batches'],
   周报: ['spend', 'arrivals', 'variance', 'quality', 'returns', 'batches'],
   月报: ['spend', 'arrivals', 'quality', 'returns', 'claims', 'batches'],
@@ -48,6 +52,9 @@ const sources: Record<ReportName, Subject[]> = {
   应收应付到期: ['receivable', 'payable'],
 };
 export const contents: Record<ReportName, string> = {
+  经营日报: '昨日对照与去年同期，追踪供需、质量、现金与今日待办',
+  经营周报: '本周、上周同天数与前 52 周对照，列出库存、逾期与建议',
+  经营月报: '采购与订货、质检与退料的同比环比，另列实时库存、资金与处置进展',
   日报: '当日采购、到期仍待收料、检验、下单批次',
   周报: '本周采购、待收、收料入库差异、检验、退料、批次',
   月报: '月度支出与集中度、待收、来料质量、退料复发、售后赔付和批次',
@@ -68,11 +75,11 @@ export function reportRange(
   closed = false,
 ): Range {
   iso(day);
-  if (name === '日报') {
+  if (name === '日报' || name === '经营日报') {
     const d = closed ? move(day, -1) : day;
     return { from: d, to: d };
   }
-  if (name === '周报') {
+  if (name === '周报' || name === '经营周报') {
     const from = rangeFor({ id: 'spend', period: 'week' }, day).from;
     return closed
       ? { from: move(from, -7), to: move(from, -1) }
@@ -87,6 +94,7 @@ export type Block = {
   title: string;
   rule: string;
   statement: string;
+  actions?: Action[];
   stats?: Stats;
   sheet?: Sheet;
   traces?: Sheet;
@@ -287,6 +295,7 @@ interface ReportOptions {
   period: Range;
   today?: string;
   demo?: boolean;
+  progress?: (s: string) => void;
   grace?: number;
   source?: 'instock' | 'receive';
 }
@@ -303,6 +312,19 @@ export async function prepareReport(
     period.from +
     ' 至 ' +
     period.to;
+  const cadence = cyclesForLeaders.find((v) => v === name);
+  if (cadence) {
+    const { leaderReport } = await import('../management/leaderReport');
+    return leaderReport(
+      cadence,
+      title,
+      period,
+      today,
+      demo,
+      signal,
+      opts.progress,
+    );
+  }
   const blocks: Block[] = [],
     warnings: string[] = [],
     safe: string[] = [],

@@ -6,34 +6,27 @@ import {
   ArrowRight,
   ArrowLeftRight,
   Compass,
+  LocateFixed,
+  Minus,
   X,
 } from 'lucide-react';
-import { pageGuide } from './topics';
+import { guidedTopic } from './stages';
+import { useStage, useHighlight } from './useHighlight';
+import { PocketHelp } from './Support';
+import { coursePath, findLesson } from './course';
+import { goals } from './tasks';
+import './guide.css';
+import './helper.css';
 
-function target(name: string) {
-  const visible = (el: HTMLElement) => el.getClientRects().length > 0;
-  if (name === '@fields' || name === '@result') {
-    const sel =
-      name === '@fields'
-        ? 'main input:not([type=hidden]),main select,main textarea,main [role=combobox]'
-        : 'main [data-guide="result"],main .wo-table,main [data-chart-state],main .wo-card:last-child,main table';
-    return [...document.querySelectorAll<HTMLElement>(sel)].find(visible);
-  }
-  if (name.startsWith('@'))
-    return document.querySelector<HTMLElement>(
-      '[data-guide="' + name.slice(1) + '"]',
-    );
-  const elements = document.querySelectorAll<HTMLElement>(
-    'main button,main label,main a,[aria-label="全局搜索"]',
-  );
-  return [...elements].find(
-    (n) =>
-      visible(n) &&
-      [n.getAttribute('aria-label'), n.textContent?.trim()].some(
-        (text) => text === name || text?.startsWith(name + ' ·'),
-      ),
-  );
+const modes = ['跟着做', '查名词', '遇到问题'] as const;
+function missing(anchor: string) {
+  if (anchor === '@import-list')
+    return '选好文件并读取成功后，这里才会出现工作表。';
+  if (anchor === '@result') return '还没有结果？先用示例、导入或查询取得明细。';
+  if (anchor === '@order-verify') return '切到预检并添加明细后，才能核验。';
+  return '当前没有找到对应位置。检查所选模式，或先看下一步。';
 }
+
 export default function Walkthrough({
   path,
   close,
@@ -41,155 +34,227 @@ export default function Walkthrough({
   path: string;
   close: () => void;
 }) {
-  const { title, steps } = pageGuide(path);
-  const [i, move] = useState(0),
-    [left, place] = useState(false);
-  const closeLatest = useRef(close);
-  useEffect(() => {
-    closeLatest.current = close;
-  }, [close]);
+  const { screen, detail, welcome } = useStage();
+  const { title, steps } = guidedTopic(path, screen, detail, welcome);
+  const stage = [path, screen, detail, welcome].join('|');
+  const [step, set] = useState({ stage, i: 0 });
+  const i = step.stage === stage ? Math.min(step.i, steps.length - 1) : 0;
+  // A real page change starts a new set of directions, even on the same URL.
+  if (step.stage !== stage) set({ stage, i: 0 });
+  const [mode, select] = useState<(typeof modes)[number]>('跟着做');
+  const [mini, fold] = useState(false);
+  const instructions = mode === modes[0];
+  const panel = useRef<HTMLElement>(null);
   const [heading, body, anchor] = steps[i];
   const last = i === steps.length - 1;
+  const { corner, status, locate, swap } = useHighlight(
+    instructions && !mini ? anchor : undefined,
+    panel,
+    stage + '|' + i,
+  );
+  const course = findLesson(
+    path === '/'
+      ? 'order'
+      : path === '/orders' && detail === 'excel'
+        ? 'excel'
+        : goals.find((t) => t.path.split('?')[0] === path && t.practice)
+            ?.practice,
+  );
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
+    const open = () => {
+      fold(false);
+      select('跟着做');
+    };
+    const onKey = (e: KeyboardEvent) => {
       if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        document.querySelector('[role="dialog"], [role="alertdialog"]')
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        document.querySelector('[role="dialog"],[role="alertdialog"]')
       )
         return;
-      if (event.key === 'Escape') {
-        closeLatest.current();
+      const node = e.target;
+      if (
+        node instanceof Element &&
+        node.closest(
+          'input,select,textarea,[contenteditable=true],[role=combobox],[role=grid]',
+        )
+      )
+        return;
+      if (e.key === 'Escape') {
+        close();
         return;
       }
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-      // Let text fields, charts, sliders and keyboard-controlled widgets keep their keys.
-      const node = event.target;
+      if (
+        !instructions ||
+        mini ||
+        (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')
+      )
+        return;
       if (
         node instanceof Element &&
         node !== document.body &&
         !node.closest('[aria-label="分步引导"],[aria-label="本页引导"]')
       )
         return;
-      event.preventDefault();
-      move((current) =>
-        Math.max(
+      e.preventDefault();
+      set({
+        stage,
+        i: Math.max(
           0,
-          Math.min(
-            steps.length - 1,
-            current + (event.key === 'ArrowRight' ? 1 : -1),
-          ),
+          Math.min(steps.length - 1, i + (e.key === 'ArrowRight' ? 1 : -1)),
         ),
-      );
+      });
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [steps.length]);
-  useEffect(() => {
-    if (!anchor) return;
-    let element: HTMLElement | null | undefined, timer: number | undefined;
-    let tries = 0;
-    const highlight = () => {
-      element = target(anchor);
-      if (!element || !element.getClientRects().length) {
-        if (++tries < 18) timer = window.setTimeout(highlight, 140);
-        return;
-      }
-      element.classList.add('wo-guide-focus');
-      const bounds = element.getBoundingClientRect();
-      if (bounds.top < 76 || bounds.bottom > innerHeight - 90)
-        element.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-      place(
-        bounds.right > innerWidth - 388 &&
-          bounds.left > 350 &&
-          bounds.bottom > innerHeight - 278,
-      );
-    };
-    highlight();
+    window.addEventListener('whoosh-guide-open', open);
     return () => {
-      element?.classList.remove('wo-guide-focus');
-      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('whoosh-guide-open', open);
     };
-  }, [i, anchor]);
+  }, [close, i, instructions, mini, stage, steps.length]);
   return createPortal(
     <aside
-      className={
-        'pointer-events-auto fixed bottom-4 z-[48] max-h-[80dvh] w-[min(23rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-primary/30 bg-background p-4 text-foreground shadow-xl ' +
-        (left ? 'left-4' : 'right-4')
-      }
+      className={'learn-helper ' + (mini ? 'small' : corner)}
       aria-label="分步引导"
+      ref={panel}
       aria-keyshortcuts="ArrowLeft ArrowRight Escape"
       data-no-export=""
     >
-      <div className="flex items-center gap-2 text-xs font-medium text-primary">
-        <Compass size={16} />
-        <span className="mr-auto">
-          {title} · 第 {i + 1} / {steps.length} 步
-        </span>
+      {mini ? (
         <button
           type="button"
-          className="rounded p-1.5 hover:bg-muted"
-          aria-label="移动引导位置"
-          title="移动到另一边"
-          onClick={() => place(!left)}
+          className="wo-btn primary"
+          onClick={() => fold(false)}
         >
-          <ArrowLeftRight size={15} />
+          <Compass size={16} />
+          继续引导
         </button>
-        <button
-          type="button"
-          aria-label="关闭引导"
-          className="rounded p-1.5 hover:bg-muted"
-          onClick={close}
-        >
-          <X size={16} />
-        </button>
-      </div>
-      <div className="my-2 flex gap-1" aria-hidden>
-        {steps.map((_, n) => (
-          <i
-            className={
-              'h-1 flex-1 rounded-full ' + (n <= i ? 'bg-primary' : 'bg-muted')
-            }
-            key={n}
-          />
-        ))}
-      </div>
-      <div aria-live="polite" aria-atomic="true">
-        <h2 className="mb-1 mt-3 text-base font-semibold">{heading}</h2>
-        <p className="min-h-16 text-sm leading-6 text-muted-foreground">
-          {body}
-        </p>
-      </div>
-      <div className="mt-3 flex items-center gap-2 text-xs">
-        <Link
-          to="/work/guide"
-          onClick={close}
-          className="mr-auto font-medium text-primary hover:underline"
-        >
-          全部指南
-        </Link>
-        <button
-          type="button"
-          className="wo-btn sm"
-          disabled={!i}
-          onClick={() => move(i - 1)}
-        >
-          <ArrowLeft size={13} />
-          上一步
-        </button>
-        <button
-          type="button"
-          className="wo-btn primary sm"
-          onClick={() => (last ? close() : move(i + 1))}
-        >
-          {last ? '完成引导' : '下一步'}
-          <ArrowRight size={13} />
-        </button>
-      </div>
+      ) : (
+        <>
+          <div className="learn-bar">
+            <Compass size={17} />
+            <strong>{title}</strong>
+            <button
+              type="button"
+              aria-label="移动引导位置"
+              title="移到另一边"
+              onClick={swap}
+            >
+              <ArrowLeftRight size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label="收起引导"
+              title="收起引导"
+              onClick={() => fold(true)}
+            >
+              <Minus size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label="关闭引导"
+              title="关闭引导 (Esc)"
+              onClick={close}
+            >
+              <X size={17} />
+            </button>
+          </div>
+          <div className="learn-modes" role="group" aria-label="帮助方式">
+            {modes.map((t) => (
+              <button
+                type="button"
+                key={t}
+                aria-pressed={mode === t}
+                onClick={() => select(t)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          {instructions ? (
+            <div>
+              <div className="learn-index">
+                <span>
+                  第 {i + 1} / {steps.length} 步
+                </span>
+                <div aria-hidden>
+                  {steps.map((_, n) => (
+                    <i key={n} className={n <= i ? 'seen' : ''} />
+                  ))}
+                </div>
+                {anchor && (
+                  <button
+                    type="button"
+                    onClick={locate}
+                    className="learn-link"
+                    title="滚动到当前要操作的位置"
+                  >
+                    <LocateFixed size={14} />
+                    {status === 'missing' ? '再次查找' : '定位'}
+                  </button>
+                )}
+              </div>
+              <div aria-live="polite" aria-atomic="true" className="learn-copy">
+                <h2>{heading}</h2>
+                <p>{body}</p>
+                {anchor && status === 'missing' && (
+                  <small>{missing(anchor)}</small>
+                )}
+                {anchor && status === 'disabled' && (
+                  <small>
+                    这个按钮暂时不可用。先检查上一步的内容和连接状态。
+                  </small>
+                )}
+              </div>
+              <div className="learn-nav">
+                <span>仅切换说明</span>
+                <button
+                  type="button"
+                  className="wo-btn sm"
+                  disabled={!i}
+                  onClick={() => set({ stage, i: i - 1 })}
+                >
+                  <ArrowLeft size={13} />
+                  上一步
+                </button>
+                <button
+                  type="button"
+                  className="wo-btn primary sm"
+                  onClick={() => (last ? close() : set({ stage, i: i + 1 }))}
+                >
+                  {last ? '完成引导' : '下一步'}
+                  <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <PocketHelp
+              key={mode}
+              path={path}
+              terms={mode === '查名词'}
+              close={close}
+            />
+          )}
+          <div className="learn-helper-foot">
+            <Link to="/work/guide" onClick={close} className="learn-link">
+              全部指南
+            </Link>
+            {course && (
+              <Link
+                to={coursePath(course)}
+                className="learn-link"
+                onClick={close}
+              >
+                练习 · {course.name}
+              </Link>
+            )}
+          </div>
+        </>
+      )}
     </aside>,
     document.body,
   );

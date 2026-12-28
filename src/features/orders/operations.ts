@@ -1,3 +1,8 @@
+import {
+  orderGuard,
+  reserveOperation,
+  verifyProtection,
+} from '../team/orderGuard';
 import { requireWriteAccess } from '@/apis/kingdee/access';
 import { reconcileDocument, record } from './reconcile';
 import { whenHydrated } from '@/lib/persistedRecord';
@@ -30,6 +35,7 @@ import {
   assertScope,
   canRun,
   lockBatch,
+  writingOrders,
   persistBatch,
   batchNamespace,
   listBatches,
@@ -40,12 +46,24 @@ import {
 } from './batches';
 
 const forms = {
+  purchase: KINGDEE_FORM_IDS.PURCHASE_ORDER,
+  request: KINGDEE_FORM_IDS.PUR_REQUISITION,
   aftersale: KINGDEE_FORM_IDS.PUR_REQUISITION,
   packaging: KINGDEE_FORM_IDS.IN_STOCK_APPLY,
   subcontract: KINGDEE_FORM_IDS.SUB_SUBREQORDER,
 };
 
-function create({ kind, documentDate }: OrderBatch, item: BatchItem) {
+async function create(batch: OrderBatch, item: BatchItem) {
+  if (batch.center) {
+    const generation = useKingdeeStore.getState().generation;
+    const { saveDocument } = await import('../procurement/documents');
+    assertGeneration(generation);
+    requireWriteAccess();
+    return saveDocument(batch, item);
+  }
+  const { kind, documentDate } = batch;
+  if (kind === 'purchase' || kind === 'request')
+    throw new Error('缺少下单快照');
   const orgId = useKingdeeStore.getState().orgId;
   if (!orgId) throw new Error('未确认组织');
   switch (kind) {
@@ -68,6 +86,17 @@ function create({ kind, documentDate }: OrderBatch, item: BatchItem) {
   }
 }
 const operators = {
+  purchase: async (
+    action: 'submit' | 'audit' | 'push',
+    bills: CreatedBill[],
+  ) => {
+    const generation = useKingdeeStore.getState().generation;
+    const { operatePurchase } = await import('../procurement/documents');
+    assertGeneration(generation);
+    requireWriteAccess();
+    return operatePurchase(action, bills);
+  },
+  request: operateAftersaleBills,
   aftersale: operateAftersaleBills,
   packaging: operatePackagingBills,
   subcontract: operateSubcontractBills,
@@ -87,6 +116,7 @@ export interface VerifiedBill {
   stage: Stage;
   bill: CreatedBill;
   materialLines: string[];
+  entries?: string[];
   createdAt: string;
 }
 export async function viewOriginal(
@@ -132,18 +162,31 @@ export async function viewOriginal(
   )
     throw new Error('原单状态未知、已关闭或已作废，请在金蝶核实');
   const supplier = item.lines[0].supplier;
-  const materials = reconcileDocument(
-    doc,
-    batch.kind,
-    batch.documentDate,
-    item.lines,
-    useKingdeeStore.getState().orgId,
-    Boolean(candidate),
-  );
+  const ticket = batch.center
+    ? (await import('../procurement/documents')).reconcileTicket(
+        doc,
+        batch,
+        item,
+        useKingdeeStore.getState().orgId!,
+      )
+    : undefined;
+  if (!ticket && (batch.kind === 'purchase' || batch.kind === 'request'))
+    throw new Error('下单快照缺失');
+  const materials =
+    ticket?.materialLines ??
+    reconcileDocument(
+      doc,
+      batch.kind as import('./types').OrderKind,
+      batch.documentDate,
+      item.lines,
+      useKingdeeStore.getState().orgId,
+      Boolean(candidate),
+    );
   return {
     stage,
     bill: { billNo: no, billId: id, key: item.id, supplier },
     materialLines: materials,
+    entries: ticket?.entries,
     createdAt: String(doc.CreateDate ?? doc.FCreateDate ?? ''),
   };
 }
@@ -151,7 +194,7 @@ export async function viewOriginal(
 function linkedElsewhere(batch: OrderBatch, id: string, bill: CreatedBill) {
   return listBatches().some(
     (b) =>
-      b.kind === batch.kind &&
+      forms[b.kind] === forms[batch.kind] &&
       b.items.some(
         (i) =>
           (batch.id !== b.id || i.id !== id) &&
@@ -240,8 +283,9 @@ async function runAction(
   item.stage = nextStage[action];
   delete item.candidates;
   item.status = 'done';
-  item.verified = false;
+  // The audited source was verified immediately before push. Target orders are matched separately.
   if (action === 'push') return;
+  item.verified = false;
   try {
     assertGeneration(generation);
     const current = await viewOriginal(batch, item);
@@ -254,6 +298,7 @@ async function runAction(
     }
     item.stage = current.stage;
     item.bills = [current.bill];
+    if (current.entries) item.entries = current.entries;
     item.verified = true;
   } catch {
     // 已取得成功回执，不能由于二次查询失败而重新发送。
@@ -269,12 +314,25 @@ export async function executeBatch(
   onRegistered?: () => void,
 ) {
   requireWriteAccess();
+  if (action === 'create' && writingOrders())
+    throw new Error('已有批次正在处理中，请稍后再核对');
+  if (
+    batch.center &&
+    action === 'create' &&
+    batch.items.some(
+      (v) => v.status === 'unknown' || (v.stage !== 'new' && !v.verified),
+    )
+  )
+    throw new Error('请先核实本批次中待核的单据');
   return lockBatch(batch.id, async () => {
     requireWriteAccess();
     assertScope(batch);
     const generation = useKingdeeStore.getState().generation;
     await whenHydrated(batchNamespace());
     assertGeneration(generation);
+    const protection = await orderGuard();
+    assertGeneration(generation);
+    verifyProtection(protection);
     // 先确认所有历史批次可读，才有条件执行防重检查。
     listBatches();
     const selected = new Set(ids);
@@ -286,9 +344,28 @@ export async function executeBatch(
       ).length !== ids.length
     )
       throw new Error('仅可操作状态符合条件的单据');
+    let claim: (() => Promise<void>) | undefined;
+    if (action === 'create') {
+      const { beforeCreate, checkQuickPolicy } =
+        await import('../procurement/gate');
+      assertGeneration(generation);
+      if (batch.center || batch.kind === 'purchase' || batch.kind === 'request')
+        claim = await beforeCreate(batch, new AbortController().signal);
+      else await checkQuickPolicy(batch.kind);
+      assertGeneration(generation);
+      requireWriteAccess();
+      verifyProtection(protection);
+    }
     if (first) {
       await persistBatch(null, batch);
       onRegistered?.();
+    }
+    if (claim) {
+      assertGeneration(generation);
+      await claim();
+      assertGeneration(generation);
+      requireWriteAccess();
+      verifyProtection(protection);
     }
     let saved = batch;
     for (const id of ids) {
@@ -309,19 +386,49 @@ export async function executeBatch(
       await persistBatch(saved, active);
       const next = structuredClone(active);
       const updated = next.items.find((i) => i.id === id)!;
+      let entered = false;
+      let finish: Awaited<ReturnType<typeof reserveOperation>>;
       try {
+        finish = await reserveOperation(
+          protection,
+          next,
+          updated,
+          action,
+          generation,
+        );
+        verifyProtection(protection);
+        requireWriteAccess();
         assertScope(next);
         assertGeneration(generation);
+        entered = true;
         await runAction(next, updated, action, generation);
       } catch (error) {
-        updated.status = 'unknown';
+        updated.status = entered ? 'unknown' : 'failed';
         updated.message =
-          error instanceof Error ? error.message : '未收到有效回执';
+          (entered ? '' : '未向金蝶发送 · ') +
+          (error instanceof Error ? error.message : '未收到有效回执');
+      }
+      if (finish) {
+        try {
+          await finish(
+            next.center &&
+              action === 'create' &&
+              updated.status === 'done' &&
+              !updated.verified
+              ? 'unknown'
+              : updated.status,
+          );
+        } catch {
+          updated.message = [updated.message, '团队回执待核，请勿重复发送']
+            .filter(Boolean)
+            .join(' · ');
+        }
       }
       const attempt = updated.attempts.at(-1)!;
       if (updated.status === 'unknown' || updated.status === 'failed')
         noteIssue('金蝶写单', '核单', '请在原批次核实');
       attempt.result = updated.status;
+      attempt.finishedAt = new Date().toISOString();
       attempt.message = updated.message;
       try {
         await persistBatch(active, next);
@@ -329,6 +436,13 @@ export async function executeBatch(
         throw new Error('回执未能保存，已停止后续操作。请先在金蝶核实原单。');
       }
       saved = next;
+      if (
+        batch.center &&
+        action === 'create' &&
+        (updated.status === 'unknown' ||
+          (updated.status === 'done' && !updated.verified))
+      )
+        break;
     }
     if (
       typeof window !== 'undefined' &&
@@ -357,7 +471,8 @@ export async function resolveItem(
     listBatches();
     const next = structuredClone(batch);
     const item = next.items.find((i) => i.id === id)!;
-    if (!item || item.status === 'sending') throw new Error('当前单据不可操作');
+    if (!item || item.status === 'sending' || item.status === 'replanned')
+      throw new Error('当前单据不可操作');
     if ('bill' in decision) {
       if (
         item.stage === 'pushed' ||
@@ -365,6 +480,13 @@ export async function resolveItem(
       )
         throw new Error('下推需单独核实目标订单');
       const current = decision.bill;
+      if (
+        batch.center &&
+        (!current.entries ||
+          current.entries.length !== item.lines.length ||
+          new Set(current.entries).size !== item.lines.length)
+      )
+        throw new Error('请先核对每条金蝶分录内码');
       const used = linkedElsewhere(batch, id, current.bill);
       if (used) throw new Error('该单据已关联到其他分组，不能重复关联');
       if (
@@ -386,6 +508,7 @@ export async function resolveItem(
       )
         throw new Error('状态回退，需在金蝶单独处理');
       item.bills = [current.bill];
+      if (current.entries) item.entries = current.entries;
       delete item.candidates;
       item.stage = current.stage;
       item.verified = true;
@@ -412,6 +535,8 @@ export async function resolveItem(
       item.status = 'done';
       item.message = '人工核实已下推 · ' + decision.reason.trim();
     } else if ('warehouse' in decision) {
+      if (batch.center)
+        throw new Error('已冻结价格和分配关系，请复制失败明细并重新预检');
       if (
         !canRun(batch.kind, item, 'create') ||
         item.status !== 'failed' ||

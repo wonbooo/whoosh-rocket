@@ -205,6 +205,7 @@ async function fetchLines(
   where: string,
   signal: AbortSignal,
   source = true,
+  verifyEnd = false,
 ) {
   const org = currentOrg(),
     m = step.fields;
@@ -216,6 +217,7 @@ async function fetchLines(
     m.org + ' = ' + org + ' AND (' + where + ')',
     fields.join(','),
     signal,
+    verifyEnd,
   );
   const seen = new Set<string>();
   return raw.map((r) => {
@@ -305,6 +307,7 @@ export async function traceOrder(
   flow: Flow,
   bill: string,
   signal: AbortSignal,
+  verifyEnd = false,
 ) {
   const guard = queryGuard(signal);
   const [first, ...rest] = paths[flow],
@@ -315,7 +318,7 @@ export async function traceOrder(
     operator: 'eq',
     value: bill.trim(),
   });
-  const lines = await fetchLines(order, where, signal);
+  const lines = await fetchLines(order, where, signal, true, verifyEnd);
   guard();
   if (!lines.length) throw new Error('当前组织未找到该订单');
   if (
@@ -361,6 +364,8 @@ export async function traceOrder(
             },
             where,
             signal,
+            true,
+            verifyEnd,
           )
         : lines;
       guard();
@@ -386,6 +391,7 @@ export async function traceOrder(
             traceKeys(field, ids.slice(n, n + 80)),
             signal,
             !step.parent,
+            verifyEnd,
           )),
         );
       }

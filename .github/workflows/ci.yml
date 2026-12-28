@@ -37,6 +37,8 @@ jobs:
       - run: bun run lint
       - run: bun run test --run --maxWorkers 4 --minWorkers 1 --testTimeout 15000
       - run: bun run test:release
+      - run: bun run test:team
+      - run: bun --no-env-file scripts/check-accuracy.ts --strict
       - run: bun run check:desktop
       - run: bun run check:home
       - name: Round-trip offline acceptance examples

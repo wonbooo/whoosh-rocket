@@ -1,4 +1,13 @@
-import { Link, useSearchParams, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { useKingdeeStore, connectionKey } from '@/store/useKingdeeStore';
+import { flowScope } from './flowContext';
+import type { Scenario } from './definition';
+import {
+  Link,
+  useSearchParams,
+  useNavigate,
+  useLocation,
+} from 'react-router-dom';
 import { ArrowLeft, Layers } from 'lucide-react';
 import { Page } from '../office/Common';
 import { sectionOf, sections, scenarioPath } from './sections';
@@ -8,7 +17,16 @@ import { workflowsFor } from './flows';
 import ScenarioPanel from './ScenarioPanel';
 import './scenes.css';
 
+function StepPanel({ scene, flow }: { scene: Scenario; flow?: string }) {
+  const { state } = useLocation();
+  const [context] = useState(() =>
+    flowScope(scene, flow, state?.questionRange),
+  );
+  return <ScenarioPanel initial={context.initial} flowScope={context} />;
+}
 export default function BusinessPage({ id }: { id?: string }) {
+  const scope = useKingdeeStore(connectionKey);
+  const location = useLocation();
   const [params] = useSearchParams(),
     navigate = useNavigate();
   const section = sectionOf(id);
@@ -79,7 +97,11 @@ export default function BusinessPage({ id }: { id?: string }) {
           ))}
         </nav>
       )}
-      <ScenarioPanel initial={{ id: scene.id }} />
+      <StepPanel
+        key={scope + location.key + scene.id}
+        scene={scene}
+        flow={flow?.id}
+      />
       {!flow && <FlowGuide scene={scene} id={null} />}
     </Page>
   );

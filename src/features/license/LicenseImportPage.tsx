@@ -141,6 +141,26 @@ export function LicenseImportPage({
         {description ? (
           <p className="mt-1 text-sm text-zinc-500">{description}</p>
         ) : null}
+        <details
+          open={!onClose}
+          className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm leading-6"
+        >
+          <summary className="cursor-pointer font-medium">
+            第一次用，授权文件从哪里来？
+          </summary>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted-foreground">
+            <li>
+              点「复制」，把本机机器码交给负责软件授权的管理员。这里不需要金蝶账号或密码。
+            </li>
+            <li>
+              拿到 .lic
+              文件，点「选择文件」，选中后会自动导入。收到授权文本时，完整粘贴到下方再点「导入」。
+            </li>
+            <li>
+              提示失败时，确认文件对应这台电脑且仍在有效期。授权成功后，在工作台点「认识界面」或「开始练习」。
+            </li>
+          </ol>
+        </details>
         <div className="mt-4 space-y-3">
           <div>
             <div className="text-sm font-medium">本机机器码</div>
@@ -166,8 +186,11 @@ export function LicenseImportPage({
                 {problem}
               </p>
             )}
-            <div className="text-sm font-medium">导入授权</div>
+            <label htmlFor="license-text" className="text-sm font-medium">
+              导入授权
+            </label>
             <textarea
+              id="license-text"
               className="mt-1 h-28 w-full rounded-md border border-input bg-transparent p-2 font-mono text-xs dark:border-zinc-700"
               placeholder="粘贴授权文本，或选择 .lic 文件"
               value={paste}

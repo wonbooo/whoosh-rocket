@@ -249,7 +249,8 @@ export function inspectOrder(
   filename = '',
   digest = '',
 ) {
-  const { sheet, ...meta } = readFirstSheet(bytes);
+  const { sheet, demo, ...meta } = readFirstSheet(bytes);
+  if (demo) throw Error('演练文件不可用于快捷下单');
   return inspectOrderSheet(kind, sheet, { ...meta, filename, digest });
 }
 export function checkedLines(data: OrderImport) {

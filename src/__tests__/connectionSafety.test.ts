@@ -1,5 +1,10 @@
 import { vi } from 'vitest';
 import axios from 'axios';
+import {
+  accountProtection,
+  changeErpAccess,
+  requireWriteAccess,
+} from '@/apis/kingdee/access';
 import { kingdeeApi } from '@/apis/kingdee/api';
 import { useDiagnostics } from '@/store/useDiagnostics';
 import {
@@ -35,6 +40,23 @@ beforeEach(() => {
   useKingdeeStore.getState().clearSession();
 });
 
+it('切换账套时按规范化地址启用保护，其他账套不自动解除保护', async () => {
+  vi.mocked(axios.post).mockResolvedValue(result);
+  await accountProtection(settings.serverUrl, 'A', true);
+  try {
+    await testAndConnect({
+      ...settings,
+      serverUrl: 'https://KINGDEE.example/k3cloud',
+    });
+    expect(() => requireWriteAccess()).toThrow('只读保护');
+    await testAndConnect({ ...settings, acctName: 'B' });
+    expect(() => requireWriteAccess()).toThrow('只读保护');
+    expect(axios.post).toHaveBeenCalledTimes(2);
+  } finally {
+    await changeErpAccess(false);
+    await accountProtection(settings.serverUrl, 'A', false);
+  }
+});
 it('migrates the old settings without restoring secrets and forgets the account', async () => {
   localStorage.setItem(
     'kingdee:kingdee',

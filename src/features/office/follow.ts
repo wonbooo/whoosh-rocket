@@ -10,6 +10,11 @@ import {
   type Line,
 } from '../insights/lines';
 import { type Office, type Ticket } from './book';
+export const nextContact = (t: Ticket) => t.next || t.promise || t.due;
+export function dueTicket(t: Ticket, today: string) {
+  const day = nextContact(t);
+  return t.status !== '已完成' && !!day && day <= today;
+}
 export function drafts(rows: Line[], kind = '到货') {
   const out = [] as {
     id: string;

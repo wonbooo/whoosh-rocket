@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { findBatchGroup, needsReview, type OrderBatch } from './batches';
-import { orderLabels } from './types';
+import { batchLabels } from './types';
 
 export function BatchList({
   batches,
@@ -21,6 +21,9 @@ export function BatchList({
         const count = needsReview(b);
         const index = findBatchGroup(b, needle);
         const focus = index >= 0 ? index : findBatchGroup(b);
+        const replanned = b.items.filter(
+          (i) => i.status === 'replanned',
+        ).length;
         const failures = b.items.filter((i) => i.status === 'failed').length;
         const ready = b.items.filter(
           (i) => i.status === 'ready' || i.status === 'sending',
@@ -38,7 +41,7 @@ export function BatchList({
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{b.filename}</p>
                 <p className="mt-1 truncate text-xs text-muted-foreground">
-                  {orderLabels[b.kind].form} · {b.operator} ·{' '}
+                  {batchLabels[b.kind].form} · {b.operator} ·{' '}
                   {new Date(b.createdAt).toLocaleString()}
                 </p>
                 <p className="mt-1 truncate text-xs">
@@ -51,6 +54,7 @@ export function BatchList({
                 已创建 {b.items.filter((i) => i.bills.length).length} /{' '}
                 {b.items.length}
               </span>
+              {replanned > 0 && <span>已转草稿 {replanned}</span>}
               {ready > 0 && <span>待完成 {ready}</span>}
               {count > 0 && (
                 <span className="text-amber-700 dark:text-amber-400">

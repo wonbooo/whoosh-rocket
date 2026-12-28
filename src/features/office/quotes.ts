@@ -1,3 +1,4 @@
+import { inputColumns, type Sheet } from '@/lib/excelLayout';
 import type { Grid } from './workbooks';
 import { numberValue, key, group, type Line } from '../insights/lines';
 import { orderTemplate } from '../orders/templates';
@@ -69,6 +70,38 @@ export const quoteExamples = [
     3,
   ],
 ];
+export function quoteTemplate(): Sheet[] {
+  const columns = inputColumns(
+    quoteColumns,
+    ['物料编码', '单位', '采购数量', '供应商编码', '币别'],
+    {
+      含税单价: { hint: '含税单价和未税单价只填一种。' },
+      未税单价: { hint: '填未税单价时还需填写税率。' },
+      '税率(%)': {
+        format: 'tax',
+        hint: '税率请带百分号，例如 13%。免税请填 0%。',
+      },
+      '交期(天)': { hint: '按整天填写，例如 7。' },
+    },
+  );
+  return [
+    { name: '报价', role: 'input', columns, rows: [quoteColumns] },
+    {
+      name: '填写示例',
+      role: 'example',
+      columns,
+      footerRows: 1,
+      rows: [
+        quoteColumns,
+        ...quoteExamples,
+        [
+          '填写方法',
+          '在第一张表填写。深蓝列必填，单价二选一。填写未税单价时需同时填税率，例如 13%。',
+        ],
+      ],
+    },
+  ];
+}
 export interface Quote {
   id: string;
   code: string;
@@ -79,6 +112,8 @@ export interface Quote {
   company: string;
   currency: string;
   price: number;
+  net?: number;
+  tax?: number;
   requested: number;
   qty: number;
   shipping: number;
@@ -154,6 +189,8 @@ export function parseQuotes(grids: Grid[]): Quote[] {
           company,
           currency,
           price,
+          net: net ?? undefined,
+          tax: tax ?? undefined,
           requested,
           qty,
           shipping,
@@ -261,7 +298,16 @@ export function quoteFile(
     sheet.rows.push([...row, q.unit]);
   }
   return new File(
-    [workbookBytes({ rows: sheet.rows, merges: sheet.merges })],
+    [
+      workbookBytes({
+        rows: sheet.rows,
+        headerRow: sheet.headerRow,
+        columns: [...(sheet.columns ?? []), { format: 'text' }],
+        merges: sheet.merges?.map((m) =>
+          m.s.c === 0 ? m : { ...m, e: { ...m.e, c: m.e.c + 1 } },
+        ),
+      }),
+    ],
     '询价选单-' + date + '.xlsx',
     {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

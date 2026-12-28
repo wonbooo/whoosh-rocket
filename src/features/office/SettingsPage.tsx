@@ -28,6 +28,7 @@ import {
   type Preview,
 } from './backup';
 
+import PrivateBackups from './PrivateBackups';
 function Backups() {
   const [pending, stage] = useState<Preview>(),
     [theme, include] = useState(true);
@@ -272,6 +273,15 @@ export default function SettingsPage() {
       </div>
       {isTauriRuntime() && <Card title="最小化与退出" sub={closeHelp} />}
       <ReadOnlyCard />
+      <div className="wo-row">
+        <Link className="wo-btn" to="/work/compatibility">
+          账套自检与查询性能
+        </Link>
+        <Link className="wo-btn" to="/work/downloads">
+          导出记录
+        </Link>
+      </div>
+      <PrivateBackups />
       <Backups />
       <Card
         title="模型服务授权"

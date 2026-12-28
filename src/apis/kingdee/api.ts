@@ -353,8 +353,8 @@ export const kingdeeApi = {
     return executeData('SwitchOrg', { OrgNumber: orgNumber });
   },
 
-  getSysReportData(formId: string, data: unknown) {
-    return executeForm('GetSysReportData', formId, data);
+  getSysReportData(formId: string, data: unknown, signal?: AbortSignal) {
+    return executeForm('GetSysReportData', formId, data, signal);
   },
 };
 

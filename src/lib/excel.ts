@@ -1,12 +1,12 @@
+import { practiceBook } from './practiceExcel';
 import * as XLSX from 'xlsx';
-import { MAX_FILE_BYTES } from './excelLimits';
-const MAX_ROWS = 50000;
+import { MAX_FILE_BYTES, MAX_SHEET_ROWS } from './excelLimits';
 const MAX_COLS = 160;
 export function sheetRange(sheet: XLSX.WorkSheet) {
   if (!sheet?.['!ref']) throw new Error('Excel 为空。');
   const range = XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref']);
   if (
-    range.e.r >= MAX_ROWS ||
+    range.e.r >= MAX_SHEET_ROWS ||
     range.e.c >= MAX_COLS ||
     (range.e.r + 1) * (range.e.c + 1) > 2000000
   ) {
@@ -26,7 +26,7 @@ export function readFirstSheet(data: ArrayBuffer | Uint8Array) {
       cellDates: false,
       cellText: true,
       cellNF: true,
-      sheetRows: MAX_ROWS + 1,
+      sheetRows: MAX_SHEET_ROWS + 1,
       sheets: 0,
       cellHTML: false,
     });
@@ -41,5 +41,6 @@ export function readFirstSheet(data: ArrayBuffer | Uint8Array) {
     name,
     date1904: !!workbook.Workbook?.WBProps?.date1904,
     sheetCount: workbook.SheetNames.length,
+    demo: practiceBook(workbook),
   };
 }

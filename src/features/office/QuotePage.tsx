@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { updateOffice } from './book';
+import { toEvent, addEvents } from '../management/vendors';
 import { useAction } from './useAction';
 import { Card, Page, Notice, Table } from './Common';
 import { UploadBooks } from './ExcelTools';
@@ -8,7 +10,7 @@ import {
   latestQuote,
   quoteColumns,
   quoteExamples,
-  quoteFile,
+  quoteTemplate,
   parseQuotes,
   plans,
   quoteKey,
@@ -17,8 +19,8 @@ import {
 import { supplierScores } from './supplierMetrics';
 import { readData } from '../insights/read';
 import { fmt, group, type Line } from '../insights/lines';
-import { offerQuote } from '../orders/quoteDraft';
-import { type OrderKind, orderLabels } from '../orders/types';
+import { type BatchKind, batchLabels } from '../orders/types';
+import { offerDraft, quoteDraftFor } from '../procurement/sources';
 import { useBusinessDay } from '@/lib/useBusinessDay';
 import { move } from '../insights/dates';
 import { useDecision } from '@/components/shared/useDecision';
@@ -27,11 +29,12 @@ export default function QuotePage() {
   const nav = useNavigate(),
     today = useBusinessDay(),
     decision = useDecision();
+  const [validTo, expire] = useState('');
   const [rows, set] = useState<Quote[]>([]),
     [selected, choose] = useState<Record<string, string>>({});
   const [history, load] = useState<Line[]>([]),
     [scores, rank] = useState<Awaited<ReturnType<typeof supplierScores>>>();
-  const [kind, pick] = useState<OrderKind>('packaging'),
+  const [kind, pick] = useState<BatchKind>('packaging'),
     [info, update] = useState({
       buyer: '',
       warehouse: '',
@@ -134,21 +137,25 @@ export default function QuotePage() {
     '来源',
   ];
   async function handoff() {
-    const file = quoteFile(picked, kind, info);
+    const prepared = quoteDraftFor(
+      picked,
+      { ...info, validTo },
+      kind,
+      rows.some((r) => r.source === '示例'),
+    );
     if (
       !(await decision.confirm(
         '将 ' +
           picked.length +
           ' 项选定物料带到“' +
-          orderLabels[kind].title +
-          '”。按照需求量和起订量的较大者准备数量。请在预检中复核单位。报价及运费仅作参考，不会自动创建、提交或审核单据。',
+          batchLabels[kind].title +
+          '”。按照需求量和起订量的较大者准备数量。请核对单位与税率，已填写的报价有效期将同步带入。使用报价前须匹配已核价格或登记依据，不会自动创建或提交。',
         '移交预检',
         '继续',
       ))
     )
       return;
-    const id = offerQuote(file, kind);
-    nav('/orders?kind=' + kind + '&quote=' + id);
+    nav(offerDraft(prepared));
   }
   return (
     <Page
@@ -158,12 +165,7 @@ export default function QuotePage() {
         <button
           className="wo-btn"
           onClick={() =>
-            run('模板', () =>
-              saveSheets('多供应商报价模板', [
-                { name: '报价', rows: [quoteColumns] },
-                { name: '填写示例', rows: [quoteColumns, ...quoteExamples] },
-              ]),
-            )
+            run('模板', () => saveSheets('多供应商报价模板', quoteTemplate()))
           }
         >
           下载报价模板
@@ -173,7 +175,7 @@ export default function QuotePage() {
       {decision.dialog}
       <Card
         title="供应商报价"
-        sub="含税单价和未税单价二选一。未税时税率填 13 表示 13%。运费按每条报价的含税运费计入一次，空白按零计。"
+        sub="含税单价和未税单价只填一种。填未税单价时，税率请带百分号，例如 13%。每条报价的含税运费只计一次，留空按零计。"
       >
         <div className="wo-row">
           <UploadBooks
@@ -250,6 +252,53 @@ export default function QuotePage() {
           )}
           {busy && <span className="wo-sub">{busy}…</span>}
         </div>
+        {!!list.length && !list.some((v) => v.source === '示例') && (
+          <div className="wo-row mt-3">
+            <label className="wo-label">
+              所选报价有效至
+              <input
+                type="date"
+                className="wo-field"
+                value={validTo}
+                min={today}
+                onChange={(e) => expire(e.target.value)}
+              />
+            </label>
+            <button
+              className="wo-btn"
+              disabled={!picked.length || !validTo || !!busy}
+              onClick={() =>
+                run(
+                  '报价归档',
+                  () => {
+                    const saved = picked.map((q) =>
+                      toEvent(
+                        q,
+                        today,
+                        useKingdeeStore.getState().username || '本机经办人',
+                        validTo,
+                      ),
+                    );
+                    return updateOffice((d) => {
+                      d.supplierEvents = addEvents(
+                        d.supplierEvents ?? [],
+                        saved,
+                      );
+                    });
+                  },
+                  online
+                    ? '已归档至当前账号的供应商台账'
+                    : '已临时归档，刷新或连接后清除',
+                )
+              }
+            >
+              归档已选报价
+            </button>
+            <Link className="wo-btn sm" to="/work/vendors">
+              供应商台账
+            </Link>
+          </div>
+        )}
         <Notice>{error}</Notice>
         {scores?.notices.map((n) => (
           <Notice key={n} tone="info">
@@ -361,7 +410,7 @@ export default function QuotePage() {
           {!!picked.length && (
             <Card
               title={'已选 ' + picked.length + ' 项 · 转入下单预检'}
-              sub="每个物料编码仅能选一组。这里只带入现有下单模板支持的字段，不写入报价、运费或改变金蝶的计价规则。"
+              sub="选中报价会随草稿保留原始需求、数量、起订量、单价、币别、税率和运费。请在资料匹配中核实报价有效期。"
             >
               <div className="wo-filter">
                 <label className="wo-label">
@@ -369,11 +418,11 @@ export default function QuotePage() {
                   <select
                     className="wo-field"
                     value={kind}
-                    onChange={(e) => pick(e.target.value as OrderKind)}
+                    onChange={(e) => pick(e.target.value as BatchKind)}
                   >
-                    {(Object.keys(orderLabels) as OrderKind[]).map((k) => (
+                    {(Object.keys(batchLabels) as BatchKind[]).map((k) => (
                       <option key={k} value={k}>
-                        {orderLabels[k].title}
+                        {batchLabels[k].title}
                       </option>
                     ))}
                   </select>

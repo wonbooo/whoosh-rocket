@@ -1,5 +1,8 @@
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
-import { Link, useInRouterContext } from 'react-router-dom';
+import { transferScene, type LabTransfer } from '../management/labTransfer';
+import { Link, useInRouterContext, useNavigate } from 'react-router-dom';
+import { matchesValues, type Constraints } from './flowContext';
+import { CaseLink } from '../management/Kit';
 import DocumentReview from './DocumentReview';
 import { relatedScenes } from './related';
 import {
@@ -35,7 +38,13 @@ import {
   scopeText,
   type ScenarioSettings,
 } from './settings';
-import { notesFor, scenarioSheets, gridOf, rangeText } from './output';
+import {
+  originStatus,
+  notesFor,
+  scenarioSheets,
+  gridOf,
+  rangeText,
+} from './output';
 import { sources } from './sources';
 import type { ScenarioRow } from './rows';
 import './scenes.css';
@@ -154,7 +163,7 @@ function Segments({
     </div>
   );
 }
-function SourceRows({
+export function SourceRows({
   scene,
   rows,
   run,
@@ -206,16 +215,34 @@ function SourceRows({
             return [
               ...(canFollow
                 ? [
-                    <Link
-                      className="wo-btn sm"
-                      key="todo"
-                      to="/work/todos"
-                      state={{ scope, task, due }}
-                      title="打开本机待办草稿，确认后才保存"
-                    >
-                      <CalendarPlus size={13} />
-                      跟进
-                    </Link>,
+                    <span key="todo" className="wo-row">
+                      {r.attention && (
+                        <CaseLink
+                          origin={{
+                            type: '场景',
+                            key: JSON.stringify([scene.id, r.source, r.key]),
+                            title: task.slice(0, 600),
+                            scene: scene.id,
+                            day: String(r.values.date ?? ''),
+                            source: r.source,
+                            bill: String(r.values.bill),
+                            org: run.org,
+                            entry: String(r.values.entry ?? ''),
+                            evidence: status,
+                            demo: run.demo,
+                          }}
+                        />
+                      )}
+                      <Link
+                        className="wo-btn sm"
+                        to="/work/todos"
+                        state={{ scope, task, due }}
+                        title="打开本机待办草稿，确认后才保存"
+                      >
+                        <CalendarPlus size={13} />
+                        跟进
+                      </Link>
+                    </span>,
                   ]
                 : []),
               ...model.rows[i].map((v, j) =>
@@ -259,15 +286,39 @@ type Props = {
   view: ScenarioSettings;
   onView?: (v: Partial<ScenarioSettings>) => void;
   compact?: boolean;
+  filters?: Constraints;
 };
+function InStudio({
+  selection,
+  disabled,
+}: {
+  selection: LabTransfer;
+  disabled: boolean;
+}) {
+  const navigate = useNavigate();
+  return (
+    <button
+      className="wo-btn sm"
+      data-no-export=""
+      disabled={disabled}
+      onClick={() =>
+        navigate('/work/charts', { state: { lab: transferScene(selection) } })
+      }
+    >
+      到图表实验室
+    </button>
+  );
+}
 export function SceneResults({
   scene,
   run,
   view,
   onView,
+  filters,
   compact = false,
 }: Props) {
   const theme = useBoardTheme();
+  const routed = useInRouterContext();
   const [q, setQ] = useState(''),
     [partition, setPartition] = useState<string>(),
     [source, setSource] = useState(''),
@@ -277,11 +328,29 @@ export function SceneResults({
   const group = view.group ?? scene.group,
     chart = view.chart ?? (group === 'month' ? 'line' : 'bar-horizontal'),
     measure = view.measure ?? 'metric';
-  const o = useMemo(
-    () => ({ group, measure, only: view.only, partition, source, search }),
-    [group, measure, view.only, partition, source, search],
+  const selected = useMemo(
+    () =>
+      filters && Object.values(filters).some(Boolean)
+        ? run.rows.filter((row) => matchesValues(row, filters))
+        : run.rows,
+    [run, filters],
   );
-  const base = useMemo(() => aggregate(scene, run.rows, o), [scene, run, o]);
+  const o = useMemo(
+    () => ({
+      group,
+      measure,
+      only: view.only,
+      partition,
+      source,
+      search,
+      filters,
+    }),
+    [group, measure, view.only, partition, source, search, filters],
+  );
+  const base = useMemo(
+    () => aggregate(scene, selected, o),
+    [scene, selected, o],
+  );
   const sum = useMemo(() => {
     if (!category || !base.groups.some((g) => g.name === category)) return base;
     return {
@@ -305,6 +374,7 @@ export function SceneResults({
   const scope = run.demo ? '虚构示例' : '当前组织 ' + run.org;
   const title = scene.name + (run.demo ? '（虚构示例）' : '');
   const { perSource } = run;
+  const status = originStatus(scene, run, source);
   const perLine =
     !scene.header && scene.sources.some((id) => sources[id].entry);
   const object = [
@@ -367,11 +437,27 @@ export function SceneResults({
       }
       action={
         !compact && (
-          <ExportView
-            title={title}
-            target={anchor}
-            sheets={() => scenarioSheets(scene, run, sum, o)}
-          />
+          <div className="wo-row">
+            {routed && (
+              <InStudio
+                selection={{
+                  run,
+                  view,
+                  options: {
+                    ...o,
+                    partition: sum.unit,
+                    category: sum.category,
+                  },
+                }}
+                disabled={!sum.details.length || search !== q}
+              />
+            )}
+            <ExportView
+              title={title}
+              target={anchor}
+              sheets={() => scenarioSheets(scene, run, sum, o)}
+            />
+          </div>
         )
       }
     >
@@ -505,13 +591,35 @@ export function SceneResults({
           )}
         </div>
       )}
+      <details className="wo-sub">
+        <summary>
+          {run.demo
+            ? '虚构示例'
+            : status.hold
+              ? '数据不完整'
+              : run.omitted || status.note
+                ? '待核实'
+                : '已读取'}{' '}
+          · 指标依据和范围
+        </summary>
+        {scope} · {run.day} · {metric.label} · {notesFor(scene)} · 来源{' '}
+        {run.rows.length} 行。请按同一组织、期间和状态与独立标准报表核对。
+      </details>
+      {status.note && (
+        <p className="sc-warn">
+          {status.note}{' '}
+          {!compact && perSource.length > 1 && !source
+            ? '可选择单一来源继续查看。'
+            : ''}
+        </p>
+      )}
       <div className="sc-kpis">
         <div>
           <span>
             {metric.label}
             {sum.unit ? ' · ' + sum.unit : ''}
           </span>
-          <strong>{display(stats.value, metric)}</strong>
+          <strong>{status.hold ? '—' : display(stats.value, metric)}</strong>
         </div>
         <div>
           <span>{second[0]}</span>
@@ -568,22 +676,24 @@ export function SceneResults({
           </div>
         </details>
       )}
-      <Segments
-        look={view.style}
-        key={JSON.stringify([
-          group,
-          measure,
-          view.only,
-          search,
-          sum.unit,
-          source,
-        ])}
-        groups={sum.groups}
-        metric={metric}
-        chart={chart}
-        category={sum.category}
-        select={select}
-      />
+      {!status.hold && (
+        <Segments
+          look={view.style}
+          key={JSON.stringify([
+            group,
+            measure,
+            view.only,
+            search,
+            sum.unit,
+            source,
+          ])}
+          groups={sum.groups}
+          metric={metric}
+          chart={chart}
+          category={sum.category}
+          select={select}
+        />
+      )}
       {sum.category && (
         <div className="wo-row">
           <span className="wo-badge">

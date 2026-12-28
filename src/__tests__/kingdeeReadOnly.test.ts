@@ -7,7 +7,7 @@ import {
   useErpAccess,
   isKingdeeRead,
 } from '@/apis/kingdee/access';
-import { executeForm, execute } from '@/apis/kingdee/client';
+import { executeForm, execute, testAndConnect } from '@/apis/kingdee/client';
 import { registerPendingWork } from '@/lib/usePendingWork';
 import * as transport from '@/apis/kingdee/transport';
 
@@ -22,6 +22,25 @@ afterEach(() => {
   vi.mocked(invoke).mockReset();
 });
 describe('金蝶只读保护', () => {
+  it('本机默认保护即使在登录失败时生效也会同步到界面', async () => {
+    vi.spyOn(transport, 'isTauriRuntime').mockReturnValue(true);
+    vi.mocked(invoke)
+      .mockRejectedValueOnce('模拟登录失败')
+      .mockResolvedValueOnce(true);
+    await expect(
+      testAndConnect({
+        serverUrl: 'https://account.example/k3cloud',
+        acctName: 'A',
+        username: 'demo',
+        password: 'fixture',
+      }),
+    ).rejects.toThrow('模拟登录失败');
+    expect(invoke).toHaveBeenLastCalledWith('kingdee_read_only', {
+      enabled: null,
+    });
+    expect(useErpAccess.getState().locked).toBe(true);
+    expect(() => requireWriteAccess()).toThrow('只读保护');
+  });
   it('只放行完整查询服务名，未知服务和所有单据写入在调用前就拒绝', async () => {
     const post = vi
       .spyOn(axios, 'post')

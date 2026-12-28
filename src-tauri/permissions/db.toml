@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-db"
 description = "Read and write the local configuration database"
-commands.allow = ["db_get", "db_put", "db_delete", "db_list", "db_compare_exchange", "restore_office", "send_office_message", "save_export", "kingdee_credential", "kingdee_request", "kingdee_cancel", "kingdee_read_only"]
+commands.allow = ["db_get", "db_put", "db_delete", "db_list", "db_compare_exchange", "db_commit_records", "restore_office", "send_office_message", "save_export", "show_export", "kingdee_credential", "kingdee_request", "kingdee_cancel", "kingdee_read_only", "kingdee_default_read_only", "team_request"]

@@ -1,4 +1,10 @@
-import { isKingdeeRead, requireWriteAccess } from './access';
+import {
+  isKingdeeRead,
+  requireWriteAccess,
+  accountProtection,
+  changeErpAccess,
+  useErpAccess,
+} from './access';
 import { noteIssue } from '@/store/useDiagnostics';
 import { invoke } from '@tauri-apps/api/core';
 import {
@@ -98,12 +104,14 @@ export function formatKingdeeError(error: unknown): string {
   return '请检查连接信息';
 }
 
+import { pooledRead, resetReads, clearReadCache } from './readPool';
 let connection = new AbortController();
 useKingdeeStore.subscribe((state, prev) => {
   if (state.generation !== prev.generation) {
     const previous = connection;
     connection = new AbortController();
     previous.abort();
+    resetReads();
   }
 });
 
@@ -192,12 +200,20 @@ export async function execute<T = unknown>(
   const linked = signal
     ? AbortSignal.any([signal, connection.signal])
     : connection.signal;
-  const data = await postJson<T>(
-    getKingdeeConfig().serverUrl,
-    serviceName,
-    parameters,
-    auth ? null : sessionId,
-    linked,
+  const url = getKingdeeConfig().serverUrl;
+  const post = (s: AbortSignal) =>
+    postJson<T>(url, serviceName, parameters, auth ? null : sessionId, s);
+  if (op === '金蝶写单') clearReadCache();
+  const data = await (
+    op === '金蝶查询'
+      ? pooledRead<T>(
+          serviceName.split('.').at(-1)!,
+          parameters,
+          linked,
+          post,
+          signal,
+        )
+      : post(linked)
   ).catch((error: unknown) => {
     signal?.throwIfAborted();
     if (generation === useKingdeeStore.getState().generation)
@@ -222,10 +238,12 @@ export async function executeForm<T = unknown>(
   method: string,
   formId: string,
   data: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   return execute<T>(
     `Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.${method}`,
     [formId, JSON.stringify(data)],
+    signal,
   );
 }
 
@@ -282,7 +300,10 @@ async function authenticate(
     ],
     null,
     connection.signal,
-  );
+  ).finally(async () => {
+    // The native login command may have engaged an account guard even on a failed login.
+    if (isTauriRuntime()) await changeErpAccess();
+  });
   assertGeneration(generation);
   if (result?.LoginResultType !== 1) {
     throw new KingdeeError(
@@ -294,6 +315,15 @@ async function authenticate(
     result.Context?.SessionId ||
     result.Context?.UserToken;
   if (!id) throw new KingdeeError('登录成功但未返回会话 ID');
+  if (
+    !isTauriRuntime() &&
+    (await accountProtection(server, settings.acctName))
+  ) {
+    await changeErpAccess(true);
+    if (!useErpAccess.getState().locked)
+      throw new KingdeeError('请先确认只读保护状态');
+  }
+  assertGeneration(generation);
   if (replace)
     await useKingdeeStore
       .getState()

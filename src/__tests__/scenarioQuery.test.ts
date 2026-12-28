@@ -10,6 +10,7 @@ import { parseRows } from '@/features/scenarios/rows';
 import { relatedScenes, restrictDocument } from '@/features/scenarios/related';
 import {
   readScenario,
+  createScenarioScan,
   readRelated,
   checkForm,
   businessForms,
@@ -369,6 +370,29 @@ describe('只读请求边界', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     useKingdeeStore.setState(before);
+  });
+  it('批量核对只在本批复用字段，重新取分录并探测末页，切组织后拒绝旧任务', async () => {
+    const signal = new AbortController().signal;
+    const read = createScenarioScan(signal);
+    const query = vi
+      .mocked(kingdeeApi.queryBill)
+      .mockImplementation(async ({ startRow, fieldKeys }) => ({
+        rows: startRow
+          ? []
+          : [sample({ FDate: businessDay() }, fieldKeys.split(','))],
+        rowCount: startRow ? 0 : 1,
+        truncated: false,
+      }));
+    for (const check of [read, read, createScenarioScan(signal)]) {
+      expect((await check({ id: purchase.id })).rows).toHaveLength(1);
+    }
+    expect(kingdeeApi.queryMetadata).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls.map(([p]) => p.startRow)).toEqual([
+      0, 1, 0, 1, 0, 1,
+    ]);
+    useKingdeeStore.setState({ orgId: orgId + 1 });
+    await expect(read({ id: purchase.id })).rejects.toThrow('连接已变化');
+    expect(query).toHaveBeenCalledTimes(6);
   });
   it('同单核对限定当前组织和单头，不沿用明细日期，错单和错号均拦截', async () => {
     const { signal } = new AbortController();

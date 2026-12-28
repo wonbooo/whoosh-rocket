@@ -7,8 +7,15 @@ import type { Ticket } from './book';
 
 // 回读当前余额只给出提示。关闭、撤销或已失去权限的单据不得自动完成跟单。
 export async function verifyReceipts(tickets: Ticket[], signal: AbortSignal) {
+  const all = await readReceiptBalances(tickets, signal);
+  return new Set([...all].filter(([, n]) => n === 0).map(([id]) => id));
+}
+export async function readReceiptBalances(
+  tickets: Ticket[],
+  signal: AbortSignal,
+) {
   const check = queryGuard(signal);
-  const found = new Set<string>(),
+  const found = new Map<string, number>(),
     active = tickets.filter((t) => t.status !== '已完成' && t.bill);
   if (!active.length) return found;
   const profile = await checkProfile('arrivals', signal);
@@ -59,6 +66,7 @@ export async function verifyReceipts(tickets: Ticket[], signal: AbortSignal) {
         filter,
         fields.join(','),
         signal,
+        true,
       );
       check();
       const seen = new Set<string>();
@@ -73,13 +81,10 @@ export async function verifyReceipts(tickets: Ticket[], signal: AbortSignal) {
         if (seen.has(id)) throw new Error('原单分录重复，无法确认余额');
         seen.add(id);
         const t = match.get(id);
-        if (
-          t &&
-          String(row[3]) === t.bill &&
-          String(row[4]) === t.item &&
-          numberValue(row[2]) === 0
-        )
-          found.add(t.id);
+        if (t && String(row[3]) === t.bill && String(row[4]) === t.item) {
+          const n = numberValue(row[2]);
+          if (n != null && n >= 0) found.set(t.id, n);
+        }
       }
     }
   }

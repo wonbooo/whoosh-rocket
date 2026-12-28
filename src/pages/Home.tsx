@@ -1,3 +1,4 @@
+import { useOffice } from '@/features/office/book';
 import HomeWelcome from '@/features/guide/HomeWelcome';
 import { useDiagnostics, localTime } from '@/store/useDiagnostics';
 import { lazy, Suspense } from 'react';
@@ -9,6 +10,7 @@ import { BatchList } from '@/features/orders/BatchList';
 import { useBatches, needsReview } from '@/features/orders/batches';
 import { useKingdeeStore } from '@/store/useKingdeeStore';
 
+const SimpleHome = lazy(() => import('@/features/office/SimpleHome'));
 const HomeSummary = lazy(() => import('@/features/office/HomeSummary'));
 const kinds = [
   { kind: 'subcontract', icon: FileText, color: 'bg-teal-100 text-teal-800' },
@@ -17,6 +19,7 @@ const kinds = [
 ] as const;
 export default function Home() {
   const navigate = useNavigate();
+  const simple = useOffice((s) => s.book.simple);
   const sources = useDiagnostics((s) => s.sources);
   const { batches, ready, error } = useBatches();
   const connected = useKingdeeStore((s) => !!s.sessionId);
@@ -47,8 +50,17 @@ export default function Home() {
     (sum, b) => sum + b.items.filter((i) => i.status === 'failed').length,
     0,
   );
+  if (simple)
+    return (
+      <Suspense fallback="加载工作台…">
+        <SimpleHome pending={pending} />
+      </Suspense>
+    );
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 xl:p-8">
+    <div
+      data-help-screen="home"
+      className="mx-auto max-w-6xl space-y-6 px-4 py-5 xl:p-8"
+    >
       <div
         data-world-zone=""
         className="wo-home-heading flex flex-wrap items-end justify-between gap-3"
@@ -97,7 +109,12 @@ export default function Home() {
         </section>
       )}
       <section data-guide="templates">
-        <h2 className="mb-3 font-semibold">快速下单</h2>
+        <div className="wo-row spread mb-3">
+          <h2 className="font-semibold">快速下单</h2>
+          <Link className="wo-btn sm" to="/orders">
+            更多场景与草稿 <ArrowRight size={14} />
+          </Link>
+        </div>
         <div className="grid gap-3 md:grid-cols-3">
           {kinds.map(({ kind, icon: Icon, color }) => {
             const { title, form } = orderLabels[kind];

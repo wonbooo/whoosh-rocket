@@ -17,6 +17,8 @@ import { useAction } from '../office/useAction';
 import { demoRun } from './demo';
 import { checkRange } from './plan';
 import { readScenario } from './run';
+import { originStatus } from './output';
+import { classifyError } from '../management/accuracy';
 import { scenarioPath } from './sections';
 import {
   packsFor,
@@ -79,6 +81,7 @@ export default function BusinessBrief({
     try {
       checkRange(window);
       const rows: BriefItem[] = [];
+      const org = String(useKingdeeStore.getState().orgId);
       let count = 0;
       for (const scene of pack.scenes) {
         c.signal.throwIfAborted();
@@ -88,11 +91,43 @@ export default function BusinessBrief({
           start: window.from,
           end: window.to,
         };
-        const data = demo
-          ? demoRun(options, day)
-          : await readScenario(options, c.signal, (info) =>
-              set(scene.name + ' · ' + info),
-            );
+        const verify = () => {
+          c.signal.throwIfAborted();
+          if (scope !== connectionKey(useKingdeeStore.getState()))
+            throw new Error('当前连接已变化，请重新查询');
+        };
+        verify();
+        let data;
+        try {
+          data = demo
+            ? demoRun(options, day)
+            : await readScenario(
+                options,
+                c.signal,
+                (info) => set(scene.name + ' · ' + info),
+                undefined,
+                false,
+                true,
+              );
+        } catch (e) {
+          verify();
+          if (demo) throw e;
+          rows.push({
+            scene,
+            run: {
+              rows: [],
+              day,
+              omitted: 0,
+              org,
+              demo,
+              options,
+              perSource: [],
+            },
+            failure: classifyError(e) + ' · ' + message(e),
+          });
+          continue;
+        }
+        verify();
         c.signal.throwIfAborted();
         count += data.rows.length;
         if (count > 80000)
@@ -214,11 +249,19 @@ export default function BusinessBrief({
               : mode === 'alerts'
                 ? '仅显示各场景中的关注行，来源日期按各自口径筛选。未自动加入系统预警。'
                 : '报表按各自单据日期取数，档案按当前快照。单位和币别分开，多个业务环节不重复相加。'}
-            有来源读取失败时整组停止。
+            来源失败或缺行的场景不计算合并结果，其余场景单独列出。
           </p>
           <Notice>{error || save.error}</Notice>
           {!!report.length && (
             <>
+              {report.map(({ scene, run, failure }) => {
+                const notice = failure || originStatus(scene, run).note;
+                return notice ? (
+                  <Notice key={scene.id} tone={failure ? 'error' : 'info'}>
+                    {scene.name} · {notice}
+                  </Notice>
+                ) : null;
+              })}
               <div className="wo-row spread sc-divider">
                 <span className="wo-badge">
                   {demo ? '虚构示例' : '当前组织 ' + report[0].run.org} ·{' '}
@@ -301,6 +344,7 @@ export default function BusinessBrief({
                     '记录',
                     '关注',
                     '未计入指标',
+                    '来源情况',
                   ]}
                   render={(x) => [
                     x.name,
@@ -311,6 +355,7 @@ export default function BusinessBrief({
                     x.rows,
                     x.attention,
                     x.skipped,
+                    x.status,
                   ]}
                 />
               )}

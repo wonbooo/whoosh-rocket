@@ -55,6 +55,15 @@ export function analysisSheets(
         ['项目', '内容'],
         ['看板', insightTitle(options)],
         ['来源', data.source],
+        [
+          '数据状态',
+          data.demo
+            ? '虚构示例'
+            : data.notes.length
+              ? '待核实'
+              : '已读取，尚需独立标准核对',
+        ],
+        ['来源行数', data.rows.length],
         ['范围', data.range.from + ' 至 ' + data.range.to],
         ['查询时间', new Date(data.at).toLocaleString()],
         ['筛选', options.text],

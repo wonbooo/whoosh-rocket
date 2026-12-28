@@ -1,4 +1,5 @@
 import { downloadWorkbook, type TemplateSheet } from '@/lib/downloadWorkbook';
+import { inputColumns } from '@/lib/excelLayout';
 import { AFTERSALE_COLUMNS, SUBCONTRACT_COLUMNS } from './preflight';
 import { orderLabels, type OrderKind } from './types';
 
@@ -35,12 +36,24 @@ export function orderTemplate(kind: OrderKind): TemplateSheet {
   const guide = [
     [
       '模板版本 2',
-      '请只在第一张表填写。编码按文本录入，数量为正数，日期用年/月/日，请将示例日期改为实际日期。',
+      '只填第一张表，深蓝列必填。编码保留前导零，数量填正数，日期按实际填写。',
     ],
   ];
   if (kind === 'packaging') {
     return {
       ...PACKAGING_TEMPLATE,
+      headerRow: 2,
+      columns: inputColumns(
+        PACKAGING_TEMPLATE.rows[1],
+        ['供应商', '货主', '物料编码', '申请数量', '预计入库时间'],
+        {
+          供应商: { width: 19 },
+          货主: { hint: '供应商和基础货主每组填一次，明细货主逐行填写。' },
+          申请数量: { hint: '填写大于 0 的数量，可以有小数。' },
+          预计入库时间: { hint: '填写实际入库日，例如 2027-01-15。' },
+        },
+      ),
+      exampleNotes: 2,
       examples: [
         ...PACKAGING_TEMPLATE.rows,
         ['S001', 'P01', 'H001', 'M001', 'W01', 10, 'H001', date, 'K01'],
@@ -48,14 +61,14 @@ export function orderTemplate(kind: OrderKind): TemplateSheet {
         ...guide,
         [
           '货主说明',
-          '基础货主用于确定供应商与采购员，明细货主逐行填写。多个候选请在预检时核对。',
+          '每组只需填写一次供应商和基础货主。明细货主逐行填写，对应多个供应商或采购员时请在预检中确认。',
         ],
       ],
     };
   } else {
-    const headers = Object.values(
-      kind === 'aftersale' ? AFTERSALE_COLUMNS : SUBCONTRACT_COLUMNS,
-    );
+    const fields =
+      kind === 'aftersale' ? AFTERSALE_COLUMNS : SUBCONTRACT_COLUMNS;
+    const headers = Object.values(fields);
     const samples = [1, 2].map((i) => [
       ...(kind === 'subcontract' ? ['样例物料' + i] : []),
       'M00' + i,
@@ -67,6 +80,16 @@ export function orderTemplate(kind: OrderKind): TemplateSheet {
     ]);
     return {
       rows: [headers],
+      columns: inputColumns(
+        headers,
+        [fields.material, fields.qty, fields.date, fields.supplier],
+        {
+          [fields.supplier]: { width: 19 },
+          [fields.qty]: { hint: '填写大于 0 的数量，可以有小数。' },
+          [fields.date]: { hint: '填写实际日期，例如 2027-01-15。' },
+        },
+      ),
+      exampleNotes: 1,
       examples: [headers, ...samples, ...guide],
     };
   }

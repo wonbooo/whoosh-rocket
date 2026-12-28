@@ -1,55 +1,87 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Compass, ArrowRight, X } from 'lucide-react';
-const key = 'whoosh.hide-welcome.v1';
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  X,
+  GraduationCap,
+  Compass,
+} from 'lucide-react';
+import { coursePath, hideWelcome, lessons, useCourse } from './course';
+import './welcome.css';
 export default function HomeWelcome() {
-  const [dismissed, hide] = useState(() => {
-    try {
-      return localStorage.getItem(key) === '1';
-    } catch {
-      return false;
-    }
-  });
-  if (dismissed) return null;
+  const { progress, current, count, hidden, temporary } = useCourse();
+  if (hidden) return null;
+  const first = !progress.recent && !Object.keys(progress.steps).length;
+  const step = current ? progress.steps[current.id] || 0 : 0;
   return (
     <section
       data-guide="welcome"
-      className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3"
+      aria-label="新手入门"
+      className="learn-welcome"
     >
-      <span className="rounded-xl bg-primary/10 p-2 text-primary">
-        <Compass size={22} />
+      <span className="learn-insignia" aria-hidden>
+        {current ? <GraduationCap size={25} /> : <Check size={22} />}
       </span>
-      <div className="mr-auto">
-        <h2 className="text-sm font-semibold">第一次使用？先试一张图</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          示例无需连接账套。随时按 F1 打开当前页引导。
+      <div className="learn-intro">
+        <h2>
+          {!current
+            ? '已完成全部新手练习'
+            : first
+              ? '第一次用？从一笔采购开始'
+              : (step ? '继续练习 · ' : count ? '下一课 · ' : '入门练习 · ') +
+                current.name}
+        </h2>
+        <p>
+          {!current
+            ? '需要时按 F1，边看当前页面边找答案。'
+            : first
+              ? '跟着算采购量、填草稿、查错。用模拟数据，不用登录，也不会真的下单。'
+              : step
+                ? '下一步是「' +
+                  current.steps[step] +
+                  '」。' +
+                  (temporary
+                    ? '进度仅在本次打开时保留。'
+                    : '上次通过的步骤已保留。')
+                : current.task}
         </p>
       </div>
-      <Link
-        className="wo-btn primary"
-        to="/work/charts"
-        state={{ startGuide: true }}
-      >
-        跟着做图 <ArrowRight size={14} />
-      </Link>
-      <Link className="wo-btn" to="/work/guide">
-        全部指南
-      </Link>
+      <div className="learn-welcome-actions">
+        {current && (
+          <Link className="wo-btn primary" to={coursePath(current)}>
+            {step
+              ? '继续练习'
+              : count
+                ? '开始下一课'
+                : '开始练习 · ' + current.minutes + ' 分钟'}{' '}
+            <ArrowRight size={15} />
+          </Link>
+        )}
+        <button
+          type="button"
+          className="wo-btn"
+          onClick={() => window.dispatchEvent(new Event('whoosh-guide-open'))}
+        >
+          <Compass size={15} />
+          认识界面
+        </button>
+        <Link className="wo-btn" to="/work/guide/tasks">
+          <BookOpen size={15} />
+          按任务找功能
+        </Link>
+        <Link className="wo-btn link" to="/work/guide">
+          {first ? '全部指南' : '全部指南 · ' + count + '/' + lessons.length}
+        </Link>
+      </div>
       <button
         type="button"
-        title="收起新手提示"
+        title="收起，可在使用指南中恢复"
         aria-label="收起新手提示"
-        className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
-        onClick={() => {
-          hide(true);
-          try {
-            localStorage.setItem(key, '1');
-          } catch {
-            /* Dismissed until the page is closed. */
-          }
-        }}
+        className="learn-dismiss"
+        onClick={() => hideWelcome(true)}
       >
-        <X size={15} />
+        <X size={16} />
       </button>
     </section>
   );

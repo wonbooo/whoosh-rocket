@@ -13,6 +13,28 @@ import type { ScenarioRow } from './rows';
 import type { Run } from './run';
 import type { SliceOptions, Summary } from './aggregate';
 
+export function originStatus(scene: Scenario, run: Run, source = '') {
+  const requested = scene.sources.filter((id) => !source || source === id);
+  const absent = requested.filter(
+    (id) => !run.perSource.some((x) => x.source === id),
+  );
+  const empty = requested.filter((id) =>
+    run.perSource.some((x) => x.source === id && !x.count),
+  );
+  const labels = (ids: typeof requested) =>
+    ids.map((id) => sources[id].label).join('、');
+  const note =
+    !requested.length || absent.length
+      ? '来源未核实 · ' + (labels(absent) || source)
+      : empty.length === requested.length
+        ? '当前范围未取到记录，请核对日期、条件和访问权限。'
+        : empty.length
+          ? '来源缺行 · ' +
+            labels(empty) +
+            '。已保留其他来源的明细，合并结果暂不计算。'
+          : '';
+  return { note, hold: !!note };
+}
 export function rangeText(scene: Scenario, run: Run) {
   if (run.single) return '同一来源记录 · 不限日期';
   if (!dated(scene)) return '当前快照';
@@ -57,6 +79,7 @@ export function scenarioSheets(
   o: SliceOptions,
 ): Sheet[] {
   const model = gridOf(scene, sum.details);
+  const status = originStatus(scene, run, o.source);
   const origin = run.perSource.find((x) => x.source === o.source);
   const title = run.demo ? '虚构示例' : '当前组织';
   const unit = sum.unit || '不区分';
@@ -89,7 +112,7 @@ export function scenarioSheets(
         ['指标', field],
         ['计量口径', unit],
         ['明细分组', sum.category || '全部'],
-        ['所选口径总计', sum.stats.value],
+        ['所选口径总计', status.hold ? null : sum.stats.value],
         ['未参与指标的行数', sum.stats.skipped],
         ['符合分组统计的行数', sum.stats.rows],
         ['明细行数', sum.details.length],
@@ -99,10 +122,26 @@ export function scenarioSheets(
           x.count,
           x.omitted,
         ]),
+        ['来源情况', status.note || '所选来源均有记录'],
+        [
+          '数据状态',
+          run.demo
+            ? '虚构示例'
+            : status.hold
+              ? '数据不完整'
+              : run.omitted || status.note
+                ? '待核实'
+                : '已读取，尚需独立标准核对',
+        ],
+        ...Object.entries(o.filters ?? {})
+          .filter(([, v]) => v)
+          .map(([k, v]) => [labelOf(scene, k) + '包含', v]),
       ],
     },
     {
       name: title + '分组统计',
+      columns:
+        sum.metric.kind === 'rate' ? [{}, { format: 'points' }] : undefined,
       rows: [
         [
           labelOf(scene, o.group),
@@ -115,7 +154,7 @@ export function scenarioSheets(
         ],
         ...sum.groups.map((g) => [
           g.name,
-          g.value,
+          status.hold ? null : g.value,
           unit,
           g.docs,
           g.rows,

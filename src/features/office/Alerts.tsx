@@ -142,6 +142,8 @@ function Preferences() {
     </details>
   );
 }
+import { CaseLink } from '../management/Kit';
+import { alarmOrigin } from '../management/cases';
 export default function AlertsPage() {
   const today = useBusinessDay(),
     now = useMinute(),
@@ -250,6 +252,9 @@ export default function AlertsPage() {
             a.detail,
             marks(a, book),
             <div className="wo-row">
+              {!a.id.startsWith('case-') && (
+                <CaseLink origin={alarmOrigin(a)} />
+              )}
               <ShareButton
                 title="转发"
                 context={a.kind}

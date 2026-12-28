@@ -28,20 +28,28 @@ import {
 import { demoRun } from './demo';
 import { readScenario, type Run } from './run';
 import { SceneResults } from './SceneResults';
+import type { FlowScope } from './flowContext';
+import { labelOf } from './settings';
 import { move } from '../insights/dates';
 
-type Props = { initial: ScenarioSettings; dashboard?: Dashboard };
+type Props = {
+  flowScope?: FlowScope;
+  initial: ScenarioSettings;
+  dashboard?: Dashboard;
+};
 export default function ScenarioPanel(props: Props) {
   const scope = useKingdeeStore(connectionKey);
   return <Panel {...props} key={scope + '-' + props.initial.id} />;
 }
-function Panel({ initial, dashboard }: Props) {
+function Panel({ initial, dashboard, flowScope }: Props) {
   const today = useBusinessDay();
   const online = useKingdeeStore((s) => !!s.sessionId && !!s.orgId);
   const inRouter = useInRouterContext();
   const scene = sceneById(initial.id)!;
   const [options, change] = useState(initial),
-    [exact, setExact] = useState(''),
+    [exact, setExact] = useState(flowScope?.exact ?? ''),
+    [filters, setFilters] = useState(flowScope?.values ?? {}),
+    [inherited, setInherited] = useState(true),
     [busy, setBusy] = useState(''),
     [error, setError] = useState(''),
     [saved, setSaved] = useState('');
@@ -55,6 +63,9 @@ function Panel({ initial, dashboard }: Props) {
   const ready = useOffice((s) => s.ready);
   const hasDate = dated(scene);
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    flowScope?.save(options, exact, filters);
+  }, [flowScope, options, exact, filters]);
   function revise(patch: Partial<ScenarioSettings>) {
     change((old) => ({ ...old, ...patch }));
     setError('');
@@ -88,7 +99,14 @@ function Panel({ initial, dashboard }: Props) {
       if (demo) setExact('');
       const data = demo
         ? demoRun(parsed.data, today)
-        : await readScenario(parsed.data, c.signal, setBusy, exact);
+        : await readScenario(
+            parsed.data,
+            c.signal,
+            setBusy,
+            exact,
+            false,
+            true,
+          );
       if (c.signal.aborted) return;
       result(data);
       bump((n) => n + 1);
@@ -171,6 +189,24 @@ function Panel({ initial, dashboard }: Props) {
             </button>
           </div>
         </div>
+        {inherited && !!flowScope?.notices.length && (
+          <Notice tone="info">
+            {flowScope.notices.join(' ')}{' '}
+            <button
+              className="underline"
+              onClick={() => {
+                flowScope.clear();
+                setFilters({});
+                setExact('');
+                setInherited(false);
+                refresh({ period: 'last30', start: undefined, end: undefined });
+              }}
+              disabled={!!busy}
+            >
+              恢复默认范围
+            </button>
+          </Notice>
+        )}
         <div className="wo-actions">
           <div className="wo-row sc-date">
             {hasDate && (
@@ -292,6 +328,43 @@ function Panel({ initial, dashboard }: Props) {
           </div>
         </div>
         {!parsed.success && <Notice>{parsed.error.issues[0].message}</Notice>}
+        {!!flowScope?.supported.length && (
+          <details
+            className="mt-3"
+            open={Object.values(flowScope.values).some(Boolean) || undefined}
+          >
+            <summary className="wo-sub cursor-pointer">
+              按业务字段筛选结果 · 流程中沿用相同字段
+              {Object.values(filters).some(Boolean) ? ' · 筛选中' : ''}
+            </summary>
+            <div className="wo-row mt-2">
+              {flowScope.supported.map((k) => (
+                <label className="wo-label" key={k}>
+                  {labelOf(scene, k)}
+                  <input
+                    className="wo-field"
+                    maxLength={96}
+                    value={filters[k] ?? ''}
+                    placeholder="包含"
+                    onChange={(e) =>
+                      setFilters({ ...filters, [k]: e.target.value })
+                    }
+                  />
+                </label>
+              ))}
+              <button
+                className="wo-btn sm"
+                onClick={() =>
+                  setFilters(
+                    Object.fromEntries(flowScope.supported.map((k) => [k, ''])),
+                  )
+                }
+              >
+                清空字段
+              </button>
+            </div>
+          </details>
+        )}
         <Notice>{error || save.error}</Notice>
         {saved && (
           <Notice tone="ok">
@@ -320,6 +393,7 @@ function Panel({ initial, dashboard }: Props) {
           run={run}
           view={options}
           onView={revise}
+          filters={filters}
         />
       ) : (
         !busy &&
@@ -340,6 +414,9 @@ function Panel({ initial, dashboard }: Props) {
           只读查询 · 不更改金蝶单据
           <Link className="underline" to="/work/scenes?tab=coverage">
             检查表单与权限
+          </Link>
+          <Link className="underline" to={'/work/accuracy?scene=' + scene.id}>
+            与标准报表核对
           </Link>
           <Link className="underline" to="/work/templates">
             更多模板

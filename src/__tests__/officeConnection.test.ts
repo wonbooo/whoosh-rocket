@@ -84,9 +84,9 @@ beforeEach(async () => {
   });
   vi.spyOn(kingdeeApi, 'queryBill').mockImplementation(
     async <T>(p: BillQueryParams) => {
-      const rows = items.map((r) =>
-        p.fieldKeys.split(',').map((k) => r[k]),
-      ) as T[];
+      const rows = items
+        .slice(p.startRow ?? 0, (p.startRow ?? 0) + (p.limit ?? items.length))
+        .map((r) => p.fieldKeys.split(',').map((k) => r[k])) as T[];
       return { rows, rowCount: rows.length, truncated: false };
     },
   );
@@ -173,6 +173,9 @@ describe('模拟账套连接和存储联调', () => {
     items[0].FRemainReceiveQty = 0;
     expect(await verifyReceipts([ticket], c())).toEqual(new Set([ticket.id]));
     expect(ticket.status).toBe('待联系');
+    expect(
+      vi.mocked(kingdeeApi.queryBill).mock.calls.at(-1)?.[0].startRow,
+    ).toBe(1);
     items[0].FID = '101';
     expect((await verifyReceipts([ticket], c())).size).toBe(0);
     items = [{ ...source, FRemainReceiveQty: 0 }, source];

@@ -1,3 +1,4 @@
+import { stockConstraint } from '../insights/controls';
 import { distance } from '../insights/dates';
 import { keys, type Check, type Finding, type Values } from './definition';
 export const result = (
@@ -137,8 +138,10 @@ export const verifyStock = review(
     if (x === null || l === null || a === null) return missing();
     const d = delta(x - l, a);
     return result(
-      d ? '可用量待核' : l > x ? '预留超过账面' : '账面试算相符',
-      !!d || l > x,
+      d
+        ? '可用量待核'
+        : stockConstraint(x, l, a, String(r.state ?? '')) || '账面试算相符',
+      !!d || !!stockConstraint(x, l, a, String(r.state ?? '')),
       d,
     );
   },

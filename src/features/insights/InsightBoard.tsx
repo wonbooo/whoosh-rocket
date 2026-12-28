@@ -481,6 +481,16 @@ export function Results({
             {data.range.from} 至 {data.range.to} ·{' '}
             {new Date(data.at).toLocaleTimeString()}
           </span>
+          <details>
+            <summary className="wo-btn sm">
+              {data.demo ? '示例口径' : data.notes.length ? '待核实' : '已读取'}{' '}
+              · 指标依据
+            </summary>
+            <p className="wo-sub">
+              {catalog[id].rule} · 来源 {catalog[id].source} · 本次{' '}
+              {data.rows.length} 行，仅代表读取范围。{data.notes.join('、')}
+            </p>
+          </details>
           {groups.size > 1 ? (
             <select
               className="wo-field"

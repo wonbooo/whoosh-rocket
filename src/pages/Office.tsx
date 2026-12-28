@@ -10,6 +10,18 @@ import {
   insightTitle,
 } from '@/features/insights/registry';
 import { family, operationId } from '@/features/operations/catalog';
+const CompatibilityPage = lazy(
+  () => import('@/features/office/CompatibilityPage'),
+);
+const RecoveryPage = lazy(() => import('@/features/orders/RecoveryPage'));
+const Downloads = lazy(() => import('@/features/office/Downloads'));
+const Supply = lazy(() => import('@/features/supply/SupplyPage'));
+const AccuracyPage = lazy(() => import('@/features/management/AccuracyPage'));
+const MatchingPage = lazy(() => import('@/features/management/MatchingPage'));
+const CasesPage = lazy(() => import('@/features/management/CasesPage'));
+const VendorsPage = lazy(() => import('@/features/management/VendorsPage'));
+const CostPage = lazy(() => import('@/features/management/CostPage'));
+const TeamPage = lazy(() => import('@/features/management/TeamPage'));
 const Business = lazy(() => import('@/features/scenarios/BusinessPage'));
 const ScenarioCatalog = lazy(
   () => import('@/features/scenarios/ScenarioCatalog'),
@@ -75,6 +87,8 @@ function Module({ tool, id }: { tool: string; id?: string }) {
   const params = new URLSearchParams(location.search);
   if (tool === 'insight' && sub) {
     const options = defaultSettings(sub);
+    if (params.get('overdue') === '1' && catalog[sub].cadence === 'future')
+      options.basis = 'overdue';
     const due = params.get('due');
     if (
       due &&
@@ -124,6 +138,16 @@ function Module({ tool, id }: { tool: string; id?: string }) {
       </Page>
     );
   }
+  if (tool === 'accuracy') return <AccuracyPage />;
+  if (tool === 'matching') return <MatchingPage />;
+  if (tool === 'cases') return <CasesPage />;
+  if (tool === 'vendors') return <VendorsPage />;
+  if (tool === 'compatibility') return <CompatibilityPage />;
+  if (tool === 'recovery') return <RecoveryPage />;
+  if (tool === 'downloads') return <Downloads />;
+  if (tool === 'supply') return <Supply id={id} />;
+  if (tool === 'cost') return <CostPage />;
+  if (tool === 'team') return <TeamPage />;
   if (tool === 'business') return <Business id={id} />;
   if (tool === 'scenes') return <ScenarioCatalog />;
   if (tool === 'guide') return <Guide />;

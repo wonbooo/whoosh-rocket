@@ -1,5 +1,10 @@
 import { noteIssue } from '@/store/useDiagnostics';
-import { db, type Replacement } from '@/lib/db';
+import {
+  db,
+  type Replacement,
+  type RecordChange,
+  type NamespaceCheck,
+} from '@/lib/db';
 
 export interface PersistedRecord {
   get(key: string): string | null;
@@ -99,26 +104,24 @@ export async function restoreOfficePair(
     }
     return true;
   }
-  return trackWrite(left, () =>
-    trackWrite(right, async () => {
-      await Promise.all([whenHydrated(left), whenHydrated(right)]);
-      const ok = await db.restoreOffice(identity, workspace, office);
-      if (ok) {
-        memoryNamespace(left).set(a, workspace.value);
-        memoryNamespace(right).set(b, office.value);
-      } else {
-        const values = await Promise.all([db.get(left, a), db.get(right, b)]);
-        for (const [ns, key, value] of [
-          [left, a, values[0]],
-          [right, b, values[1]],
-        ] as const) {
-          if (value === null) memoryNamespace(ns).delete(key);
-          else memoryNamespace(ns).set(key, value);
-        }
+  return together([left, right], async () => {
+    await Promise.all([whenHydrated(left), whenHydrated(right)]);
+    const ok = await db.restoreOffice(identity, workspace, office);
+    if (ok) {
+      memoryNamespace(left).set(a, workspace.value);
+      memoryNamespace(right).set(b, office.value);
+    } else {
+      const values = await Promise.all([db.get(left, a), db.get(right, b)]);
+      for (const [ns, key, value] of [
+        [left, a, values[0]],
+        [right, b, values[1]],
+      ] as const) {
+        if (value === null) memoryNamespace(ns).delete(key);
+        else memoryNamespace(ns).set(key, value);
       }
-      return ok;
-    }),
-  );
+    }
+    return ok;
+  });
 }
 
 export function createRecord(namespace: string): PersistedRecord {
@@ -194,4 +197,89 @@ export function whenHydrated(namespace: string): Promise<void> {
     hydrated.set(namespace, pending);
   }
   return pending;
+}
+
+// Compare every observed value before publishing any part of a multi-record save.
+// Register a barrier on all affected namespaces synchronously to avoid deadlocks
+// with old single-record saves and keep adjacent autosaves in submission order.
+function together<T>(names: string[], fn: () => Promise<T>) {
+  const previous = names.map((ns) => whenPersisted(ns).catch(() => {}));
+  const write = Promise.all(previous).then(fn);
+  const tail = write.then(() => {});
+  for (const ns of names) pendingWrites.set(ns, tail);
+  void tail.then(
+    () => {
+      for (const ns of names)
+        if (pendingWrites.get(ns) === tail) pendingWrites.delete(ns);
+    },
+    () => noteIssue('本机存储', '读写', '请检查存储空间和权限'),
+  );
+  return write;
+}
+export async function commitRecords(
+  changes: RecordChange[],
+  checks: NamespaceCheck[] = [],
+  before?: () => void,
+) {
+  const names = [...new Set([...changes, ...checks].map((v) => v.namespace))];
+  if (!changes.length) return true;
+  const ids = changes.map((v) => JSON.stringify([v.namespace, v.key]));
+  if (new Set(ids).size !== ids.length) throw Error('同一存储记录重复写入');
+  if (!db.isAvailable()) {
+    const execute = () => {
+      before?.();
+      for (const c of checks)
+        if (
+          JSON.stringify(recordKeys(c.namespace).sort()) !==
+          JSON.stringify([...c.keys].sort())
+        )
+          return false;
+      for (const c of changes)
+        if (memoryRecord(c.namespace).get(c.key) !== c.expected) return false;
+      const changed: RecordChange[] = [];
+      const put = (c: RecordChange, value: string | null) => {
+        const store = memoryRecord(c.namespace);
+        if (value === null) store.remove(c.key);
+        else store.set(c.key, value);
+      };
+      try {
+        const size = (c: RecordChange) =>
+          (c.value?.length ?? 0) - (c.expected?.length ?? 0);
+        for (const c of [...changes].sort((a, b) => size(a) - size(b))) {
+          if (c.expected === c.value) continue;
+          put(c, c.value);
+          changed.push(c);
+        }
+        return true;
+      } catch (e) {
+        for (const c of changed.reverse()) put(c, c.expected);
+        throw e;
+      }
+    };
+    return typeof navigator !== 'undefined' && navigator.locks?.request
+      ? navigator.locks.request('whoosh-records', execute)
+      : execute();
+  }
+  return together(names, async () => {
+    await Promise.all(names.map(whenHydrated));
+    before?.();
+    const ok = await db.commit(changes, checks);
+    if (ok) {
+      for (const { namespace, key, value } of changes) {
+        const bucket = memoryNamespace(namespace);
+        if (value === null) bucket.delete(key);
+        else bucket.set(key, value);
+      }
+    } else {
+      await Promise.all(
+        names.map(async (ns) => {
+          const entries = await db.list(ns),
+            bucket = memoryNamespace(ns);
+          bucket.clear();
+          for (const item of entries) bucket.set(item.key, item.value);
+        }),
+      );
+    }
+    return ok;
+  });
 }

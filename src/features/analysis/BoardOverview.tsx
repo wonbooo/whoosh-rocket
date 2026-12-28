@@ -63,7 +63,7 @@ export function Overview({
   onCreateDashboard: () => void;
   onApplyTemplate: (templateId: string, dashboardName: string) => void;
 }) {
-  const { favorites, recent } = useOffice((s) => s.book);
+  const { favorites, recent, labTemplates } = useOffice((s) => s.book);
   const [list, filterList] = useState('全部');
   const boards =
     list === '收藏'
@@ -110,7 +110,7 @@ export function Overview({
       : '';
   const inRouter = useInRouterContext();
   return (
-    <div>
+    <div data-help-screen="board-list">
       <section
         className="flex flex-col rounded-xl border p-5"
         style={panelStyle(theme)}
@@ -126,9 +126,16 @@ export function Overview({
           </div>
           <div className="flex max-w-full flex-wrap items-center gap-2">
             {inRouter && (
-              <Link className="wo-btn" to="/work/charts">
-                试用图表库
-              </Link>
+              <>
+                {!!labTemplates?.length && (
+                  <Link className="wo-btn" to="/work/charts?mode=scene">
+                    个人业务图表 · {labTemplates.length}
+                  </Link>
+                )}
+                <Link className="wo-btn" to="/work/charts">
+                  试用图表库
+                </Link>
+              </>
             )}
             <Button type="button" size="sm" onClick={onCreateDashboard}>
               <Plus aria-hidden="true" className="h-4 w-4" />

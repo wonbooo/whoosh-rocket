@@ -12,7 +12,7 @@
 
 **保留工作区**。临时构建沿用应用标识 com.whoosh.rocket 和原有本机授权规则。替换前先用 **系统设置 → 备份与恢复** 备份工作区，彻底退出运行中的旧版。新设备按应用提示处理本机授权、系统时间及凭据授权。更换平台或机器不会随安装包迁移账号、密码及本机授权。现有签名更新清单仅面向 Windows。macOS、Linux 请核对来源后手动替换或通过包管理器升级。
 
-**只读试用**。未登录金蝶也能使用虚构示例。真实业务核对前建议用受保护的连接和只读账号，并在 **系统设置** 或 **账套核对** 开启本次运行的只读保护。最小化和切换账号不解除，彻底退出后需重新开启。各业务页见[库存与采购分析操作说明](operations.md)。
+**只读试用**。未登录金蝶也能使用虚构示例。真实业务核对前建议用受保护的连接和只读账号，并在 **系统设置** 或 **账套核对** 开启本次运行的只读保护。最小化和切换账号不解除，按账套勾选登录时自动开启后，退出重启并登录该账套会重新开启，其他账套不会自动解除保护。各业务页见[库存与采购分析操作说明](operations.md)。
 
 ## Windows
 
@@ -68,14 +68,14 @@ bash scripts/build-unix.sh
 **Debian 或 Ubuntu**
 
 ```bash
-sudo apt install ./whoosh-rocket_0.0.11_amd64.deb
+sudo apt install ./whoosh-rocket_0.0.12_amd64.deb
 whoosh-rocket
 ```
 
 **支持所需依赖的 RPM 发行版**
 
 ```bash
-sudo dnf install ./whoosh-rocket-0.0.11-1.x86_64.rpm
+sudo dnf install ./whoosh-rocket-0.0.12-1.x86_64.rpm
 whoosh-rocket
 ```
 
@@ -84,11 +84,11 @@ RPM 包声明了 GTK 3、WebKitGTK 4.1 和 Ayatana AppIndicator 3 的动态库�
 **AppImage**
 
 ```bash
-chmod +x ./whoosh-rocket_0.0.11_amd64.AppImage
-./whoosh-rocket_0.0.11_amd64.AppImage
+chmod +x ./whoosh-rocket_0.0.12_amd64.AppImage
+./whoosh-rocket_0.0.12_amd64.AppImage
 ```
 
-如果运行环境无法挂载 FUSE，可使用包内的解压运行选项 `./whoosh-rocket_0.0.11_amd64.AppImage --appimage-extract-and-run`。安装包构建使用 Ubuntu 22.04 作为基线。较旧系统、图形驱动和桌面服务仍可能影响兼容性，见 [Tauri AppImage 打包说明](https://v2.tauri.app/distribute/appimage/)。
+如果运行环境无法挂载 FUSE，可使用包内的解压运行选项 `./whoosh-rocket_0.0.12_amd64.AppImage --appimage-extract-and-run`。安装包构建使用 Ubuntu 22.04 作为基线。较旧系统、图形驱动和桌面服务仍可能影响兼容性，见 [Tauri AppImage 打包说明](https://v2.tauri.app/distribute/appimage/)。
 
 - **桌面环境**。同时有 X11 和 Wayland 时，默认优先可用的 X11 或 XWayland。纯 Wayland 下保留可点击窗口，桌宠的全局鼠标追踪、精确定位和窗口最小化能力取决于合成器。显式设置的 GDK_BACKEND 会被保留。
 - **凭据和托盘**。建议使用有会话 D-Bus、已解锁 Secret Service 密钥环和中文字体的图形桌面。托盘不显示时，可从窗口列表或再次启动恢复。退出可使用工作台内的电源按钮。
