@@ -3,7 +3,6 @@
  * 不解析视频容器，只处理 rawvideo。
  * @module frames
  */
-import { once } from 'node:events';
 import type { Readable, Writable } from 'node:stream';
 
 /**
@@ -11,23 +10,29 @@ import type { Readable, Writable } from 'node:stream';
  *
  * @param stream - ffmpeg 的 stdout。
  * @param frameSize - 单帧字节数。
- * @returns 逐帧缓冲；最后不足一帧的尾巴丢弃。
+ * @returns 逐帧缓冲；拒绝不完整的尾帧。
  */
 export async function* readFrames(
   stream: Readable,
   frameSize: number,
 ): AsyncGenerator<Buffer> {
-  let carry: Buffer = Buffer.alloc(0);
+  let frame = Buffer.allocUnsafe(frameSize);
+  let filled = 0;
   for await (const chunk of stream) {
     const buf = chunk as Buffer;
-    carry = carry.length === 0 ? buf : Buffer.concat([carry, buf]);
-    let offset = 0;
-    while (carry.length - offset >= frameSize) {
-      yield carry.subarray(offset, offset + frameSize);
-      offset += frameSize;
+    for (let offset = 0; offset < buf.length;) {
+      const count = Math.min(frameSize - filled, buf.length - offset);
+      buf.copy(frame, filled, offset, offset + count);
+      offset += count;
+      filled += count;
+      if (filled === frameSize) {
+        yield frame;
+        frame = Buffer.allocUnsafe(frameSize);
+        filled = 0;
+      }
     }
-    if (offset > 0) carry = Buffer.from(carry.subarray(offset));
   }
+  if (filled) throw new Error('视频末帧不完整');
 }
 
 /**
@@ -38,5 +43,24 @@ export async function* readFrames(
  */
 export async function writeFrame(stream: Writable, buf: Buffer): Promise<void> {
   if (stream.destroyed) throw new Error('ffmpeg 输入已关闭');
-  if (!stream.write(buf)) await once(stream, 'drain');
+  if (!stream.write(buf)) {
+    await new Promise<void>((resolve, reject) => {
+      const done = () => {
+        cleanup();
+        resolve();
+      };
+      const closed = () => {
+        cleanup();
+        reject(new Error('ffmpeg 写入中断'));
+      };
+      const cleanup = () => {
+        stream.off('drain', done);
+        stream.off('close', closed);
+        stream.off('error', closed);
+      };
+      stream.once('drain', done);
+      stream.once('close', closed);
+      stream.once('error', closed);
+    });
+  }
 }

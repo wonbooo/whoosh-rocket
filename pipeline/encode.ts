@@ -1,6 +1,6 @@
 /**
  * 第 4 步：转码。把归一化母版压成 640×360 的 VP9-alpha 播放变体。
- * 默认同时复制进 public/pets/<pack>/anim/，并用 check 抽帧确认 alpha 没丢。
+ * 默认同时复制进 public/pets/<pack>/anim/，并用 check 逐帧确认 alpha 没丢。
  * @module encode
  */
 import {
@@ -11,8 +11,8 @@ import {
   statSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
-import { alphaStats } from './check';
-import { CRF, PLAY_H, PLAY_W, packAnimDir, stepDirs } from './config';
+import { alphaStats, requireQuality } from './check';
+import { CRF, PLAY_H, PLAY_W, packAnimDir, stepDirs, vp9Args } from './config';
 import { isFreshOutput, probeVideo, runFfmpeg } from './ffmpeg';
 
 /** encode 的选项。 */
@@ -55,11 +55,12 @@ export async function runEncode(
 
   let sourceTotal = 0;
   let outputTotal = 0;
-  let lost = 0;
+
   for (const [index, src] of videos.entries()) {
     const file = basename(src);
     const dst = join(dirs.step04, file);
     sourceTotal += statSync(src).size;
+    const original = await alphaStats(src);
     if (!options.force && isFreshOutput(dst, src, 5_000)) {
       outputTotal += statSync(dst).size;
       console.log(`[${index + 1}/${videos.length}] SKIP ${file}`);
@@ -79,17 +80,9 @@ export async function runEncode(
           src,
           '-vf',
           `scale=${PLAY_W}:${PLAY_H},format=yuva420p`,
-          '-c:v',
-          'libvpx-vp9',
-          '-crf',
-          String(CRF.play),
-          '-b:v',
-          '0',
-          '-row-mt',
-          '1',
           '-r',
           String(info.fps),
-          '-an',
+          ...vp9Args(original.frames, CRF.play),
           dst,
         ],
         `转码 ${file}`,
@@ -102,13 +95,10 @@ export async function runEncode(
       );
     }
 
-    const stats = alphaStats(dst);
-    if (!stats.note && !stats.ok) {
-      lost += 1;
-      console.warn(
-        `  ! ${file} 的 alpha 丢了（min=${stats.min} max=${stats.max}）`,
-      );
-    }
+    const stats = await alphaStats(dst);
+    requireQuality(stats, original.loop);
+    if (stats.frames !== original.frames)
+      throw new Error(`播放文件帧数异常 ${file}`);
     if (options.install) copyFileSync(dst, join(installDir, file));
   }
 
@@ -117,5 +107,4 @@ export async function runEncode(
   console.log(`source total: ${(sourceTotal / 1e6).toFixed(1)}MB`);
   console.log(`play total: ${(outputTotal / 1e6).toFixed(1)}MB`);
   if (options.install) console.log(`installed: ${installDir}`);
-  if (lost > 0) throw new Error(`${lost} 个播放变体的 alpha 异常`);
 }

@@ -11,7 +11,7 @@ import { runCheck } from './check';
 import { runChroma } from './chroma';
 import { PACK_PATTERN, stepDirs } from './config';
 import { runEncode } from './encode';
-import { runImport } from './import';
+import { IMPORT_MODES, type ImportMode, runImport } from './import';
 import { runNormalize } from './normalize';
 import { runPr } from './pr';
 
@@ -23,6 +23,8 @@ interface Options {
   input: string;
   out: string;
   files: string[];
+  mode: ImportMode;
+  strict: boolean;
 }
 
 const HELP = `Deskling 素材管线
@@ -35,7 +37,7 @@ const HELP = `Deskling 素材管线
   pr         手工抠像 mov → 透明 webm（pr/*.mov → step02，覆盖同名）
   normalize  统一站立与画布（step02 → step03）
   encode     转 640×360 播放变体（step03 → step04，默认装进宠物包）
-  check      alpha 检查（默认检查 step04）
+  check      全帧透明度、绿边和安全区检查（默认 step04）
   all        依次跑 chroma/pr → normalize → encode
   import     从任意文件夹导入并跑完整管线（需要 --input 与 --out）
 
@@ -43,6 +45,8 @@ const HELP = `Deskling 素材管线
   --pack <id>     宠物包 id（默认 lulu）
   --force         忽略已有产物，全部重做
   --no-install    encode 后不复制到 public/pets/<pack>/anim
+  --mode <模式>   auto（默认，WebM 原画直通，其余高清）/ hd（720p）/ compact（360p）
+  --strict        check / import 额外要求首尾帧像素完全一致
   --input <dir>   import 的视频文件夹
   --out <dir>     import 的播放资源输出目录
   -h, --help      显示帮助
@@ -60,6 +64,8 @@ function parseArgs(argv: string[]): { command: string; options: Options } {
     input: '',
     out: '',
     files: [],
+    mode: 'auto',
+    strict: false,
   };
   for (let index = 1; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -68,6 +74,13 @@ function parseArgs(argv: string[]): { command: string; options: Options } {
       if (!value) throw new Error('--pack 需要一个包 id');
       options.pack = value;
       index += 1;
+    } else if (arg === '--mode') {
+      const value = argv[++index] as ImportMode;
+      if (!IMPORT_MODES.includes(value))
+        throw new Error('--mode 需要 auto / hd / compact');
+      options.mode = value;
+    } else if (arg === '--strict') {
+      options.strict = true;
     } else if (arg === '--force') {
       options.force = true;
     } else if (arg === '--no-install') {
@@ -151,7 +164,7 @@ async function main(): Promise<void> {
               isAbsolute(file) ? file : resolve(file),
             )
           : step04Files(options.pack);
-      if (!runCheck(files)) process.exitCode = 1;
+      if (!(await runCheck(files, options.strict))) process.exitCode = 1;
       break;
     }
     case 'import': {
@@ -162,6 +175,8 @@ async function main(): Promise<void> {
         pack: options.pack,
         input: options.input,
         output: options.out,
+        mode: options.mode,
+        strict: options.strict,
         force: options.force,
       });
       break;

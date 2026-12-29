@@ -5,13 +5,13 @@
  * @module pr
  */
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { CRF, stepDirs } from './config';
+import { basename, extname, join } from 'node:path';
+import { CRF, stepDirs, vp9Args } from './config';
 import { isFreshOutput, probeVideo, runFfmpeg } from './ffmpeg';
 
 /** 简单判断像素格式是否带 alpha（yuva420p / rgba / bgra / argb …）。 */
 function hasAlpha(pixFmt: string): boolean {
-  return /a/i.test(pixFmt);
+  return /^(yuva|gbrap|rgba|bgra|argb|abgr|ya|ayuv)/i.test(pixFmt);
 }
 
 /**
@@ -41,7 +41,7 @@ export async function runPr(pack: string, force: boolean): Promise<void> {
   let failed = 0;
   for (const [index, src] of videos.entries()) {
     const file = basename(src);
-    const dst = join(dirs.step02, `${basename(src, '.mov')}.webm`);
+    const dst = join(dirs.step02, `${basename(src, extname(src))}.webm`);
     try {
       if (!force && isFreshOutput(dst, src, 5_000)) {
         console.log(`[${index + 1}/${videos.length}] SKIP ${file}`);
@@ -49,7 +49,7 @@ export async function runPr(pack: string, force: boolean): Promise<void> {
       }
       const info = probeVideo(src);
       if (!hasAlpha(info.pixFmt)) {
-        console.warn(
+        throw new Error(
           `  ! ${file} 的像素格式 ${info.pixFmt} 可能不带 alpha，输出会是不透明的`,
         );
       }
@@ -60,17 +60,10 @@ export async function runPr(pack: string, force: boolean): Promise<void> {
           'error',
           '-i',
           src,
-          '-c:v',
-          'libvpx-vp9',
-          '-pix_fmt',
-          'yuva420p',
-          '-b:v',
-          '0',
-          '-crf',
-          String(CRF.pr),
-          '-row-mt',
-          '1',
-          '-an',
+          ...vp9Args(
+            info.frames || Math.round(info.duration * info.fps) || 241,
+            CRF.pr,
+          ),
           dst,
         ],
         `导入 ${file}`,

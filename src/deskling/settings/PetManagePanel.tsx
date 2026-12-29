@@ -1,3 +1,4 @@
+import { VideoImportMode, type ImportMode } from './VideoImportMode';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -89,6 +90,7 @@ export function PetManagePanel({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mode, setMode] = useState<ImportMode>('auto');
   const [logs, setLogs] = useState<string[]>([]);
   const [files, setFiles] = useState<string[]>([]);
   const [target, setTarget] = useState<ActionTarget>('idle');
@@ -217,6 +219,7 @@ export function PetManagePanel({
         }
       });
       await invoke('pet_add_actions', {
+        mode,
         pack: selectedPack,
         files,
         config: JSON.stringify(next, null, 2),
@@ -513,6 +516,7 @@ export function PetManagePanel({
               </div>
             </div>
 
+            <VideoImportMode mode={mode} onChange={setMode} disabled={busy} />
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"

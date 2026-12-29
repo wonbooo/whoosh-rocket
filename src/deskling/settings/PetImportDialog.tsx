@@ -1,3 +1,4 @@
+import { VideoImportMode, type ImportMode } from './VideoImportMode';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -62,6 +63,7 @@ export function PetImportDialog({
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mode, setMode] = useState<ImportMode>('auto');
   const [logs, setLogs] = useState<string[]>([]);
   const [done, setDone] = useState<ImportedPet | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
@@ -86,6 +88,7 @@ export function PetImportDialog({
     setName('');
     setId('');
     setDescription('');
+    setMode('auto');
     setError('');
     setLogs([]);
     setDone(null);
@@ -143,6 +146,7 @@ export function PetImportDialog({
         }
       });
       const pet = await invoke<ImportedPet>('import_pet', {
+        mode,
         folder,
         id,
         name: name.trim(),
@@ -216,6 +220,11 @@ export function PetImportDialog({
 
             {clips.length > 0 && (
               <>
+                <VideoImportMode
+                  mode={mode}
+                  onChange={setMode}
+                  disabled={busy}
+                />
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block">
                     <span className="cute-label">宠物名字</span>

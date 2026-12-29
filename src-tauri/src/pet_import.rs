@@ -277,7 +277,7 @@ pub fn imported_pet_config(app: AppHandle, pack: String) -> Result<String, Strin
     fs::read_to_string(&path).map_err(|error| format!("读取导入宠物配置失败：{error}"))
 }
 
-/// 导入一只宠物：扫描、扣像/归一化/转码、写配置，最后返回新宠物包。
+/// 校验并导入宠物视频，按用户选择直通或转码，写配置后返回新宠物包。
 ///
 /// 处理时间可能较长；进度通过 `pet-import` 事件发到设置窗口。
 #[tauri::command]
@@ -288,10 +288,11 @@ pub async fn import_pet(
     name: String,
     description: Option<String>,
     config: String,
+    mode: Option<String>,
 ) -> Result<ImportedPet, String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        import_blocking(handle, folder, id, name, description, config)
+        import_blocking(handle, folder, id, name, description, config, mode)
     })
     .await
     .map_err(|error| format!("导入任务失败：{error}"))?
@@ -304,6 +305,7 @@ fn import_blocking(
     name: String,
     description: Option<String>,
     config: String,
+    mode: Option<String>,
 ) -> Result<ImportedPet, String> {
     if !valid_id(&id) {
         return Err("宠物包 id 只能包含字母、数字、下划线和短横线，且不能以符号开头".to_string());
@@ -351,7 +353,6 @@ fn import_blocking(
 
     let result = (|| {
         let pipeline = pipeline_root(&app)?;
-        // 用 import- 前缀隔离管线工作区，避免覆盖 lulu 等现有包的 source/step。
         let work_pack = format!("import-{}", id.chars().take(50).collect::<String>());
         emit_log(&app, "开始导入，准备素材管线…");
         let mut command = bun_command(&app);
@@ -366,7 +367,8 @@ fn import_blocking(
             .arg(&folder)
             .arg("--out")
             .arg(&anim_dir)
-            .arg("--force")
+            .arg("--mode")
+            .arg(mode.as_deref().unwrap_or("auto"))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(Stdio::null());
@@ -406,10 +408,6 @@ fn import_blocking(
         if let Some(thread) = err_thread {
             let _ = thread.join();
         }
-        // 中间素材只用于本次导入；播放变体已经复制到 anim/，工作区可以删掉。
-        if let Some(work) = crate::runtime::pipeline_work_root(&app) {
-            let _ = fs::remove_dir_all(work.join(&work_pack));
-        }
         if !status.success() {
             return Err(format!(
                 "素材管线失败（退出码 {:?}），请查看导入日志",
@@ -443,7 +441,7 @@ fn import_blocking(
                 },
             )?;
         }
-        emit_log(&app, &format!("转码完成：{outputs} 个动画，写入配置…"));
+        emit_log(&app, &format!("已校验 {outputs} 个动画，正在写入配置…"));
         fs::write(pack_dir.join("pet.jsonc"), config)
             .map_err(|error| format!("写入宠物配置失败：{error}"))?;
         Ok(ImportedPet {

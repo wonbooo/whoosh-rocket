@@ -20,6 +20,7 @@ for (const file of [
   'config.ts',
   'ffmpeg.ts',
   'frames.ts',
+  'matte.ts',
   'chroma.ts',
   'normalize.ts',
   'encode.ts',

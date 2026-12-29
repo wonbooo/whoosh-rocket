@@ -236,6 +236,7 @@ pub fn pet_save_config(
 fn run_pipeline(
     app: &AppHandle,
     work_pack: &str,
+    mode: &str,
     input: &Path,
     output: &Path,
 ) -> Result<(), String> {
@@ -254,7 +255,8 @@ fn run_pipeline(
         .arg(input)
         .arg("--out")
         .arg(output)
-        .arg("--force")
+        .arg("--mode")
+        .arg(mode)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null());
@@ -293,9 +295,6 @@ fn run_pipeline(
     if let Some(thread) = err_thread {
         let _ = thread.join();
     }
-    if let Some(work) = crate::runtime::pipeline_work_root(app) {
-        let _ = fs::remove_dir_all(work.join(work_pack));
-    }
     if !status.success() {
         return Err(format!(
             "素材管线失败（退出码 {:?}），请查看日志",
@@ -314,10 +313,13 @@ pub async fn pet_add_actions(
     pack: String,
     files: Vec<String>,
     config: String,
+    mode: Option<String>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || add_actions_blocking(app, pack, files, config))
-        .await
-        .map_err(|error| format!("动作处理任务失败：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        add_actions_blocking(app, pack, files, config, mode)
+    })
+    .await
+    .map_err(|error| format!("动作处理任务失败：{error}"))?
 }
 
 fn add_actions_blocking(
@@ -325,6 +327,7 @@ fn add_actions_blocking(
     pack: String,
     files: Vec<String>,
     config: String,
+    mode: Option<String>,
 ) -> Result<(), String> {
     if files.is_empty() {
         return Err("没有选择视频文件".to_string());
@@ -395,7 +398,13 @@ fn add_actions_blocking(
 
     let work_pack = format!("import-{}", pack.chars().take(40).collect::<String>());
     let result = (|| {
-        run_pipeline(&app, &work_pack, &staging, storage.anim_dir())?;
+        run_pipeline(
+            &app,
+            &work_pack,
+            mode.as_deref().unwrap_or("auto"),
+            &staging,
+            storage.anim_dir(),
+        )?;
         if cfg!(target_os = "macos") {
             let pack_root = storage.anim_dir().parent().ok_or("动画目录无效")?;
             crate::hevc::convert_pack(

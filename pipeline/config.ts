@@ -17,34 +17,46 @@ export const WORK_ROOT = process.env.DESKLING_PIPELINE_WORK
 /** 宠物包 id 规则，与 src/config.ts 的 PACK_PATTERN 一致。 */
 export const PACK_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
-/** 归一化画布（16:9，宽高均为偶数）：容纳最宽动作，站立高度统一。 */
-export const CANVAS_W = 2176;
-export const CANVAS_H = 1224;
-/** 归一化后的站立高度（px）。 */
-export const TARGET_HEIGHT = 900;
-/** 脚底距画布底部的留白（px）。 */
-export const FEET_MARGIN = 100;
-
-/** 播放变体尺寸：与舞台 16:9 一致。 */
+export const CANVAS_W = 1280;
+export const CANVAS_H = 720;
 export const PLAY_W = 640;
 export const PLAY_H = 360;
+export const CRF = { chroma: 18, normalize: 18, pr: 18, play: 30 } as const;
 
-/** 绿幕抠像参数（HSV 色相判定，见 chroma.ts）。 */
-export const CHROMA = {
-  hueMin: 70,
-  hueMax: 170,
-  satMin: 0.15,
-  valMin: 0.15,
-  feather: 6,
-} as const;
-
-/** 各步骤的 VP9 质量参数（0–63，越小越清晰）。 */
-export const CRF = {
-  chroma: 30,
-  normalize: 30,
-  pr: 32,
-  play: 40,
-} as const;
+/** 同一质量范围和关键帧间隔，给循环素材的最后一帧独立编码。 */
+export function vp9Args(frames: number, crf: number): string[] {
+  return [
+    '-an',
+    '-c:v',
+    'libvpx-vp9',
+    '-pix_fmt',
+    'yuva420p',
+    '-crf',
+    String(crf),
+    '-b:v',
+    '0',
+    '-auto-alt-ref',
+    '0',
+    '-deadline',
+    'realtime',
+    '-speed',
+    '6',
+    '-threads',
+    '2',
+    '-lag-in-frames',
+    '0',
+    '-row-mt',
+    '1',
+    '-g',
+    String(Math.max(1, frames - 1)),
+    '-qmin',
+    '12',
+    '-qmax',
+    String(crf + 7),
+    '-colorspace',
+    'smpte170m',
+  ];
+}
 
 /** 一个宠物包的工作目录。 */
 export interface StepDirs {

@@ -1,39 +1,35 @@
-/**
- * 从任意文件夹导入一整只宠物：复制视频到管线工作区，跑抠像/归一化/转码，
- * 最后把 640×360 播放变体复制到目标目录。
- * @module import
- */
+/** 宠物包和单个动作共用同一入口。只有整批验证完成才发布本次生成的文件。 */
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
+  realpathSync,
+  renameSync,
   rmSync,
   statSync,
 } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { runChroma } from './chroma';
-import { CRF, stepDirs } from './config';
-import { runEncode } from './encode';
-import { runNormalize } from './normalize';
-import { runPr } from './pr';
+import { alphaStats, requireQuality } from './check';
+import { chromaOne } from './chroma';
+import { CANVAS_H, CANVAS_W, CRF, PLAY_H, PLAY_W } from './config';
+import { fitVideo } from './normalize';
 
+export const IMPORT_MODES = ['auto', 'hd', 'compact'] as const;
+export type ImportMode = (typeof IMPORT_MODES)[number];
 export interface ImportOptions {
-  /** 宠物包 id，用于隔离 pipeline/work 下的中间目录。 */
   pack: string;
-  /** 用户选择的视频文件夹。 */
   input: string;
-  /** 输出播放资源目录（通常是应用数据目录的 anim/）。 */
   output: string;
-  /** 忽略已有中间产物。 */
   force?: boolean;
+  mode?: ImportMode;
+  strict?: boolean;
 }
 
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm']);
-
-/** 扫描文件夹顶层的视频文件。 */
 export function listImportVideos(input: string): string[] {
-  if (!existsSync(input)) throw new Error(`文件夹不存在：${input}`);
+  if (!existsSync(input)) throw new Error(`文件夹不存在 ${input}`);
   return readdirSync(input, { withFileTypes: true })
     .filter(
       (entry) =>
@@ -44,99 +40,107 @@ export function listImportVideos(input: string): string[] {
     .sort();
 }
 
-/**
- * 导入一个文件夹：mp4 走自动抠像，mov 走手工抠像，webm 直接进入归一化。
- * 所有中间产物在 pipeline/work/<pack>/，最终播放变体复制到 output。
- */
-export async function runImport(options: ImportOptions): Promise<string[]> {
-  const videos = listImportVideos(options.input);
-  if (videos.length === 0) {
-    throw new Error('文件夹里没有找到 mp4 / mov / webm 视频');
+async function prepare(
+  video: string,
+  dst: string,
+  stage: string,
+  mode: ImportMode,
+  strict: boolean,
+) {
+  const ext = extname(video).toLowerCase();
+  if (mode === 'auto' && ext === '.webm') {
+    // 校验复制出的真实文件。这里没有任何编码、缩放或重封装。
+    copyFileSync(video, dst);
+    const verified = await alphaStats(dst);
+    requireQuality(verified, strict);
+    return `原画直通 ${verified.frames} 帧`;
   }
-  const stems = new Set<string>();
-  for (const video of videos) {
-    const stem = basename(video, extname(video));
-    if (stems.has(stem))
-      throw new Error(`文件名重复（去掉扩展名后相同）：${stem}`);
-    stems.add(stem);
+  const compact = mode === 'compact';
+  const width = compact ? PLAY_W : CANVAS_W,
+    height = compact ? PLAY_H : CANVAS_H;
+  const source = ext === '.mp4' ? join(stage, 'keyed.webm') : video;
+  if (ext === '.mp4') await chromaOne(video, source, true);
+  const stats = await alphaStats(source);
+  if (
+    mode === 'auto' &&
+    ext === '.mp4' &&
+    stats.safe &&
+    stats.info.width === width &&
+    stats.info.height === height
+  ) {
+    requireQuality(stats, strict);
+    renameSync(source, dst);
+    return `单次抠像编码 ${stats.frames} 帧`;
   }
-
-  const dirs = stepDirs(options.pack);
-  rmSync(join(dirs.source, '..'), { recursive: true, force: true });
-  mkdirSync(dirs.source, { recursive: true });
-  mkdirSync(dirs.pr, { recursive: true });
-  mkdirSync(dirs.step02, { recursive: true });
-
-  let mp4 = 0;
-  let mov = 0;
-  let webm = 0;
-  for (const video of videos) {
-    const ext = extname(video).toLowerCase();
-    const stem = basename(video, extname(video));
-    const file = `${stem}${ext}`;
-    if (ext === '.mp4') {
-      copyFileSync(video, join(dirs.source, file));
-      mp4 += 1;
-    } else if (ext === '.mov') {
-      copyFileSync(video, join(dirs.pr, file));
-      mov += 1;
-    } else {
-      copyFileSync(video, join(dirs.step02, file));
-      webm += 1;
-    }
-  }
-  console.log(
-    `import: ${videos.length} 个视频（mp4 ${mp4} / mov ${mov} / webm ${webm}）`,
+  const result = await fitVideo(
+    source,
+    dst,
+    stats,
+    width,
+    height,
+    compact ? CRF.play : CRF.normalize,
   );
-
-  if (mp4 > 0) {
-    console.log('import: 绿幕抠像…');
-    await runChroma(options.pack, options.force ?? true);
-  }
-  if (mov > 0) {
-    console.log('import: 导入透明 mov…');
-    await runPr(options.pack, options.force ?? true);
-  }
-  console.log('import: 归一化画布…');
-  await runNormalize(options.pack, options.force ?? true);
-  console.log('import: 转码 640×360…');
-  await runEncode(options.pack, {
-    force: options.force ?? true,
-    install: false,
-  });
-
-  mkdirSync(options.output, { recursive: true });
-  for (const entry of readdirSync(dirs.step04, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.webm'))
-      continue;
-    copyFileSync(
-      join(dirs.step04, entry.name),
-      join(options.output, entry.name),
-    );
-  }
-  const outputs = readdirSync(options.output)
-    .filter((name) => name.toLowerCase().endsWith('.webm'))
-    .sort();
-  if (outputs.length === 0) throw new Error('管线没有产出可播放的 webm');
-  console.log(
-    `import: 完成，${outputs.length} 个播放资源，质量 CRF ${CRF.play}`,
-  );
-  return outputs;
+  requireQuality(result, strict);
+  return `${width}×${height} ${result.frames} 帧`;
 }
 
-/** 供 CLI 用的进度摘要（只读文件大小）。 */
+export async function runImport(options: ImportOptions): Promise<string[]> {
+  const mode = options.mode ?? 'auto';
+  if (!IMPORT_MODES.includes(mode)) throw new Error('导入模式无效');
+  const videos = listImportVideos(options.input);
+  if (!videos.length) throw new Error('文件夹里没有 mp4 / mov / webm 视频');
+  const names = videos.map(
+    (video) => `${basename(video, extname(video))}.webm`,
+  );
+  if (new Set(names.map((name) => name.toLowerCase())).size !== names.length)
+    throw new Error('文件名重复（去掉扩展名后相同）');
+  mkdirSync(options.output, { recursive: true });
+  if (realpathSync(options.input) === realpathSync(options.output))
+    throw new Error('输入和输出必须使用不同目录');
+  if (!options.force) {
+    for (const name of names)
+      if (existsSync(join(options.output, name)))
+        throw new Error(`目标已存在 ${name}`);
+  }
+  // 在目标卷内原子改名，不清空共享工作区，也不会将命名相同的旧资源计入本次结果。
+  const stage = mkdtempSync(join(options.output, '.import-'));
+  try {
+    const ready = join(stage, 'ready');
+    mkdirSync(ready);
+    for (const [i, video] of videos.entries()) {
+      const file = basename(video);
+      try {
+        const action = await prepare(
+          video,
+          join(ready, names[i]),
+          stage,
+          mode,
+          !!options.strict,
+        );
+        console.log(`[${i + 1}/${videos.length}] ${file} → ${action}`);
+      } catch (error) {
+        throw new Error(`${file} 导入失败 ${(error as Error).message}`);
+      }
+    }
+    for (const name of names)
+      renameSync(join(ready, name), join(options.output, name));
+    console.log(`import: 完成 ${names.length} 个播放资源`);
+    return names;
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
 export function importSummary(output: string): {
   files: number;
   bytes: number;
 } {
   if (!existsSync(output)) return { files: 0, bytes: 0 };
-  let files = 0;
-  let bytes = 0;
-  for (const entry of readdirSync(output, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.webm'))
-      continue;
-    files += 1;
-    bytes += statSync(join(output, entry.name)).size;
-  }
-  return { files, bytes };
+  const names = readdirSync(output, { withFileTypes: true }).filter(
+    (f) => f.isFile() && f.name.toLowerCase().endsWith('.webm'),
+  );
+  return {
+    files: names.length,
+    bytes: names.reduce((n, f) => n + statSync(join(output, f.name)).size, 0),
+  };
 }

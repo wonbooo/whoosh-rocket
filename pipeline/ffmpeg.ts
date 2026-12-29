@@ -17,6 +17,7 @@ export interface VideoInfo {
   codec: string;
   pixFmt: string;
   duration: number;
+  frames: number;
 }
 
 const isWindows = process.platform === 'win32';
@@ -102,6 +103,7 @@ export function probeVideo(file: string): VideoInfo {
     codec: typeof stream.codec_name === 'string' ? stream.codec_name : '',
     pixFmt: typeof stream.pix_fmt === 'string' ? stream.pix_fmt : '',
     duration: Number(data.format?.duration ?? 0),
+    frames: Number(stream.nb_frames) || 0,
   };
 }
 
@@ -136,38 +138,6 @@ export function runFfmpeg(args: string[], label: string): Promise<void> {
         );
     });
   });
-}
-
-/** 跑一次 ffmpeg 并拿到完整 stderr（bbox 扫描用）。 */
-export function captureFfmpegStderr(args: string[], label: string): string {
-  const result = spawnSync(ffmpegPath(), args, {
-    ...baseSpawnOptions(),
-    encoding: 'utf8',
-    maxBuffer: 128 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    throw new Error(
-      `${label} 失败（rc=${result.status}）：${(result.stderr || '').trim().slice(-2000)}`,
-    );
-  }
-  return result.stderr || '';
-}
-
-/** 跑一次 ffmpeg 并把 stdout 完整读成 Buffer（只用于少量帧）。 */
-export function captureFfmpegRaw(args: string[], label: string): Buffer {
-  const result = spawnSync(ffmpegPath(), args, {
-    ...baseSpawnOptions(),
-    maxBuffer: 512 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    const stderr = result.stderr
-      ? Buffer.from(result.stderr).toString('utf8')
-      : '';
-    throw new Error(
-      `${label} 失败（rc=${result.status}）：${stderr.trim().slice(-2000)}`,
-    );
-  }
-  return Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.alloc(0);
 }
 
 /** 断点续跑判定：输出存在、够大、不比源旧，且 ffprobe 能读出视频流。 */
